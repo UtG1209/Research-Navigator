@@ -1,0 +1,139 @@
+import ast
+import json
+import logging
+import math
+from pathlib import Path
+
+import pytest
+
+from navigator.config.loader import Budgets, ModelSpec
+from navigator.llm import LLM, SpendTracker
+from navigator.loop import noise
+from navigator.loop.noise import (InsufficientRepeats, NoiseProtocolMismatch, NoiseResult, dev_mean_se,
+                                  load_noise, measure, se_from_seed_means)
+
+SPEC = ModelSpec(provider="groq", model="m", training_cutoff="2024-06-01",
+                 input_usd_per_mtok=1.0, output_usd_per_mtok=2.0)
+
+
+def test_se_known_values():
+    # mean 2, deviations -1,0,1 -> var 1, sd 1, se 1/sqrt(3)
+    assert dev_mean_se([1.0, 2.0, 3.0]) == pytest.approx(1 / math.sqrt(3))
+    # [0.5,0.7,0.6,0.8]: mean .65, ss = .0225+.0025+.0025+.0225=.05, var .05/3
+    assert dev_mean_se([0.5, 0.7, 0.6, 0.8]) == pytest.approx(math.sqrt(0.05 / 3) / 2)
+
+
+def test_fewer_than_3_repeats_raises():
+    with pytest.raises(InsufficientRepeats):
+        dev_mean_se([1.0, 2.0])
+    with pytest.raises(InsufficientRepeats):
+        measure(lambda s: 1.0, repeats=2, out_path=Path("unused.json"))
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_nan_repeat_rejected(bad):
+    with pytest.raises(ValueError):
+        dev_mean_se([1.0, 2.0, bad])
+
+
+def test_measure_bypasses_llm_cache(tmp_path):
+    calls = []
+
+    def transport(spec, system, user, seed, params):
+        calls.append(seed)
+        return "out", 10, 10, "stop"
+
+    llm = LLM(SPEC, tracker=SpendTracker(Budgets(per_run_usd=100, per_round_usd=100, total_usd=100)),
+              transport=transport, cache_dir=tmp_path / "cache")
+    vals = iter([0.5, 0.6, 0.7, 0.8])
+
+    def run_eval(seed):
+        for _ in range(2):  # identical prompt each time: a cache would collapse these
+            llm.complete("s", "u", tag="t", use_cache=False)
+        return next(vals)
+
+    measure(run_eval, repeats=4, out_path=tmp_path / "noise.json")
+    assert len(calls) == 4 * 2
+
+
+def test_measure_uses_distinct_seeds(tmp_path):
+    got = []
+    measure(lambda s: got.append(s) or float(len(got)), repeats=3, out_path=tmp_path / "a.json")
+    assert got == [1000, 1001, 1002]
+    got.clear()
+    measure(lambda s: got.append(s) or float(len(got)), repeats=3, seeds=[7, 3, 9], out_path=tmp_path / "b.json")
+    assert got == [7, 3, 9]
+    with pytest.raises(ValueError):
+        measure(lambda s: 1.0, repeats=3, seeds=[1, 1, 2], out_path=tmp_path / "c.json")
+    with pytest.raises(ValueError):
+        measure(lambda s: 1.0, repeats=3, seeds=[1, 2], out_path=tmp_path / "c.json")
+
+
+def test_measure_writes_json_atomically_and_resumes_identical_meta(tmp_path):
+    p = tmp_path / "runs" / "noise.json"
+    meta = {"model": "m", "seeds_per_evaluation": 1}
+    vals = iter([0.4, 0.5, 0.6])
+    r = measure(lambda s: next(vals), out_path=p, meta=meta)
+    d = json.loads(p.read_text())
+    assert d["repeat_means"] == [0.4, 0.5, 0.6] and d["protocol"] == meta and d["seeds"] == [1000, 1001, 1002]
+    assert {"se", "sd", "mean", "created"} <= set(d)
+    assert not list(p.parent.glob("*.tmp*"))
+    r2 = measure(lambda s: pytest.fail("must not re-run"), out_path=p, meta=meta)
+    assert r2 == r
+
+
+def test_measure_refuses_overwrite_different_meta(tmp_path):
+    p = tmp_path / "noise.json"
+    measure(lambda s: s * 0.001, out_path=p, meta={"model": "a"})
+    with pytest.raises(NoiseProtocolMismatch):
+        measure(lambda s: s * 0.002, out_path=p, meta={"model": "b"})
+    r = measure(lambda s: s * 0.002, out_path=p, meta={"model": "b"}, overwrite=True)
+    assert json.loads(p.read_text())["protocol"] == {"model": "b"} and r.n == 3
+
+
+def test_load_noise_protocol_mismatch_raises(tmp_path):
+    p = tmp_path / "noise.json"
+    measure(lambda s: s * 0.001, out_path=p, meta={"model": "a", "topics": ["x"]})
+    assert load_noise(p, {"model": "a"}).n == 3
+    with pytest.raises(NoiseProtocolMismatch):
+        load_noise(p, {"model": "b"})
+    with pytest.raises(NoiseProtocolMismatch):
+        load_noise(p, {"missing_key": 1})
+
+
+def test_se_from_seed_means_known_values():
+    # sd of [1,2,3] is 1; averaging 4 seeds per topic -> 1/2
+    assert se_from_seed_means([1.0, 2.0, 3.0], 4) == pytest.approx(0.5)
+    assert se_from_seed_means([1.0, 2.0, 3.0], 1) == pytest.approx(1.0)
+
+
+def test_se_from_seed_means_requires_3_values():
+    with pytest.raises(InsufficientRepeats):
+        se_from_seed_means([1.0, 2.0], 2)
+    with pytest.raises(ValueError):
+        se_from_seed_means([1.0, 2.0, 3.0], 0)
+
+
+def test_gate_margin_is_k_times_se():
+    r = NoiseResult(se=0.05, repeat_means=[], seeds=[], n=3, sd=0.0, mean=0.0)
+    assert r.gate_margin() == pytest.approx(0.1)
+    assert r.gate_margin(3.0) == pytest.approx(0.15)
+
+
+def test_noise_module_does_not_import_judge_or_runner():
+    tree = ast.parse(Path(noise.__file__).read_text())
+    mods = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            mods += [a.name for a in n.names]
+        elif isinstance(n, ast.ImportFrom):
+            mods.append(n.module or "")
+            mods += [f"{n.module}.{a.name}" for a in n.names]
+    assert not [m for m in mods if "judge" in m or "arc_runner" in m or "navigator.systems" in m]
+
+
+def test_zero_variance_repeats_gives_zero_se_and_warning(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING):
+        r = measure(lambda s: 0.5, out_path=tmp_path / "n.json")
+    assert r.se == 0.0
+    assert "noise floor" in caplog.text
