@@ -1,0 +1,504 @@
+"""Loop orchestrator (Task 16b), with fakes only: no network, no Docker, no real LLM."""
+import ast
+import json
+import math
+import re
+from pathlib import Path
+
+import pytest
+
+from navigator.config.loader import Budgets, load_config
+from navigator.llm import LLM, BudgetExceeded, SpendTracker
+from navigator.loop import allowlist, orchestrate
+from navigator.loop import __main__ as cli
+from navigator.loop.allowlist import ProtectedFileChanged, _unlock_tree, build_manifest
+from navigator.loop.deps import EvalResult, RunEval, RunFailures
+from navigator.loop.evals import ImproverView
+from navigator.loop.gate import ScriptedApprover, VOCABULARY
+from navigator.loop.noise import NoiseProtocolMismatch, NoiseResult
+from navigator.loop.orchestrate import FIXED_REASONS, SpendCapMissing, TopicNotAllowed, run_loop
+from navigator.loop.regress import CaseOutcome
+from navigator.loop.state import LoopAlreadyFrozen, read_rounds
+from navigator.loop.trace import StageTrace, load_trace
+from navigator.scoring.freeze import JudgeNotFrozen
+from navigator.systems.arc_runner import EmptyLessonsStore
+from navigator.topics.loader import KeyPapersNotReviewed, SplitChanged, TopicsChanged, load_split, topic_area
+from navigator.types import Gap, StageScores
+
+ROOT = Path(__file__).resolve().parents[1]
+CFG = load_config(ROOT / "navigator/config/base.yaml")
+SPLIT = load_split()
+DEV1 = SPLIT.dev[:1]
+OVR = "navigator/loop/overrides/synthesis.md"
+NEW_DIFF = f"--- /dev/null\n+++ b/{OVR}\n@@ -0,0 +1 @@\n+Prefer specific gaps.\n"
+EDIT_DIFF = f"--- a/{OVR}\n+++ b/{OVR}\n@@ -1 +1 @@\n-Prefer specific gaps.\n+Prefer very specific gaps.\n"
+BAD_DIFF = "--- a/navigator/loop/gate.py\n+++ b/navigator/loop/gate.py\n@@ -1 +1 @@\n-G = 1\n+G = 2\n"
+BASE = {"mean_match": 5.37, "false_gap_rate": 0.1, "specificity": 0.9}
+BETTER = {**BASE, "mean_match": 6.37}
+SLIGHT = {**BASE, "mean_match": 5.47}  # gain 0.1, margin 2 x 0.1
+
+
+def reply(diff):
+    return f"Ask stage 8 for named methods.\n\n```diff\n{diff}```\n"
+
+
+class Transport:
+    def __init__(self, replies):
+        self.replies, self.calls = list(replies), []
+
+    def __call__(self, spec, system, user, seed, params):
+        self.calls.append(user)
+        r = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        if isinstance(r, BaseException):
+            raise r
+        return r, 10, 10, "stop"
+
+
+def make_run(run_dir: Path, topic: str, seed: int) -> Path:
+    area = topic_area(topic)
+    for d in ("snap/stage-04", "snap/stage-07"):
+        (run_dir / d).mkdir(parents=True, exist_ok=True)
+        (run_dir / d / "x.json").write_text("{}")
+    (run_dir / "checkpoint.json").write_text(json.dumps({"system": "C", "topic": area, "seed": seed,
+                                                         "snapshot": "snap", "completed": [], "spent_usd": 0}))
+    rec = StageTrace(stage=5, inputs={"topic": area}, outputs={"shortlist": []}, tool_calls=[], cost_usd=0.0)
+    (run_dir / "trace.jsonl").write_text(rec.model_dump_json() + "\n")
+    return run_dir
+
+
+class FakeDeps:
+    def __init__(self, tmp_path, replies=(reply(NEW_DIFF),), metrics=None, failures=None, replay_pass=True,
+                 budgets=None):
+        self.cfg, self.tmp = CFG, tmp_path
+        self.spend = SpendTracker(budgets or CFG.budgets)
+        self.transport = Transport(replies)
+        self.llm = LLM(CFG.agent, tracker=self.spend, transport=self.transport)
+        self.metrics = metrics or {None: BASE, "Prefer specific gaps.\n": BETTER}
+        self.failures = failures or (lambda i, run: ([], []))  # (missed keys, false gaps) per stage_failures call
+        self.replay_pass = replay_pass
+        self.eval_calls, self.replay_calls, self.events, self.n_failures = [], [], [], 0
+        self.guard_error = self.judge_error = self.noise_error = None
+        self.on_evaluate = None
+
+    def guards(self):
+        self.events.append("guards")
+        if self.guard_error:
+            raise self.guard_error
+
+    def judge_frozen(self):
+        if self.judge_error:
+            raise self.judge_error
+
+    def noise(self):
+        if self.noise_error:
+            raise self.noise_error
+        return NoiseResult(se=0.1, repeat_means=[5.0, 5.2, 5.4], seeds=[1000, 1001, 1002], n=3, sd=0.2, mean=5.2,
+                           se_by_metric={"mean_match": 0.1, "false_gap_rate": 0.01, "specificity": 0.01})
+
+    def improver_llm(self):
+        return self.llm
+
+    def evaluate(self, overrides_dir, config_path, topics, seeds, tag):
+        self.eval_calls.append(tag)
+        self.events.append(("evaluate", Path(config_path)))
+        if self.on_evaluate:
+            self.on_evaluate(Path(overrides_dir), Path(config_path))
+        syn = Path(overrides_dir) / "synthesis.md"
+        m = self.metrics.get(syn.read_text() if syn.exists() else None, BASE)
+        runs = [RunEval(topic=t, seed=s, run_dir=str(make_run(self.tmp / "fake_runs" / tag / t / f"s{s}", t, s)),
+                        n_gaps=1, metrics=m, gaps=[Gap(text="gap one", rank=1)], false_gap_flags=[False],
+                        specific_flags=[True]) for t in topics for s in seeds]
+        return EvalResult(state_hash=tag, topics=list(topics), seeds=list(seeds), runs=runs)
+
+    def stage_failures(self, ev):
+        i, self.n_failures = self.n_failures, self.n_failures + 1
+        out = []
+        for r in ev.runs:
+            missed, false = self.failures(i, r)
+            out.append(RunFailures(topic_id=r.topic, run_dir=Path(r.run_dir), trace=load_trace(Path(r.run_dir)),
+                                   stage_scores=StageScores(screening_recall=0.5 if missed else 1.0,
+                                                            false_gap_rate=1.0 if false else 0.0, specific_rate=1.0,
+                                                            n_gaps=1),
+                                   missed_keys=missed, false_gaps=false, generic_gaps=[]))
+        return out
+
+    def replay_case(self, case, overrides_dir, config_path):
+        self.replay_calls.append(case.case_id)
+        return CaseOutcome(passed=self.replay_pass, detail="fake")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    r = tmp_path / "repo"
+    files = {"navigator/loop/overrides/README.md": "readme\n", "navigator/loop/gate.py": "G = 1\n",
+             "navigator/config/C.yaml": (ROOT / "navigator/config/C.yaml").read_text()}
+    for p, text in files.items():
+        (r / p).parent.mkdir(parents=True, exist_ok=True)
+        (r / p).write_text(text)
+    yield r
+    _unlock_tree(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def ready(tmp_path, monkeypatch):
+    seed = tmp_path / "dev_seed"
+    seed.mkdir()
+    (seed / "lessons.jsonl").write_text('{"text": "dev lesson"}\n')
+    monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", seed)
+    monkeypatch.setattr(orchestrate, "load_key_papers", lambda t, allow_proposed=False: [{"key": "doi:10.1234/x"}])
+    copies = dict(allowlist._COPIES)  # other test modules may leave their own registered copies
+    yield
+    assert allowlist._COPIES == copies  # every exit path cleans its improver copy
+
+
+def go(deps, repo, tmp_path, approver=None, **kw):
+    kw.setdefault("dry_run", False)
+    kw.setdefault("topics", DEV1)
+    kw.setdefault("rounds", 1)
+    return run_loop(deps, approver=approver or ScriptedApprover([]), runs_dir=tmp_path / "runs", repo_root=repo, **kw)
+
+
+def done_rows(tmp_path, sub=""):
+    return [r for r in read_rounds(tmp_path / "runs" / sub) if r["step"] == "done"]
+
+
+# ---------------- topics and preconditions ----------------
+
+def test_loop_refuses_test_topics(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    for dry in (True, False):
+        with pytest.raises(TopicNotAllowed):
+            go(d, repo, tmp_path, topics=[SPLIT.test[0]], dry_run=dry)
+    with pytest.raises(TopicNotAllowed):
+        go(d, repo, tmp_path, topics=SPLIT.dev[:1], dry_run=True)  # dry mode: dry topics only
+    assert d.eval_calls == [] and d.transport.calls == []
+
+
+def test_loop_never_reads_split_test_key():
+    for mod in ("orchestrate.py", "deps.py"):
+        tree = ast.parse((ROOT / "navigator/loop" / mod).read_text())
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Subscript):
+                assert not (isinstance(n.slice, ast.Constant) and n.slice.value == "test"), mod
+            if isinstance(n, ast.Attribute):
+                assert n.attr != "test", f"{mod}: .test attribute"
+            if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                assert "overfit" not in n.value, f"{mod} names the overfit log"
+
+
+def _raise(e):
+    def f(*a, **k):
+        raise e
+    return f
+
+
+PRECONDITIONS = {
+    "guards fail": (lambda d, mp, tmp: setattr(d, "guard_error", RuntimeError("leak")), RuntimeError),
+    "judge not frozen": (lambda d, mp, tmp: setattr(d, "judge_error", JudgeNotFrozen("x")), JudgeNotFrozen),
+    "split changed": (lambda d, mp, tmp: mp.setattr(orchestrate, "assert_split_frozen", _raise(SplitChanged("x"))),
+                      SplitChanged),
+    "topics changed": (lambda d, mp, tmp: mp.setattr(orchestrate, "assert_topics_frozen",
+                                                     _raise(TopicsChanged("x"))), TopicsChanged),
+    "key papers not reviewed": (lambda d, mp, tmp: mp.setattr(orchestrate, "load_key_papers",
+                                                              _raise(KeyPapersNotReviewed("x"))), KeyPapersNotReviewed),
+    "lessons empty": (lambda d, mp, tmp: [p.unlink() for p in (tmp / "dev_seed").glob("*.jsonl")], EmptyLessonsStore),
+    "noise protocol mismatch": (lambda d, mp, tmp: setattr(d, "noise_error", NoiseProtocolMismatch("x")),
+                                NoiseProtocolMismatch),
+    "spend cap missing": (lambda d, mp, tmp: setattr(d, "spend", SpendTracker(Budgets(
+        per_run_usd=1.0, per_round_usd=30.0, total_usd=math.inf))), SpendCapMissing),
+    "improver llm not agent": (lambda d, mp, tmp: setattr(d, "llm", LLM(CFG.judge, tracker=d.spend,
+                                                                         transport=d.transport)), ValueError),
+    "rounds above 5": (lambda d, mp, tmp: None, ValueError),
+    "rounds below 1": (lambda d, mp, tmp: None, ValueError),
+}
+
+
+@pytest.mark.parametrize("name", list(PRECONDITIONS))
+def test_preconditions_fail_closed_each(name, tmp_path, repo, monkeypatch):
+    d = FakeDeps(tmp_path)
+    setup, exc = PRECONDITIONS[name]
+    setup(d, monkeypatch, tmp_path)
+    rounds = {"rounds above 5": 6, "rounds below 1": 0}.get(name, 1)
+    with pytest.raises(exc):
+        go(d, repo, tmp_path, rounds=rounds)
+    assert d.eval_calls == [] and d.transport.calls == []  # nothing spent
+    assert not (tmp_path / "runs" / "rounds.jsonl").exists()
+
+
+def test_guards_run_last_among_preconditions(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    d.noise_error = NoiseProtocolMismatch("x")
+    with pytest.raises(NoiseProtocolMismatch):
+        go(d, repo, tmp_path)
+    assert "guards" not in d.events  # the guards spend LLM calls: only after every free check passed
+
+
+# ---------------- dry run ----------------
+
+def test_dry_run_uses_dry_topics_and_writes_under_dry_dir(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    res = run_loop(d, rounds=5, approver=ScriptedApprover([]), runs_dir=tmp_path / "runs", repo_root=repo)
+    assert res.dry_run and res.rounds_run == 1
+    ev = json.loads(next((tmp_path / "runs" / "dry" / "evals").glob("*/eval.json")).read_text())
+    assert ev["topics"] == SPLIT.dry and ev["seeds"] == list(range(CFG.seeds))
+    rows = done_rows(tmp_path, "dry")
+    assert len(rows) == 1 and rows[0]["outcome"] == "skipped" and rows[0]["reasons"] == ["proposal unusable"]
+    assert not (tmp_path / "runs" / "rounds.jsonl").exists()  # nothing outside dry/
+
+
+def test_dry_run_never_writes_states_or_frozen_round_or_real_overrides(tmp_path, repo, monkeypatch):
+    monkeypatch.setattr(orchestrate, "improver_view", lambda *a, **k: ImproverView("Run report\n"))
+    d = FakeDeps(tmp_path, metrics={None: BASE, "Prefer specific gaps.\n": BETTER})
+    approver = ScriptedApprover(["approve"])
+    before = build_manifest(repo, [])
+    res = run_loop(d, approver=approver, runs_dir=tmp_path / "runs", repo_root=repo)
+    assert len(approver.asked) == 1  # the human is still asked in a dry run
+    rows = done_rows(tmp_path, "dry")
+    assert rows[0]["outcome"] == "dry" and rows[0]["would_keep"] is True
+    assert build_manifest(repo, []) == before  # the real tree, overrides included, is untouched
+    runs = tmp_path / "runs"
+    assert not (runs / "states").exists() and not (runs / "dry" / "states").exists()
+    assert not list(runs.rglob("frozen_round.json")) and res.frozen is None
+
+
+# ---------------- one round ----------------
+
+def test_round_keeps_change_when_all_checks_pass_and_human_approves(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    approver = ScriptedApprover(["approve"])
+    res = go(d, repo, tmp_path, approver=approver)
+    assert (repo / OVR).read_text() == "Prefer specific gaps.\n"
+    st = json.loads((tmp_path / "runs/states/round-1/state.json").read_text())
+    assert st["dev_metrics"]["mean_match"] == pytest.approx(6.37)
+    assert (tmp_path / "runs/states/round-1/overrides/synthesis.md").exists()
+    assert res.kept == [1] and res.frozen["round"] == 1
+    assert "6.37" not in approver.asked[0] and "Rationale" in approver.asked[0]  # no scores to the human
+    veto = [json.loads(x) for x in (tmp_path / "runs/vetoes.jsonl").read_text().splitlines()]
+    assert [v["outcome"] for v in veto] == ["kept"]
+
+
+def test_round_drops_when_gain_below_margin(tmp_path, repo):
+    d = FakeDeps(tmp_path, metrics={None: BASE, "Prefer specific gaps.\n": SLIGHT})
+    before = build_manifest(repo, [])
+    go(d, repo, tmp_path)
+    assert build_manifest(repo, []) == before
+    row = done_rows(tmp_path)[0]
+    assert row["outcome"] == "dropped" and "main score did not rise beyond noise" in row["reasons"]
+
+
+def test_round_drops_when_regression_case_fails(tmp_path, repo):
+    d = FakeDeps(tmp_path, failures=lambda i, r: (["doi:10.1234/x"], []), replay_pass=False)
+    approver = ScriptedApprover([])
+    go(d, repo, tmp_path, approver=approver)
+    row = done_rows(tmp_path)[0]
+    assert row["outcome"] == "dropped" and "regression tests failed" in row["reasons"]
+    assert len(d.replay_calls) == 1 and not (repo / OVR).exists() and approver.asked == []
+
+
+def test_human_veto_logged_and_dropped(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    go(d, repo, tmp_path, approver=ScriptedApprover(["veto"]))
+    veto = [json.loads(x) for x in (tmp_path / "runs/vetoes.jsonl").read_text().splitlines()]
+    assert veto[0]["outcome"] == "vetoed" and veto[0]["human"] == "veto"
+    assert not (repo / OVR).exists() and done_rows(tmp_path)[0]["outcome"] == "vetoed"
+
+
+def test_human_not_asked_when_check_fails(tmp_path, repo):
+    d = FakeDeps(tmp_path, metrics={None: BASE, "Prefer specific gaps.\n": {**BETTER, "false_gap_rate": 0.5}})
+    approver = ScriptedApprover([])
+    go(d, repo, tmp_path, approver=approver)
+    assert approver.asked == [] and "false-gap rate got worse beyond noise" in done_rows(tmp_path)[0]["reasons"]
+
+
+def test_budget_exceeded_stops_cleanly_and_cleans_copy(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    d.on_evaluate = lambda ov, cp: (_ for _ in ()).throw(BudgetExceeded("total")) if "improver-" in str(cp) else None
+    before = build_manifest(repo, [])
+    res = go(d, repo, tmp_path, rounds=3)
+    assert res.stop_reason == "budget" and build_manifest(repo, []) == before
+    rows = read_rounds(tmp_path / "runs")
+    assert any(r["step"] == "stopped" and r["reason"] == "budget" for r in rows)
+    assert res.frozen["round"] == 0  # clean stop: the prior state (baseline) is frozen
+    assert len(d.transport.calls) == 1  # stopped in round 1, nothing more spent
+
+
+@pytest.mark.parametrize("path", ["success", "drop", "exception"])
+def test_copy_cleaned_up_on_every_exit_path(path, tmp_path, repo, monkeypatch):
+    made = []
+    real = orchestrate.apply_diff
+
+    def spy(diff, workdir, *a, **k):
+        out = real(diff, workdir, *a, **k)
+        made.append(Path(str(out[0])[:-len(OVR)]))
+        return out
+    monkeypatch.setattr(orchestrate, "apply_diff", spy)
+    d = FakeDeps(tmp_path, metrics=None if path != "drop" else {None: BASE})
+    if path == "exception":
+        d.on_evaluate = lambda ov, cp: (_ for _ in ()).throw(RuntimeError("boom")) if "improver-" in str(cp) else None
+        with pytest.raises(RuntimeError, match="boom"):
+            go(d, repo, tmp_path)
+    else:
+        go(d, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert made and not made[0].exists()
+
+
+# ---------------- what the improver sees ----------------
+
+def test_improver_view_only_input_to_improver(tmp_path, repo):
+    d = FakeDeps(tmp_path, failures=lambda i, r: (["doi:10.1234/x"], []))
+    go(d, repo, tmp_path, approver=ScriptedApprover(["veto"]))
+    (user,) = d.transport.calls
+    assert "Run report for topic" in user and "doi:10.1234/x" in user
+    for bad in ("5.37", "mean_match", "gain", "margin", "noise", *SPLIT.test, "overfit"):
+        assert bad not in user, bad
+
+
+def test_prior_rejected_fixed_vocabulary_only(tmp_path, repo, monkeypatch):
+    seen = []
+    real = orchestrate.propose_change
+
+    def spy(view, llm, **kw):
+        seen.append(list(kw["prior_rejected"] or []))
+        return real(view, llm, **kw)
+    monkeypatch.setattr(orchestrate, "propose_change", spy)
+    d = FakeDeps(tmp_path, replies=[reply(BAD_DIFF), "no diff here", reply(NEW_DIFF)],
+                 metrics={None: BASE, "Prefer specific gaps.\n": SLIGHT})
+    go(d, repo, tmp_path, rounds=4)
+    assert seen[0] == [] and seen[1] and all(r in FIXED_REASONS for s in seen for r in s)
+    assert all(not re.search(r"\d", r) for s in seen for r in s)
+    assert "main score did not rise beyond noise" in seen[3]
+
+
+def test_proposal_parse_error_skips_round_not_crash(tmp_path, repo):
+    d = FakeDeps(tmp_path, replies=["I would change things."])
+    go(d, repo, tmp_path)
+    row = done_rows(tmp_path)[0]
+    assert row["outcome"] == "skipped" and row["reasons"] == ["proposal unusable"]
+    assert len(d.eval_calls) == 1  # baseline only
+
+
+def test_view_leak_skips_round_not_crash(tmp_path, repo):
+    d = FakeDeps(tmp_path, failures=lambda i, r: ([], [(1, "gap about GPT-3.5 scaling", None)]))
+    go(d, repo, tmp_path)
+    assert done_rows(tmp_path)[0]["reasons"] == ["proposal unusable"] and d.transport.calls == []
+
+
+def test_disallowed_change_recorded_and_continues(tmp_path, repo):
+    # a failure in every baseline, so round 2 has regression cases (an empty suite fails after round one)
+    d = FakeDeps(tmp_path, replies=[reply(BAD_DIFF), reply(NEW_DIFF)], failures=lambda i, r: (["doi:10.1234/x"], []))
+    go(d, repo, tmp_path, rounds=2, approver=ScriptedApprover(["approve"]))
+    rows = done_rows(tmp_path)
+    assert rows[0]["outcome"] == "rejected" and rows[0]["reasons"] == ["change outside the allowed files"]
+    assert rows[1]["outcome"] == "kept" and (repo / "navigator/loop/gate.py").read_text() == "G = 1\n"
+
+
+# ---------------- manifest ----------------
+
+def test_manifest_verified_before_and_after_eval(tmp_path, repo, monkeypatch):
+    d = FakeDeps(tmp_path)
+    real = orchestrate.verify_unchanged_outside_allowlist
+    monkeypatch.setattr(orchestrate, "verify_unchanged_outside_allowlist",
+                        lambda root, m, *a: (d.events.append(("verify", Path(root))), real(root, m, *a))[1])
+    go(d, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    i = next(i for i, e in enumerate(d.events) if e[0] == "evaluate" and "improver-" in str(e[1]))
+    assert any(e[0] == "verify" for e in d.events[:i]) and any(e[0] == "verify" for e in d.events[i + 1:])
+
+
+def test_protected_file_changed_during_eval_raises_and_aborts_round(tmp_path, repo):
+    d = FakeDeps(tmp_path, replies=[reply(NEW_DIFF)])
+
+    def tamper(ov, cp):
+        if "improver-" in str(cp):
+            (cp.parents[1] / "loop" / "gate.py").write_text("G = 666\n")
+    d.on_evaluate = tamper
+    with pytest.raises(ProtectedFileChanged):
+        go(d, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert not (repo / OVR).exists() and not (tmp_path / "runs/states/round-1").exists()
+    assert not (tmp_path / "runs/frozen_round.json").exists()
+
+
+def test_kept_change_copies_only_allowlisted_files(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    d.on_evaluate = lambda ov, cp: (cp.parents[2] / "stray.txt").write_text("x") if "improver-" in str(cp) else None
+    before = build_manifest(repo)
+    with pytest.raises(ProtectedFileChanged):  # a stray file in the copy is caught, never copied
+        go(d, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert build_manifest(repo) == before and not (repo / OVR).exists()
+    d2 = FakeDeps(tmp_path)
+    go(d2, repo, tmp_path / "second", approver=ScriptedApprover(["approve"]))
+    allowlist.verify_unchanged_outside_allowlist(repo, before)  # only allowlisted files changed
+    assert (repo / OVR).exists() and not (repo / "stray.txt").exists()
+
+
+# ---------------- state, resume, frozen ----------------
+
+def test_resume_skips_completed_evaluations_no_respend(tmp_path, repo):
+    d = FakeDeps(tmp_path, replies=[reply(NEW_DIFF), RuntimeError("crash")],
+                 metrics={None: BASE, "Prefer specific gaps.\n": SLIGHT})
+    with pytest.raises(RuntimeError, match="crash"):
+        go(d, repo, tmp_path, rounds=2)
+    assert len(d.eval_calls) == 2 and len(d.transport.calls) == 2  # baseline + round-1 copy; round 2 crashed
+    d2 = FakeDeps(tmp_path, replies=[reply(NEW_DIFF)], metrics={None: BASE, "Prefer specific gaps.\n": SLIGHT})
+    go(d2, repo, tmp_path, rounds=2)
+    assert d2.eval_calls == [] and len(d2.transport.calls) == 1  # round 1 not re-run, evaluations reused
+    assert [r["round"] for r in done_rows(tmp_path)] == [1, 2]
+
+
+def test_completed_loop_refuses_rerun(tmp_path, repo):
+    go(FakeDeps(tmp_path), repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert (tmp_path / "runs/frozen_round.json").exists()
+    d = FakeDeps(tmp_path)
+    with pytest.raises(LoopAlreadyFrozen):
+        go(d, repo, tmp_path)
+    assert d.eval_calls == []
+
+
+def test_rounds_jsonl_contains_scoring_details_but_improver_input_does_not(tmp_path, repo):
+    d = FakeDeps(tmp_path, metrics={None: BASE, "Prefer specific gaps.\n": SLIGHT})
+    go(d, repo, tmp_path, rounds=2)
+    rows = done_rows(tmp_path)
+    r = rows[0]
+    assert r["gain"] == pytest.approx(0.1) and r["margin"] == pytest.approx(0.2)
+    assert r["before"]["mean_match"] == pytest.approx(5.37) and r["se"]["mean_match"] == 0.1
+    assert set(r["checks"]) >= {"main_gain", "regression"} and "spend" in r
+    for user in d.transport.calls:
+        assert "5.37" not in user and "0.2" not in user and "gain" not in user
+
+
+def test_suite_accumulates_cases_across_rounds_and_dedups(tmp_path, repo):
+    keys = {0: ["doi:10.1234/a"], 1: ["doi:10.1234/a", "doi:10.1234/b"]}
+    d = FakeDeps(tmp_path, failures=lambda i, r: (keys.get(i, keys[1]), []), replay_pass=False)
+    go(d, repo, tmp_path, rounds=2)
+    assert len(list((tmp_path / "runs/suite/cases").glob("*.json"))) == 2
+    assert len(d.replay_calls) == 1 + 2  # round 1 replays one case, round 2 both
+
+
+def test_empty_suite_only_allowed_round_one(tmp_path, repo):
+    d = FakeDeps(tmp_path, replies=[reply(NEW_DIFF), reply(EDIT_DIFF)],
+                 metrics={None: BASE, "Prefer specific gaps.\n": BETTER,
+                          "Prefer very specific gaps.\n": {**BETTER, "mean_match": 7.37}})
+    go(d, repo, tmp_path, rounds=2, approver=ScriptedApprover(["approve"]))
+    rows = done_rows(tmp_path)
+    assert rows[0]["outcome"] == "kept" and "no regression cases yet" in rows[0]["reasons"]
+    assert rows[1]["outcome"] == "dropped" and "regression suite is empty after round one" in rows[1]["reasons"]
+
+
+def test_no_overfit_jsonl_written(tmp_path, repo):
+    go(FakeDeps(tmp_path), repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert not list(tmp_path.rglob("*overfit*"))
+
+
+# ---------------- CLI ----------------
+
+def test_cli_refuses_without_cap_and_confirm_live(monkeypatch, capsys):
+    called = []
+    monkeypatch.setattr(cli, "_start", lambda *a, **k: called.append(a) or 0)
+    assert cli.main(["--run", "--cap-usd", "5"]) == 2  # no --confirm-live
+    assert cli.main(["--run", "--confirm-live"]) == 2  # no cap
+    assert cli.main(["--run", "--confirm-live", "--cap-usd", "inf"]) == 2
+    assert cli.main(["--run", "--confirm-live", "--cap-usd", "0"]) == 2
+    assert cli.main(["--dry-run"]) == 2  # a dry run spends too: cap required
+    assert called == []
+    assert cli.main(["--run", "--confirm-live", "--cap-usd", "5", "--rounds", "3"]) == 0
+    assert cli.main(["--cap-usd", "2"]) == 0
+    assert [(c[1], c[2], c[3]) for c in called] == [(False, 5.0, 3), (True, 2.0, 1)]

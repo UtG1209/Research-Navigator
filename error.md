@@ -112,3 +112,10 @@ Entry format:
 - Cause: git apply only accepts hunks without context at the start or end of a file unless --unidiff-zero is given.
 - Fix: test diffs carry one context line on each side; the improver prompt shows the C.yaml lines with one neighbour each side so proposals can do the same. --unidiff-zero is not used.
 - Prevent: write test diffs with context, or generate them with `git diff --no-index`.
+
+## E-T16b. Every real missed key paper made propose_change raise ViewLeak
+- Date: 2026-11-22. Where: navigator/loop/improver.py _check_view (found wiring Task 16b).
+- Symptom: a round whose view listed a missed key paper (`  - doi:10.1234/x`) was skipped as "proposal unusable"; ViewLeak on pattern `\d+\.\d+`.
+- Cause: improver_view (Task 13) prints missed key ids, whose DOI prefix (10.NNNN) and arXiv ids (2101.00001) are decimals; the defence-in-depth re-check in _check_view (Task 15) stripped only the "cost USD" decimal. Unit tests of each task never put a missed key into the view they passed to propose_change.
+- Fix: _check_view skips a line only if it is exactly "  - <doi:/arxiv: id>" (the same id regex improver_view validates with); any other text on the line is still checked. Test test_view_with_missed_doi_and_arxiv_keys_is_accepted.
+- Prevent: test the producer and the consumer of a leak-checked text together (the orchestrator tests now do).

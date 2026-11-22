@@ -280,3 +280,14 @@ def test_surface_invalid_yaml_raises_clear_error(repo):
         c.write_text(bad)
         with pytest.raises(EditableSurfaceError):
             read_editable_surface(repo)
+
+
+def test_view_with_missed_doi_and_arxiv_keys_is_accepted(repo):
+    # improver_view lists missed key papers as "  - doi:10.NNNN/..." lines; their decimals are ids, not scores
+    s = StageScores(screening_recall=0.5, false_gap_rate=0.0, specific_rate=None, n_gaps=2)
+    v = improver_view(s, [st(5), st(8)], topic_id="ML01", missed_keys=["doi:10.1145/3292500", "arxiv:2101.00001v2"])
+    llm, t = fake_llm()
+    propose_change(v, llm, round_index=1, repo_root=repo, cfg=CFG)
+    assert "doi:10.1145/3292500" in t.calls[0][2]
+    with pytest.raises(ViewLeak):  # only a whole id line is exempt
+        propose_change(ImproverView(v + "  - doi:10.1145/x mean 7.5\n"), llm, round_index=1, repo_root=repo, cfg=CFG)
