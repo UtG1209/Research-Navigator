@@ -26,10 +26,14 @@ ARC_ISOLATION = {"web_search": {"enabled": False, "enable_scholar": False, "enab
 ARC_LLM = {"base_url": "http://search-proxy:8080/llm/v1", "api_key": "", "fallback_models": []}
 
 
-def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir: Path) -> Path:
+def snapshot_path(system: str, topic: str, seed: int, run_dir: Path) -> Path:
     slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:40] or "topic"
     h = hashlib.sha256(topic.encode()).hexdigest()[:8]  # distinct topics never share a dir
-    snap = Path(run_dir) / f"{system}__{slug}-{h}__seed{seed}"
+    return Path(run_dir) / f"{system}__{slug}-{h}__seed{seed}"
+
+
+def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir: Path) -> Path:
+    snap = snapshot_path(system, topic, seed, run_dir)
     if snap.exists() or snap.is_symlink():
         raise SnapshotExists(str(snap))  # never delete a finished run; the caller decides
     evo = snap / "evolution"

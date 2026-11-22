@@ -1,0 +1,19 @@
+# Frozen base prompt override for every ARC condition (D17). NOT improver-editable (rule 3).
+# Stage 8 (hypothesis_gen) writes the reply of the hypothesis_synthesize sub-prompt to stage-08/hypotheses.md
+# (researchclaw/pipeline/_helpers.py _synthesize_perspectives); our parser reads that file.
+sub_prompts:
+  hypothesis_synthesize:
+    system: >-
+      You are a senior research director. You turn several research perspectives into a ranked list of open
+      research gaps. You answer with JSON only.
+    user: |-
+      Below are ideas generated from different research perspectives on the topic.
+      Identify the most important open research gaps they point to: problems that the existing literature has
+      not yet solved and that a future paper could address.
+
+      Return ONLY a JSON array with at most 10 items, most important first, in this exact shape:
+      [{"rank": 1, "text": "<one or two sentences stating the gap specifically>"}, {"rank": 2, "text": "..."}]
+      Ranks are consecutive integers starting at 1. Do not repeat a gap. Return fewer than 10 items if there are
+      fewer real gaps; never pad the list. No prose, no markdown fences.
+
+      {perspectives}

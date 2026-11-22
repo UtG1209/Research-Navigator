@@ -36,3 +36,10 @@ class Scores(BaseModel):
 class Decision(BaseModel):
     keep: bool
     reasons: list[str]
+
+
+class Phase1Result(BaseModel):
+    gaps: list[Gap]  # at most 10, ranks 1..n, never padded or invented
+    retrieved: list[Paper]  # every paper the search proxy returned to ARC in this run, first-seen order
+    n_dropped: int = 0  # empty or duplicate gaps removed by the parser
+    parse_ok: bool = True  # False: stage 8 output and its one repair both failed to parse, so gaps == []

@@ -1,0 +1,365 @@
+"""ARC phase-1 runner, tested against a stub ARC launcher (no Docker, no network, no real LLM)."""
+import json
+import sys
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+import yaml
+
+from navigator.config.loader import Budgets, ShimConfig, load_config
+from navigator.isolation.container import ExitInfo
+from navigator.llm import LLM, SpendTracker
+from navigator.loop.trace import load_trace
+from navigator.systems import arc_runner, factory
+from navigator.systems.arc_runner import LeakRisk, parse_gaps, run_phase1
+
+ROOT = Path(__file__).resolve().parent.parent
+CFG = load_config(ROOT / "navigator/config/base.yaml")
+NAMES = {n: i for i, n in arc_runner.STAGE_NAMES.items()}
+
+
+def paper(i, published="2024-01-0{}"):
+    return {"id": f"p{i}", "title": f"Title {i}", "abstract": "a", "published": published.format(i % 9 + 1),
+            "source": "openalex", "doi": None}
+
+
+def gaps_json(n, reverse=False):
+    items = [{"rank": r, "text": f"gap {r}"} for r in range(1, n + 1)]
+    return json.dumps(items[::-1] if reverse else items)
+
+
+class Transport:
+    def __init__(self, reply="ok"):
+        self.calls, self.reply = [], reply
+
+    def __call__(self, spec, system, user, seed, params):
+        self.calls.append((system, user))
+        return (self.reply() if callable(self.reply) else self.reply), 100, 50, "stop"
+
+
+def make_agent(transport=None, budgets=None, limiter=None):
+    t = transport or Transport()
+    tracker = SpendTracker(budgets or CFG.budgets)
+    llm = LLM(CFG.agent, tracker=tracker, transport=t, sleep=lambda s: None, limiter=limiter)
+    return factory.Agent(llm=llm, limiter=limiter, tracker=tracker), t
+
+
+def cfg(**shim):
+    return CFG.model_copy(update={"shim": ShimConfig(host="127.0.0.1", port=0, **shim)})
+
+
+def shim_post(port, content="hi"):
+    body = json.dumps({"model": CFG.agent.model, "messages": [{"role": "user", "content": content}]}).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=body,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers)
+
+
+class StubArc:
+    """Fake ARC container: writes stage dirs, logs papers as the proxy would, optionally calls the shim."""
+
+    def __init__(self, hyps=None, papers=None, novelty=None, extra_candidate=None, on_stage=None):
+        self.hyps = gaps_json(3) if hyps is None else hyps
+        self.papers = [paper(1), paper(2), paper(3)] if papers is None else papers
+        self.novelty = novelty or []
+        self.extra_candidate, self.on_stage = extra_candidate, on_stage
+        self.calls: list[dict] = []
+        self.killed: list[str] = []
+        self.kill_event = threading.Event()
+
+    def kill(self, tag):
+        self.killed.append(tag)
+        self.kill_event.set()
+
+    def __call__(self, cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s):
+        stage = NAMES[cmd[cmd.index("--from-stage") + 1]]
+        evo = sorted(p.name for p in (workdir / "evolution").glob("*.jsonl"))
+        lessons = [ln for p in (workdir / "evolution").glob("*.jsonl") for ln in p.read_text().splitlines() if ln]
+        self.calls.append({"stage": stage, "cmd": cmd, "evo": evo, "lessons": lessons, "tag": tag})
+        self.kill_event.clear()
+        if self.on_stage and (r := self.on_stage(stage, self, shim_port, workdir)) is not None:
+            return r
+        d = workdir / f"stage-{stage:02d}"
+        d.mkdir(exist_ok=True)
+        log = proxy_log_dir / "proxy.jsonl"
+        if stage == 4:
+            with log.open("a") as f:
+                f.write(json.dumps({"q": "topic", "limit": 20, "papers": self.papers}) + "\n")
+            rows = [{"paper_id": p["id"], "title": p["title"]} for p in self.papers]
+            if self.extra_candidate:
+                rows.append(self.extra_candidate)
+            (d / "candidates.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        elif stage == 8:
+            (d / "hypotheses.md").write_text(self.hyps)
+            if self.novelty:
+                with log.open("a") as f:
+                    f.write(json.dumps({"q": "novelty", "limit": 20, "papers": self.novelty}) + "\n")
+        else:
+            (d / "out.md").write_text("x")
+        with (workdir / "evolution" / "lessons.jsonl").open("a") as f:  # ARC writes lessons after each launch
+            f.write('{"text": "written by ARC"}\n')
+        return ExitInfo(0, False, "", "")
+
+
+def run(stub, tmp_path, system="A", agent=None, **kw):
+    agent = agent or make_agent()[0]
+    return run_phase1(system, "graph neural nets", 0, tmp_path / "run", cfg=kw.pop("cfg", cfg()), agent=agent,
+                      launch=stub, kill=stub.kill, poll_s=0.01, **kw)
+
+
+@pytest.fixture(autouse=True)
+def seed_dir(tmp_path, monkeypatch):
+    d = tmp_path / "dev_seed"
+    d.mkdir()
+    (d / "lessons.jsonl").write_text('{"timestamp": "2020-01-01T00:00:00+00:00", "text": "dev lesson"}\n')
+    monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", d)
+    ov = tmp_path / "overrides"
+    ov.mkdir()
+    monkeypatch.setattr(arc_runner, "OVERRIDES_DIR", ov)
+    return d
+
+
+# ---- gaps ----
+
+def test_returns_at_most_10_gaps_ranked(tmp_path):
+    r = run(StubArc(hyps=gaps_json(12, reverse=True)), tmp_path)
+    assert [g.rank for g in r.gaps] == list(range(1, 11))
+    assert [g.text for g in r.gaps] == [f"gap {i}" for i in range(1, 11)]  # sorted by the model's rank
+
+
+def test_fewer_than_10_not_padded(tmp_path):
+    r = run(StubArc(hyps=gaps_json(3)), tmp_path)
+    assert [g.text for g in r.gaps] == ["gap 1", "gap 2", "gap 3"]
+    assert r.n_dropped == 0
+
+
+def test_duplicate_and_empty_gaps_dropped_and_counted(tmp_path):
+    hyps = "Here you go:\n```json\n" + json.dumps([
+        {"rank": 1, "text": "Gap A"}, {"rank": 2, "text": "  gap   a "}, {"rank": 3, "text": ""},
+        {"rank": 4, "text": "   "}, {"rank": 5, "text": "Gap B"}]) + "\n```\n"
+    r = run(StubArc(hyps=hyps), tmp_path)
+    assert [(g.rank, g.text) for g in r.gaps] == [(1, "Gap A"), (2, "Gap B")]
+    assert r.n_dropped == 3
+
+
+def test_parse_gaps_accepts_object_with_gaps_key():
+    gaps, dropped = parse_gaps('{"gaps": [{"rank": 2, "text": "b"}, {"rank": 1, "text": "a"}]}')
+    assert [g.text for g in gaps] == ["a", "b"] and dropped == 0
+
+
+def test_gap_parser_retries_once_then_zero_gaps(tmp_path):
+    agent, t = make_agent(Transport(reply="still not json"))
+    r = run(StubArc(hyps="1. some prose gap\n2. another"), tmp_path, agent=agent)
+    assert r.gaps == [] and r.parse_ok is False
+    assert len(t.calls) == 1  # exactly one repair call, never a second
+    assert "some prose gap" in t.calls[0][1]
+
+
+def test_gap_parser_repair_success_is_used(tmp_path):
+    agent, t = make_agent(Transport(reply=gaps_json(2)))
+    r = run(StubArc(hyps="prose"), tmp_path, agent=agent)
+    assert [g.text for g in r.gaps] == ["gap 1", "gap 2"] and r.parse_ok and len(t.calls) == 1
+
+
+# ---- stages, resume, traces ----
+
+def test_run_phase1_stops_after_stage_8(tmp_path):
+    stub = StubArc()
+    run(stub, tmp_path)
+    assert [c["stage"] for c in stub.calls] == list(range(1, 9))
+    for c in stub.calls:
+        cmd = c["cmd"]
+        assert cmd[cmd.index("--to-stage") + 1] == cmd[cmd.index("--from-stage") + 1]
+        assert NAMES[cmd[cmd.index("--to-stage") + 1]] <= 8
+
+
+def test_resume_skips_completed_stages(tmp_path):
+    def crash(stage, stub, port, wd):
+        if stage == 5:
+            raise RuntimeError("host crashed")
+    stub = StubArc(on_stage=crash)
+    with pytest.raises(RuntimeError):
+        run(stub, tmp_path)
+    assert [c["stage"] for c in stub.calls] == [1, 2, 3, 4, 5]
+    stub2 = StubArc()
+    run(stub2, tmp_path)
+    assert [c["stage"] for c in stub2.calls] == [5, 6, 7, 8]
+    stub3 = StubArc()
+    agent, t = make_agent()
+    r = run(stub3, tmp_path, agent=agent)
+    assert stub3.calls == [] and t.calls == [] and len(r.gaps) == 3  # finished run: nothing relaunched or spent
+
+
+def test_resume_after_crash_mid_stage_tracer_loads_cleanly(tmp_path):
+    def crash(stage, stub, port, wd):
+        if stage == 3:
+            with (tmp_path / "run" / "trace.jsonl").open("a") as f:
+                f.write('{"stage": 3, "inp')  # half-written record
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        run(StubArc(on_stage=crash), tmp_path)
+    run(StubArc(), tmp_path)
+    stages = [t.stage for t in load_trace(tmp_path / "run")]
+    assert stages == list(range(1, 9))
+
+
+def test_resume_refuses_other_identity(tmp_path):
+    def crash(stage, *a):
+        if stage == 2:
+            raise RuntimeError
+    with pytest.raises(RuntimeError):
+        run(StubArc(on_stage=crash), tmp_path)
+    with pytest.raises(ValueError, match="checkpoint"):
+        run(StubArc(), tmp_path, system="B")
+
+
+def test_stage_traces_written(tmp_path):
+    def llm_at_2(stage, stub, port, wd):
+        if stage == 2:
+            assert shim_post(port)[0] == 200
+    agent, t = make_agent()
+    run(StubArc(on_stage=llm_at_2), tmp_path, agent=agent)
+    tr = {x.stage: x for x in load_trace(tmp_path / "run")}
+    assert sorted(tr) == list(range(1, 9))
+    assert [c["kind"] for c in tr[2].tool_calls] == ["llm"] and tr[2].cost_usd > 0
+    assert tr[4].tool_calls[0]["kind"] == "search" and tr[4].tool_calls[0]["ids"] == ["p1", "p2", "p3"]
+    assert "candidates.jsonl" in tr[4].outputs["files"]
+    assert len(t.calls) == 1
+
+
+def test_stage_failure_raises_and_keeps_checkpoint(tmp_path):
+    stub = StubArc(on_stage=lambda s, *a: ExitInfo(1, False, "", "boom") if s == 6 else None)
+    with pytest.raises(arc_runner.ArcStageFailed):
+        run(stub, tmp_path)
+    ck = json.loads((tmp_path / "run" / "checkpoint.json").read_text())
+    assert ck["completed"] == [1, 2, 3, 4, 5]
+
+
+# ---- retrieved and leak guard ----
+
+def test_retrieved_matches_proxy_log(tmp_path):
+    stub = StubArc(papers=[paper(1), paper(2), paper(3)], novelty=[paper(2), paper(7)])
+    r = run(stub, tmp_path)
+    assert [p.id for p in r.retrieved] == ["p1", "p2", "p3", "p7"]
+    log = [json.loads(ln) for ln in (tmp_path / "run" / "proxy" / "proxy.jsonl").read_text().splitlines()]
+    assert {p.id for p in r.retrieved} == {p["id"] for e in log for p in e["papers"]}
+
+
+def test_leak_risk_when_paper_enters_outside_proxy(tmp_path):
+    stub = StubArc(extra_candidate={"id": "seminal-vaswani2017", "title": "Attention Is All You Need",
+                                    "source": "seminal_library"})
+    with pytest.raises(LeakRisk):
+        run(stub, tmp_path)
+    assert max(c["stage"] for c in stub.calls) == 4  # fails closed right after stage 4
+
+
+def test_leak_risk_when_logged_id_has_other_title(tmp_path):
+    stub = StubArc(extra_candidate={"paper_id": "p1", "title": "Invented title"})
+    with pytest.raises(LeakRisk):
+        run(stub, tmp_path)
+
+
+def test_entry_patches_route_search_and_neutralise_seminal(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "vendor/AutoResearchClaw"))
+    import researchclaw.data as d
+    import researchclaw.literature as lit
+    import researchclaw.literature.search as s
+    for mod, name in ((s, "search_papers"), (s, "search_papers_multi_query"), (lit, "search_papers"),
+                      (d, "load_seminal_papers")):
+        monkeypatch.setattr(mod, name, getattr(mod, name))  # restored after the test
+    from navigator.systems import arc_entry
+    seen = []
+
+    def fetch(q, limit):
+        seen.append((q, limit))
+        return [paper(1), paper(2)] if q == "a" else [paper(2)]
+    arc_entry.install_patches(fetch)
+    assert d.load_seminal_papers("transformer attention") == []
+    out = s.search_papers_multi_query(["a", "b"], limit_per_query=5, sources=["arxiv"], year_min=2020)
+    assert [p.paper_id for p in out] == ["p1", "p2"] and out[0].year == 2024
+    assert seen == [("a", 5), ("b", 5)]
+    assert lit.search_papers is s.search_papers
+
+
+# ---- lessons, configs, overrides ----
+
+def _lessons_test(tmp_path, system):
+    stub = StubArc()
+    run(stub, tmp_path, system=system)
+    return stub
+
+
+def test_A_lessons_off_B_on(tmp_path):
+    a = _lessons_test(tmp_path / "a", "A")
+    assert all(c["lessons"] == [] for c in a.calls)  # ARC's own end-of-launch lessons are reset each stage
+    b = _lessons_test(tmp_path / "b", "B")
+    for c in b.calls:
+        assert len(c["lessons"]) == 1 and "dev lesson" in c["lessons"][0]
+
+
+@pytest.mark.parametrize("system", ["A", "B", "C"])
+def test_launch_command_uses_output_work(tmp_path, system):
+    stub = _lessons_test(tmp_path, system)
+    for c in stub.calls:
+        cmd = c["cmd"]
+        assert cmd[cmd.index("--output") + 1] == "/work"
+        assert cmd[cmd.index("--config") + 1] == "/work/arc_config.yaml"
+        assert "--auto-approve" in cmd and "--skip-preflight" in cmd
+
+
+def _snap_cfg(tmp_path):
+    snap = next(p for p in (tmp_path / "run").iterdir() if p.is_dir() and "__seed" in p.name)
+    return snap, yaml.safe_load((snap / "arc_config.yaml").read_text())
+
+
+def test_C_applies_overrides_A_and_B_do_not(tmp_path):
+    (arc_runner.OVERRIDES_DIR / "synthesis.md").write_text("Prefer specific gaps.")
+    for system in ("A", "B", "C"):
+        run(StubArc(), tmp_path / system, system=system)
+        snap, c = _snap_cfg(tmp_path / system)
+        assert c["prompts"]["custom_file"] == "/work/prompts/base.yaml"
+        assert (snap / "prompts" / "base.yaml").exists()
+        assert "navigator" not in c
+        if system == "C":
+            assert c["prompts"]["extra_prompts"] == {"synthesis": "/work/prompts/extra/synthesis.md"}
+            assert (snap / "prompts/extra/synthesis.md").read_text() == "Prefer specific gaps."
+        else:
+            assert c["prompts"]["extra_prompts"] == {}
+            assert not (snap / "prompts" / "extra").exists()
+
+
+def test_override_with_unknown_stage_key_is_refused(tmp_path):
+    (arc_runner.OVERRIDES_DIR / "synthesys.md").write_text("typo")
+    with pytest.raises(ValueError, match="synthesys"):
+        run(StubArc(), tmp_path, system="C")
+
+
+def test_base_override_targets_stage8_synthesis_and_asks_for_ranked_json():
+    base = yaml.safe_load((ROOT / "navigator/systems/prompts/base.yaml").read_text())
+    user = base["sub_prompts"]["hypothesis_synthesize"]["user"]
+    assert "{perspectives}" in user and "10" in user and "rank" in user and "JSON" in user
+
+
+def test_B_and_C_yaml_exist_and_C_lists_override_dir():
+    b = yaml.safe_load((ROOT / "navigator/config/B.yaml").read_text())
+    c = yaml.safe_load((ROOT / "navigator/config/C.yaml").read_text())
+    a = yaml.safe_load((ROOT / "navigator/config/A.yaml").read_text())
+    assert b == a
+    assert c.pop("navigator") == {"prompt_overrides_dir": "navigator/loop/overrides/"} and c == a
+    assert (ROOT / "navigator/loop/overrides/README.md").exists()
+
+
+# ---- factory ----
+
+def test_factory_builds_one_agent_per_process(monkeypatch):
+    monkeypatch.setattr(factory, "_agent", None)
+    a, b = factory.get_agent(CFG), factory.get_agent()
+    assert a is b and a.llm.limiter is a.limiter and a.llm.tracker is a.tracker
+    assert a.limiter is not None and a.limiter.tpm == CFG.agent.tpm

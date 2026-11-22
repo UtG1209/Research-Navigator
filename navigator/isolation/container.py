@@ -58,7 +58,10 @@ def build_image() -> None:
 
 def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout_s: int, *,
                      T: date | None = None, cpus: float | None = None, memory: str | None = None,
-                     cache_dir: Path | None = None) -> ExitInfo:
+                     cache_dir: Path | None = None, tag: str | None = None, proxy_log_dir: Path | None = None,
+                     shim_port: int | None = None) -> ExitInfo:
+    """tag names the containers (ARC is nav-arc-<tag>, see kill_arc). proxy_log_dir receives the proxy's
+    request log (proxy.jsonl), outside the ARC workdir so ARC cannot write it."""
     bad = [k for k in env if SECRET_KEY.search(k)]
     if bad:  # LLM keys stay with the host shim (navigator/llm_shim.py); see decisions.md
         raise ValueError(f"secret env keys not allowed in the ARC container: {bad}")
@@ -68,7 +71,7 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
     cfg = load_config(ROOT / "navigator/config/base.yaml")
     T, cpus, memory = T or cfg.T, cpus or cfg.container.cpus, memory or cfg.container.memory
     Path(workdir).mkdir(parents=True, exist_ok=True)
-    tag = uuid.uuid4().hex[:8]
+    tag = tag or uuid.uuid4().hex[:8]
     internal, outside, proxy = f"nav-int-{tag}", f"nav-out-{tag}", f"{PROXY}-{tag}"
     hard = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
             "--user", f"{os.getuid()}:{os.getgid()}", "--cpus", str(cpus), "--memory", memory,
@@ -80,10 +83,14 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
         # Proxy: agent guard on, only the T it is given; its cache is a separate mount from the ARC workdir.
         cache = Path(cache_dir or workdir.parent / "search_cache")
         cache.mkdir(parents=True, exist_ok=True)
+        log = []
+        if proxy_log_dir is not None:
+            Path(proxy_log_dir).mkdir(parents=True, exist_ok=True)
+            log = ["-v", f"{Path(proxy_log_dir).resolve()}:/proxylog", "-e", "NAVIGATOR_PROXY_LOG=/proxylog/proxy.jsonl"]
         # host.docker.internal reaches the host shim (built in on Docker Desktop; host-gateway maps it on Linux)
         r = _docker("run", "-d", "--rm", "--name", proxy, "--network", outside, *hard,
                     "--add-host", "host.docker.internal:host-gateway",
-                    "-e", f"NAVIGATOR_SHIM_URL=http://host.docker.internal:{cfg.shim.port}",
+                    "-e", f"NAVIGATOR_SHIM_URL=http://host.docker.internal:{shim_port or cfg.shim.port}", *log,
                     "-v", f"{cache}:/cache", "-e", f"NAVIGATOR_T={T.isoformat()}", "-e", "NAVIGATOR_AGENT=1",
                     "-e", "NAVIGATOR_CACHE=/cache/search.sqlite", IMAGE, "python", "/app/search_proxy.py")
         if r.returncode:
@@ -115,3 +122,8 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
         (Path(workdir).resolve().parent / f".env-{tag}").unlink(missing_ok=True)
         _docker("network", "rm", internal)
         _docker("network", "rm", outside)
+
+
+def kill_arc(tag: str) -> None:
+    """Stop a running ARC container started with run_in_container(tag=tag); run_in_container then cleans up."""
+    _docker("rm", "-f", f"nav-arc-{tag}")

@@ -4,11 +4,13 @@
 - GET|POST /llm/v1/*         forwarded to the host LLM shim at NAVIGATOR_SHIM_URL + /v1/* (Authorization dropped).
 - everything else            403, including every CONNECT: the ARC side holds no LLM keys and has no LLM route.
 Env: NAVIGATOR_T (YYYY-MM-DD), NAVIGATOR_CACHE (sqlite path), NAVIGATOR_AGENT=1 is set so the agent guard is live,
-NAVIGATOR_SHIM_URL (e.g. http://host.docker.internal:8765).
+NAVIGATOR_SHIM_URL (e.g. http://host.docker.internal:8765), NAVIGATOR_PROXY_LOG (optional jsonl path: one line
+per served search with the papers returned; the runner's `retrieved` and leak check read it).
 """
 import ipaddress
 import json
 import os
+import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +38,13 @@ def is_allowed(host: str, path: str) -> bool:
 
 
 _search = None
+_log_lock = threading.Lock()
+
+
+def log_search(q: str, limit: int, papers: list[dict]) -> None:
+    if path := os.environ.get("NAVIGATOR_PROXY_LOG"):
+        with _log_lock, open(path, "a") as f:
+            f.write(json.dumps({"q": q, "limit": limit, "papers": papers}, default=str) + "\n")
 
 
 def _get_search():
@@ -65,13 +74,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._forward_llm(u)
         q = parse_qs(u.query)
         try:
-            papers = _get_search().search(q["q"][0], int(q.get("limit", ["20"])[0]))
+            query, limit = q["q"][0], int(q.get("limit", ["20"])[0])
+            papers = [p.model_dump(mode="json") if hasattr(p, "model_dump") else vars(p)
+                      for p in _get_search().search(query, limit)]
+            log_search(query, limit, papers)  # logged before sending, so nothing reaches ARC unlogged
         except Exception as e:  # surface source errors; ARC must not silently fall back to invented papers
             body = json.dumps({"error": str(e)}).encode()
             self.send_response(502)
         else:
-            body = json.dumps([p.model_dump(mode="json") if hasattr(p, "model_dump") else vars(p) for p in papers],
-                              default=str).encode()
+            body = json.dumps(papers, default=str).encode()
             self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))

@@ -1,3 +1,4 @@
+import json
 import importlib.util
 import shutil
 import subprocess
@@ -295,3 +296,13 @@ def test_container_blocks_arbitrary_host(tmp_path):
     assert r["dns"] == "failed"                   # --dns 127.0.0.1
     assert r["search_status"] == 200 and r["search_is_list"]   # proxy reachable and serving (not a mere connection error)
     assert " 403 " in r["connect_example"]        # reached the proxy, and it refused (an error string fails here)
+
+
+def test_proxy_logs_each_search_with_papers(tmp_path, monkeypatch):
+    p = _proxy()
+    log = tmp_path / "proxy.jsonl"
+    monkeypatch.setenv("NAVIGATOR_PROXY_LOG", str(log))
+    p.log_search("q1", 5, [{"id": "a", "title": "A"}])
+    p.log_search("q2", 5, [])
+    rows = [json.loads(ln) for ln in log.read_text().splitlines()]
+    assert rows == [{"q": "q1", "limit": 5, "papers": [{"id": "a", "title": "A"}]}, {"q": "q2", "limit": 5, "papers": []}]
