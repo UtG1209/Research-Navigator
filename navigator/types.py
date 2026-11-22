@@ -19,9 +19,10 @@ class Gap(BaseModel):
 
 class StageScores(BaseModel):
     screening_recall: float
-    false_gap_rate: float
-    specific_rate: float
+    false_gap_rate: float  # 0.0 when there are no gaps; n_gaps tells the two apart
+    specific_rate: float | None = None  # None: specificity flags not provided
     citations_real: float | None = None
+    n_gaps: int = 0
 
 
 class Scores(BaseModel):

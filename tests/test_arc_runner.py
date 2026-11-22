@@ -97,6 +97,9 @@ class StubArc:
             if self.extra_candidate:
                 rows.append(self.extra_candidate)
             (d / "candidates.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        elif stage == 5:
+            (d / "shortlist.jsonl").write_text(json.dumps({"paper_id": "p2", "title": "T2", "abstract": "long",
+                                                           "doi": "10.1/x", "keep_reason": "r"}) + "\n\n")
         elif stage == 8:
             (d / "hypotheses.md").write_text(self.hyps)
             if self.novelty:
@@ -250,6 +253,7 @@ def test_stage_traces_written(tmp_path):
     assert [c["kind"] for c in tr[2].tool_calls] == ["llm"] and tr[2].cost_usd > 0
     assert tr[4].tool_calls[0]["kind"] == "search" and tr[4].tool_calls[0]["ids"] == ["p1", "p2", "p3"]
     assert "candidates.jsonl" in tr[4].outputs["files"]
+    assert tr[5].outputs["shortlist"] == [{"paper_id": "p2", "title": "T2", "doi": "10.1/x", "arxiv_id": None}]
     assert len(t.calls) == 1
 
 

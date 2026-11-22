@@ -350,8 +350,11 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
     calls = [{"kind": "search", "query": e["q"], "n": len(e["papers"]), "ids": [p["id"] for p in e["papers"]],
               "cost_usd": 0.0} for e in _log_entries(log)[n0:]]
     files = sorted(p.name for p in d.iterdir()) if d.is_dir() else []
-    tracer.record(stage, {"topic": topic, "cmd": cmd},
-                  {"files": files, "returncode": info.returncode, "relaunches": attempt}, calls, 0.0)
+    out = {"files": files, "returncode": info.returncode, "relaunches": attempt}
+    if stage == 5 and (f := d / "shortlist.jsonl").exists():  # kept papers, for screening recall (loop/evals.py)
+        out["shortlist"] = [{k: r.get(k) for k in ("paper_id", "title", "doi", "arxiv_id")}
+                            for r in map(json.loads, filter(str.strip, f.read_text().splitlines()))]
+    tracer.record(stage, {"topic": topic, "cmd": cmd}, out, calls, 0.0)
 
 
 def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer) -> Phase1Result:

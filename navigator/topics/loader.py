@@ -10,6 +10,7 @@ TOPICS_PATH = HERE / "topics.json"
 SPLIT_PATH = HERE / "split.json"
 LOCK_PATH = HERE / "split.lock"
 TOPICS_LOCK_PATH = HERE / "topics.lock"
+KEY_PAPERS_PATH = HERE / "key_papers.json"
 
 
 class SplitChanged(Exception):
@@ -17,6 +18,10 @@ class SplitChanged(Exception):
 
 
 class TopicsChanged(Exception):
+    pass
+
+
+class KeyPapersNotReviewed(Exception):
     pass
 
 
@@ -55,3 +60,12 @@ def assert_split_frozen() -> None:
 def assert_topics_frozen() -> None:
     if hashlib.sha256(TOPICS_PATH.read_bytes()).hexdigest() != TOPICS_LOCK_PATH.read_text().strip():
         raise TopicsChanged(f"{TOPICS_PATH} differs from the sha256 in {TOPICS_LOCK_PATH}")
+
+
+def load_key_papers(topic_id: str, allow_proposed: bool = False, path: Path = KEY_PAPERS_PATH) -> list[str]:
+    """Identity keys (doi:... or arxiv:...) of a dev topic's landmark pre-T papers.
+    Refuses an unreviewed (script-proposed) list unless allow_proposed (tests, dev dry runs)."""
+    d = json.loads(path.read_text())
+    if d.get("status") != "reviewed" and not allow_proposed:
+        raise KeyPapersNotReviewed(f"{path} has status {d.get('status')!r}; the team must review it first")
+    return [p["key"] for p in d["topics"][topic_id]["papers"]]

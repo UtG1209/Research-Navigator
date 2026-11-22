@@ -94,3 +94,15 @@ Entry format:
 - Cause: the 2x2 kappa table had marginals that gave expected agreement 0.54 (kappa 0.348), not 0.5; the array/pair case had a mean absolute difference of 1.67, not under 1.
 - Fix: used the textbook table (20/5/10/15, kappa 0.4) and a case with difference 0.67 and a lower array Spearman; the code was right.
 - Prevent: compute expected values for statistical fixtures with a quick numeric check before writing the assertion.
+
+## E-T13. Hook-rewritten Bash rejected by the auto-mode classifier (recurrence of E-T1)
+- Symptom: a multi-file tail/grep/sed Bash call was rewritten by the rtk hook and the classifier returned no verdict.
+- Fix: re-issued the exact rewritten command; it then ran.
+- Prevent: keep reads narrow (sed -n ranges, single files) as E-T1 says.
+
+## E-T13b. OpenAlex `search` sorted by citations returns off-topic classics; burst gives 429
+- Date: 2026-11-22. Where: scripts/propose_key_papers.py (Task 13).
+- Symptom: for "Feature scaling for nearest-neighbour classification" the top works were CERN detector papers and a microbiome study; the first run also wrote 17 MB of raw JSON. A rerun right after got 429 Too Many Requests on the ninth topic.
+- Cause: `search=` is full-text (fulltext included), so with `sort=cited_by_count:desc` any huge-citation work mentioning the words wins. 429: plain httpx.get with no retry right after a burst.
+- Fix: `filter=title_and_abstract.search:<area>` plus `select=` of the needed fields (1.5 MB raw); requests go through navigator.search.sources._get with RateLimiter(1.0), which retries 429/5xx with backoff.
+- Prevent: never use OpenAlex `search=` with a citation sort for topic lists; always select fields; reuse _get for any API script.
