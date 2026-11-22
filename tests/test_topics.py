@@ -1,0 +1,91 @@
+import json
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+
+from navigator.topics import loader
+from navigator.topics.loader import SplitChanged, assert_split_frozen, load_split, load_topics, topic_area
+
+ROOT = Path(__file__).resolve().parents[1]
+RAW = ROOT / "scripts" / "topics_raw"
+TOPICS = ROOT / "navigator" / "topics"
+
+
+def test_25_topics_unique_ids_and_areas():
+    t = load_topics()
+    assert len(t) == 25
+    assert len({x.id for x in t}) == 25 and len({x.area for x in t}) == 25
+    assert all(x.area.strip() for x in t)
+
+
+def test_split_is_10_10_5_disjoint_and_covers_all():
+    s = load_split()
+    assert (len(s.dev), len(s.test), len(s.dry)) == (10, 10, 5)
+    assert len(set(s.dev) | set(s.test) | set(s.dry)) == 25
+    assert set(s.dev) | set(s.test) | set(s.dry) == {x.id for x in load_topics()}
+
+
+def test_split_deterministic_from_seed():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_topics", ROOT / "scripts" / "build_topics.py")
+    bt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bt)
+    recorded = json.loads((TOPICS / "split.json").read_text())
+    rebuilt = bt.make_split(bt.read_topics(), recorded["seed"])
+    assert {k: recorded[k] for k in ("dev", "test", "dry")} == rebuilt
+    assert bt.make_split(bt.read_topics(), recorded["seed"] + 1) != rebuilt
+
+
+def test_split_spreads_groups():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_topics", ROOT / "scripts" / "build_topics.py")
+    bt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bt)
+    s = load_split()
+    for g, ids in bt.GROUPS.items():
+        assert len(ids) >= 4 and (set(ids) & set(s.dev)) and (set(ids) & set(s.test)), g
+
+
+def test_agent_text_is_area_only():
+    for t in load_topics():
+        assert topic_area(t.id) == t.area
+    raw = (TOPICS / "topics.json").read_text()
+    norm = lambda s: re.sub(r"\s+", " ", s).lower()
+    for q in re.findall(r"- id: ML\d+\n  topic: (.*?)\n  domains:", (RAW / "topics.yaml").read_text(), re.S):
+        assert norm(q) not in norm(raw)
+    for p in RAW.glob("ML*.yaml"):
+        syn = re.search(r"synthesis: \|\n((?:  .*\n|\n)+)", p.read_text()).group(1)
+        assert norm(syn)[:80] not in norm(raw)
+    assert set(json.loads(raw)[0]) == {"id", "area"}
+    with pytest.raises(KeyError):
+        topic_area("ML99")
+
+
+def test_split_lock_detects_change(tmp_path, monkeypatch):
+    assert_split_frozen()
+    for n in ("split.json", "split.lock"):
+        shutil.copy(TOPICS / n, tmp_path / n)
+    monkeypatch.setattr(loader, "SPLIT_PATH", tmp_path / "split.json")
+    monkeypatch.setattr(loader, "LOCK_PATH", tmp_path / "split.lock")
+    assert_split_frozen()
+    d = json.loads((tmp_path / "split.json").read_text())
+    d["dev"][0], d["test"][0] = d["test"][0], d["dev"][0]
+    (tmp_path / "split.json").write_text(json.dumps(d))
+    with pytest.raises(SplitChanged):
+        assert_split_frozen()
+
+
+def test_no_area_name_contains_year_after_T_or_later_than_2025_text():
+    for t in load_topics():
+        assert not re.search(r"\b(20(2[5-9]|[3-9]\d)|2[1-9]\d\d)\b", t.area), t.area
+        assert "2025" not in t.area and "2026" not in t.area
+
+
+def test_no_area_name_matches_a_known_later_title():
+    norm = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+    titles = [norm(x["title"]) for x in json.loads((ROOT / "navigator/guards/known_later.json").read_text())]
+    for t in load_topics():
+        a = norm(t.area)
+        assert not any(ti in a or a in ti for ti in titles), t.area

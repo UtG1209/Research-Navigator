@@ -1,0 +1,47 @@
+"""Topics and the frozen dev/test/dry split. The agent receives topic_area(id) only: a short area name."""
+import hashlib
+import json
+from pathlib import Path
+
+from pydantic import BaseModel
+
+HERE = Path(__file__).parent
+TOPICS_PATH = HERE / "topics.json"
+SPLIT_PATH = HERE / "split.json"
+LOCK_PATH = HERE / "split.lock"
+
+
+class SplitChanged(Exception):
+    pass
+
+
+class Topic(BaseModel):
+    id: str
+    area: str
+
+
+class Split(BaseModel):
+    dev: list[str]
+    test: list[str]
+    dry: list[str]
+
+
+def load_topics() -> list[Topic]:
+    return [Topic(**t) for t in json.loads(TOPICS_PATH.read_text())]
+
+
+def load_split() -> Split:
+    d = json.loads(SPLIT_PATH.read_text())
+    return Split(dev=d["dev"], test=d["test"], dry=d["dry"])
+
+
+def topic_area(topic_id: str) -> str:
+    for t in load_topics():
+        if t.id == topic_id:
+            return t.area
+    raise KeyError(topic_id)
+
+
+def assert_split_frozen() -> None:
+    if hashlib.sha256(SPLIT_PATH.read_bytes()).hexdigest() != LOCK_PATH.read_text().strip():
+        raise SplitChanged(f"{SPLIT_PATH} differs from the sha256 in {LOCK_PATH}")
