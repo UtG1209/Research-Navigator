@@ -6,3 +6,6 @@ __pycache__/
 .superpowers/
 *.pyc
 .pytest_cache/
+.env.*
+!.env.example
+*.egg-info/

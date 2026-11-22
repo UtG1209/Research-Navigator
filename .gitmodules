@@ -1,0 +1,3 @@
+[submodule "vendor/AutoResearchClaw"]
+	path = vendor/AutoResearchClaw
+	url = https://github.com/aiming-lab/AutoResearchClaw

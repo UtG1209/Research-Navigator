@@ -1,0 +1,49 @@
+# Cost estimate and model verification
+
+Looked up 2026-11-21 from official docs. Token counts per run are my assumptions (no ARC run has been executed); prices and limits are from the sources below.
+
+## Verified facts
+
+| Item | Value | Source (fetched 2026-11-21) |
+|---|---|---|
+| Groq Llama 3.3 70B id | `llama-3.3-70b-versatile`, 131,072 ctx, 32,768 max out | https://console.groq.com/docs/models |
+| Groq deprecation | Listed as deprecated, shutdown 2026-08-16 (notice 2026-06-17), for free and developer tiers; enterprise committed-spend exempt. Suggested replacements `openai/gpt-oss-120b`, `qwen/qwen3.6-27b` | https://console.groq.com/docs/deprecations |
+| Llama 3.3 70B training cutoff | December 2023 (Meta model card; Google Vertex AI doc). Groq does not state a cutoff | https://docs.api.nvidia.com/nim/re/reference/meta-llama-3_3-70b-instruct, https://docs.cloud.google.com/vertex-ai/generative-ai/docs/partner-models/llama/llama3-3 |
+| Llama 3.3 70B Groq price | Not found on Groq's official pages (models page shows "ContactSales"). Third-party listings say $0.59 in / $0.79 out per MTok: unverified | https://console.groq.com/docs/models (official), third-party only otherwise |
+| Alternative: `openai/gpt-oss-120b` on Groq | $0.15 in / $0.075 cached in / $0.60 out per MTok; 131,072 ctx; 65,536 max out | https://console.groq.com/docs/model/openai/gpt-oss-120b |
+| gpt-oss-120b cutoff | June 2024 (model card, OpenAI model page lists Jun 01, 2024) | https://openai.com/index/gpt-oss-model-card, https://developers.openai.com/api/docs/models/gpt-oss-120b |
+| Groq rate limits | Page lists per-model limits for a "Developer plan" base. `llama-3.3-70b-versatile` is not in the table. Example rows: `openai/gpt-oss-120b` 30 RPM, 1K RPD, 8K TPM, 200K TPD. Exact limits for our org are only on the logged-in console limits page: unverified | https://console.groq.com/docs/rate-limits |
+| Judge model id | `claude-haiku-5-5` exists (alias = pinned id). 1M ctx, 128K out. Cutoff Jun 2026 (irrelevant for a judge) | https://platform.claude.com/docs/en/about-claude/models/overview |
+| Haiku 5.5 price | $0.10 in / $0.50 out per MTok for prompts up to 100K tokens; $0.50 / $2.50 above 100K. Batch API 50% off. Adaptive thinking on by default (thinking tokens bill as output) | https://platform.claude.com/docs/en/about-claude/pricing |
+| Anthropic rate limits | Tiers Start/Build/Scale; numbers are on the logged-in limits page: unverified | https://platform.claude.com/docs/en/about-claude/pricing (links to api/rate-limits) |
+
+## Findings that affect the design
+
+1. The default agent model in CLAUDE.md, `llama-3.3-70b-versatile`, is deprecated with shutdown 2026-08-16, i.e. it should already be gone for free and developer accounts. Verify with a live call in Task 2 Step 1. If it is gone, the agent model must change; candidate `openai/gpt-oss-120b` (cutoff June 2024). The config rule "cutoff at least 3 months before T" then gives T >= 2024-09-01 plus margin; D6's T=2025-08-01 satisfies it (14 months). The model-knowledge leak guard (quiz) matters more with a mid-2024 cutoff because gpt-oss was released 2025-08-05, after T; its post-T knowledge is the question, not its release date. Needs a team decision (logged as an implementer call in decisions.md).
+2. gpt-oss is a reasoning model: output tokens include hidden reasoning, so my output estimate carries a 2x factor.
+
+## Assumptions (per run, stages 1-8 only)
+
+- ARC run (A, B, C): about 250K input and 40K output tokens, then x2 on output for reasoning = 80K. Basis: 8 stages with 15-25 chat calls, the stage 5 screening and stage 6 extraction reading around 40-100 abstracts per query set.
+- S run: 30K in, 3K out (6K with reasoning).
+- Judge per run: 10 gaps x one array call over 20 candidates (D7), about 8K in and 1K out each = 80K in, 10K out, plus thinking overhead, so 80K in / 20K out.
+- Run counts: 25 topics x 3 seeds = 75 per system per configuration. S, A, B run once (75 each). C runs once per round, up to 5 rounds (375), plus noise repeats on dev (3 x 10 topics x 3 seeds = 90, counted as C-type). Realistic total about 75 + 75 + 75 + 375 + 90 = 690 runs, of which 615 are ARC runs. Hard upper bound if every system re-ran every round: 4 x 25 x 3 x 5 = 1,500 runs (1,125 ARC).
+- No allowance for retries, or for the integrity phase (stages 9-23), which is much larger and is not estimated here.
+
+## Totals
+
+| Case | Runs | Agent tokens (in / out) | Judge tokens (in / out) |
+|---|---|---|---|
+| Realistic | 690 (615 ARC, 75 S) | 615 x 250K + 75 x 30K = 156M in; 615 x 80K + 75 x 6K = 49.7M out | 690 x 80K = 55M in; 690 x 20K = 13.8M out |
+| Upper bound | 1,500 (1,125 ARC, 375 S) | 293M in; 91M out | 120M in; 30M out |
+
+| Case | Agent on gpt-oss-120b ($0.15/$0.60) | Agent on Llama 3.3 70B (unverified $0.59/$0.79) | Judge Haiku 5.5 ($0.10/$0.50) | Judge if batched (50%) |
+|---|---|---|---|---|
+| Realistic | 156 x 0.15 + 49.7 x 0.60 = $53 | 156 x 0.59 + 49.7 x 0.79 = $131 | 55 x 0.10 + 13.8 x 0.50 = $12.4 | $6.2 |
+| Upper bound | 293 x 0.15 + 91 x 0.60 = $99 | 293 x 0.59 + 91 x 0.79 = $245 | 120 x 0.10 + 30 x 0.50 = $27 | $13.5 |
+
+Plan for roughly $65 realistic and $130 upper bound in total with gpt-oss-120b and Haiku 5.5; add 30 percent contingency, so a spend cap of about $100 (realistic) to $170 (upper) across the study. Judge cost is small. Anthropic credits are not the constraint at these numbers; Groq throughput is.
+
+## Is a paid Groq tier required? Yes (most likely)
+
+The only per-model limits Groq publishes for gpt-oss-120b on the developer plan base are 8K TPM and 200K TPD. The realistic plan needs about 206M agent tokens: at 200K tokens/day that is over 1,000 days, and even at 8K TPM nonstop it is about 17 days with no daily cap. Run counts also need requests per day well beyond 1K RPD. The free and developer base limits are therefore insufficient by orders of magnitude. We need Groq's higher or enterprise limits (the limits page says enterprise limits are by contact), or a different host. I could not read the account-specific limits (login required), so the exact needed tier is unverified. Action for Task 2: check the console limits page and request a raise before any real run; the dry run (5 topics) is the budget probe. Also unverified: whether `llama-3.3-70b-versatile` is still callable at all.

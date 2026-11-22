@@ -42,3 +42,9 @@ Entry format:
 - Groq free-tier rate limits may cause 429s during ARC runs. Mitigation: backoff and per-stage resume (Tasks 2, 6).
 - ARC internals are unverified. Task 1 is a go/no-go gate.
 - LLM cache can make noise repeats identical (measured noise of zero). Mitigation: `use_cache=False` and distinct seeds (Task 14).
+
+## E-T1. rtk output condensing hid grep results; auto-mode classifier rejected hook-rewritten Bash
+- Symptom: grep output truncated to counts ("+25 more"), two Bash calls rejected because a hook rewrote them.
+- Cause: global RTK output filter and rewrite hook.
+- Fix: re-ran with narrower greps and sed ranges; retried the exact rewritten command once.
+- Prevent: use `rtk grep -n` with tight patterns or `sed -n` ranges when line numbers matter.
