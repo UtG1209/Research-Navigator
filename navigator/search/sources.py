@@ -1,0 +1,161 @@
+"""Free-API sources behind the Source protocol.
+
+Each source sends the date window to its API, but the layer in timesplit.py
+never trusts that and re-checks every date. All dates here are returned as raw
+strings (normalised to YYYY-MM-DD only when the API gave a full date), so a
+year-only or missing date reaches the layer and is dropped there.
+"""
+import os
+import threading
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Protocol
+
+import httpx
+from pydantic import BaseModel
+
+USER_AGENT = "research-navigator-study/0.1 (academic literature search client)"
+
+
+class RawPaper(BaseModel):
+    id: str
+    title: str
+    abstract: str = ""
+    published: str | None = None
+    source: str
+    doi: str | None = None
+
+
+@dataclass(frozen=True)
+class Window:
+    """lt: published < lt. ge: published >= ge. le: published <= le."""
+    lt: date | None = None
+    ge: date | None = None
+    le: date | None = None
+
+    def key(self) -> str:
+        parts = [f"{k}:{v.isoformat()}" for k, v in (("lt", self.lt), ("ge", self.ge), ("le", self.le)) if v]
+        return ",".join(parts)
+
+    def contains(self, d: date) -> bool:
+        return (self.lt is None or d < self.lt) and (self.ge is None or d >= self.ge) \
+            and (self.le is None or d <= self.le)
+
+    def bounds(self) -> tuple[date | None, date | None]:
+        """Inclusive (start, end) dates to send to an API."""
+        ends = [x for x in (self.lt and self.lt - timedelta(days=1), self.le) if x]
+        return self.ge, (min(ends) if ends else None)
+
+
+class Source(Protocol):
+    name: str
+
+    def search(self, query: str, limit: int, window: Window) -> list[RawPaper]: ...
+
+
+class RateLimiter:
+    def __init__(self, min_interval: float):
+        self.min_interval, self._last, self._lock = min_interval, 0.0, threading.Lock()
+
+    def wait(self) -> None:
+        with self._lock:
+            sleep = self._last + self.min_interval - time.monotonic()
+            if sleep > 0:
+                time.sleep(sleep)
+            self._last = time.monotonic()
+
+
+def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = None) -> httpx.Response:
+    limiter.wait()
+    r = httpx.get(url, params=params, headers={"User-Agent": USER_AGENT, **(headers or {})},
+                  timeout=30, follow_redirects=True)
+    r.raise_for_status()
+    return r
+
+
+def _full_date(s: str | None) -> str | None:
+    """Keep only a full YYYY-MM-DD (strip a time part); anything else passes through unchanged."""
+    return s[:10] if s and len(s) > 10 and s[10] in "T " else s
+
+
+_ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+def parse_arxiv(xml_text: str) -> list[RawPaper]:
+    out = []
+    for e in ET.fromstring(xml_text).iter(_ATOM + "entry"):
+        aid = e.findtext(_ATOM + "id", "").rsplit("/abs/", 1)[-1]
+        aid = aid.rsplit("v", 1)[0] if "v" in aid else aid
+        # <published> is the v1 submission date; <updated> is the latest version and is ignored
+        out.append(RawPaper(id=f"arxiv:{aid}", title=" ".join(e.findtext(_ATOM + "title", "").split()),
+                            abstract=" ".join(e.findtext(_ATOM + "summary", "").split()),
+                            published=_full_date(e.findtext(_ATOM + "published")), source="arxiv"))
+    return out
+
+
+class ArxivSource:
+    name = "arxiv"
+
+    def __init__(self):
+        self.limiter = RateLimiter(3.0)
+
+    def search(self, query, limit, window):
+        start, end = window.bounds()
+        q = f'all:"{query}"'
+        if start or end:  # submittedDate is the v1 date
+            lo = start.strftime("%Y%m%d") + "0000" if start else "199101010000"
+            hi = end.strftime("%Y%m%d") + "2359" if end else "209912312359"
+            q += f" AND submittedDate:[{lo} TO {hi}]"
+        r = _get("https://export.arxiv.org/api/query",
+                 {"search_query": q, "max_results": limit, "sortBy": "relevance"}, self.limiter)
+        return parse_arxiv(r.text)
+
+
+def parse_openalex(data: dict) -> list[RawPaper]:
+    out = []
+    for w in data.get("results", []):
+        idx = w.get("abstract_inverted_index") or {}
+        words = sorted((pos, word) for word, poss in idx.items() for pos in poss)
+        out.append(RawPaper(id=w["id"], title=w.get("title") or "", abstract=" ".join(x for _, x in words),
+                            published=w.get("publication_date"), source="openalex", doi=w.get("doi")))
+    return out
+
+
+class OpenAlexSource:
+    name = "openalex"
+
+    def __init__(self):
+        self.limiter = RateLimiter(0.2)
+
+    def search(self, query, limit, window):
+        start, end = window.bounds()
+        flt = ",".join(f"{k}:{v.isoformat()}" for k, v in
+                       (("from_publication_date", start), ("to_publication_date", end)) if v)
+        params = {"search": query, "per-page": min(limit, 200)}
+        if flt:
+            params["filter"] = flt
+        return parse_openalex(_get("https://api.openalex.org/works", params, self.limiter).json())
+
+
+def parse_s2(data: dict) -> list[RawPaper]:
+    return [RawPaper(id=f"s2:{p['paperId']}", title=p.get("title") or "", abstract=p.get("abstract") or "",
+                     published=p.get("publicationDate"), source="semanticscholar",
+                     doi=(p.get("externalIds") or {}).get("DOI")) for p in data.get("data") or []]
+
+
+class SemanticScholarSource:
+    name = "semanticscholar"
+
+    def __init__(self):
+        self.key = os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
+        self.limiter = RateLimiter(1.1 if self.key else 5.0)  # keyless pool is shared and slow
+
+    def search(self, query, limit, window):
+        start, end = window.bounds()
+        params = {"query": query, "limit": min(limit, 100), "fields": "title,abstract,publicationDate,externalIds"}
+        if start or end:
+            params["publicationDateOrYear"] = f"{start.isoformat() if start else ''}:{end.isoformat() if end else ''}"
+        h = {"x-api-key": self.key} if self.key else None
+        return parse_s2(_get("https://api.semanticscholar.org/graph/v1/paper/search", params, self.limiter, h).json())

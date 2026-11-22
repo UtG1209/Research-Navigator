@@ -48,3 +48,9 @@ Entry format:
 - Cause: global RTK output filter and rewrite hook.
 - Fix: re-ran with narrower greps and sed ranges; retried the exact rewritten command once.
 - Prevent: use `rtk grep -n` with tight patterns or `sed -n` ranges when line numbers matter.
+
+## E-T4. Semantic Scholar keyless search returned 429 on the first call
+- Symptom: scripts/smoke_sources.py got HTTP 429 from the Semantic Scholar graph API, so its live response parsing is unverified. arXiv and OpenAlex parsed correctly (v1 dates, full ISO dates).
+- Cause: keyless requests share a heavily rate-limited pool.
+- Fix: none applied; SemanticScholarSource uses a 5 s interval without a key. Set SEMANTIC_SCHOLAR_API_KEY (free) and re-run the smoke script; add retry-with-backoff if 429s persist in real runs.
+- Prevent: treat S2 as optional; do not rely on it without a key.
