@@ -105,6 +105,16 @@ class LoopConfig(BaseModel):
         return self
 
 
+class LessonsConfig(BaseModel):
+    max_lessons: int = 50  # dev_seed store cap (navigator/devbaseline/lessons.py, decisions.md D61)
+
+    @model_validator(mode="after")
+    def _range(self) -> "LessonsConfig":
+        if not 1 <= self.max_lessons <= 200:
+            raise ValueError("lessons.max_lessons must be in 1..200")
+        return self
+
+
 class Config(BaseModel):
     T: date
     scoring_date: date
@@ -117,6 +127,7 @@ class Config(BaseModel):
     guards: GuardsConfig = GuardsConfig()
     judge_validation: JudgeValidationConfig = JudgeValidationConfig()
     loop: LoopConfig = LoopConfig()
+    lessons: LessonsConfig = LessonsConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "Config":

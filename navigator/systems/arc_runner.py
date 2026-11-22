@@ -61,6 +61,11 @@ REPAIR_SYSTEM = (  # frozen: one reformatting retry when stage 8 output does not
     '[{"rank": 1, "text": "..."}, ...]. At most 10 items. Use only gaps the text states; do not add, merge or '
     "invent any. If the text states no gaps, return []. Return only the JSON array.")
 
+# A with lessons ON and the D30 per-launch lessons reset DISABLED, so ARC's own end-of-launch lessons accumulate
+# over the run's 8 launches and are harvested afterwards. ONLY build_dev_seed uses it (harvest_lessons_into), only
+# on dev topics; A in the baseline and the experiment stays stock with lessons off (decisions.md D61).
+HARVEST_VARIANT = "A_harvest"
+
 _RUN_LOCK = threading.Lock()  # one ARC run at a time per process (see factory.py)
 
 
@@ -214,6 +219,8 @@ def _save(run_dir: Path, ck: dict) -> None:
 
 def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, overrides_dir: Path | None = None,
                      config_path: Path | None = None) -> dict:
+    """system may be HARVEST_VARIANT: recorded as such (never resumed as plain A), prepared exactly as A."""
+    arc_system = "A" if system == HARVEST_VARIANT else system
     p = run_dir / "checkpoint.json"
     ident = {"system": system, "topic": topic, "seed": seed}
     if p.exists():
@@ -221,8 +228,8 @@ def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, override
         if {k: ck[k] for k in ident} != ident:
             raise ValueError(f"checkpoint in {run_dir} belongs to {[ck[k] for k in ident]}, not {list(ident.values())}")
         return ck
-    snap = snapshot_for(system, topic, seed, run_dir)  # raises SnapshotExists rather than reuse unknown state
-    prepare_arc_config(system, snap, overrides_dir, config_path)
+    snap = snapshot_for(arc_system, topic, seed, run_dir)  # raises SnapshotExists rather than reuse unknown state
+    prepare_arc_config(arc_system, snap, overrides_dir, config_path)
     shutil.copytree(snap / "evolution", run_dir / "evolution_seed")
     ck = {**ident, "snapshot": snap.name, "completed": [], "spent_usd": 0.0}
     _save(run_dir, ck)
@@ -262,7 +269,7 @@ def _check_config_path(config_path: Path | None, states_dir: Path | None = None)
 
 
 def _check_lessons(system: str, allow_empty: bool) -> None:
-    if system != "A" and not allow_empty and not list(_snapshot.DEV_SEED.glob("*.jsonl")):
+    if system not in ("A", HARVEST_VARIANT) and not allow_empty and not list(_snapshot.DEV_SEED.glob("*.jsonl")):
         raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons file; {system} would equal A "
                                 "(pass allow_empty_lessons=True only for a dry run)")
 
@@ -271,11 +278,43 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
                agent: Agent | None = None, launch=docker_launch, kill=kill_arc, sleep=time.sleep,
                poll_s: float = 1.0, stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker,
                allow_empty_lessons: bool = False, overrides_dir: Path | None = None,
-               config_path: Path | None = None, states_dir: Path | None = None) -> Phase1Result:
+               config_path: Path | None = None, states_dir: Path | None = None,
+               harvest_lessons_into: Path | None = None) -> Phase1Result:
     """seed only names the run (snapshot dir); it is not passed to ARC or the LLM, so replicates differ by
     sampling noise alone, the same for every system. overrides_dir / config_path (default OVERRIDES_DIR and
     navigator/config/<system>.yaml) are read as data when the run is first prepared; a resumed run keeps the
-    config its checkpoint was made with."""
+    config its checkpoint was made with.
+    harvest_lessons_into (build_dev_seed only, D61): run A as HARVEST_VARIANT (lessons reset disabled) and copy the
+    run's evolution/lessons.jsonl into that dir after the run, whatever its outcome. Refused for any other system."""
+    if system == HARVEST_VARIANT:
+        raise ValueError(f"{HARVEST_VARIANT} runs only through run_phase1('A', ..., harvest_lessons_into=...)")
+    if harvest_lessons_into is not None:
+        if system != "A":
+            raise ValueError(f"harvest_lessons_into is for system A only (the {HARVEST_VARIANT} variant), not {system}")
+        try:
+            return _run_phase1(HARVEST_VARIANT, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll_s,
+                               stage_timeout_s, max_pauses, docker, allow_empty_lessons, overrides_dir, config_path,
+                               states_dir)
+        finally:
+            _harvest(Path(run_dir), Path(harvest_lessons_into))
+    return _run_phase1(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll_s, stage_timeout_s,
+                       max_pauses, docker, allow_empty_lessons, overrides_dir, config_path, states_dir)
+
+
+def _harvest(run_dir: Path, dest: Path) -> None:
+    """Copy the run's ARC lessons store into dest (atomic). No checkpoint (nothing launched): nothing to copy."""
+    ck = run_dir / "checkpoint.json"
+    if not ck.exists():
+        return
+    src = run_dir / json.loads(ck.read_text())["snapshot"] / "evolution" / "lessons.jsonl"
+    dest.mkdir(parents=True, exist_ok=True)
+    tmp = dest / "lessons.jsonl.tmp"
+    tmp.write_bytes(src.read_bytes() if src.exists() else b"")
+    os.replace(tmp, dest / "lessons.jsonl")
+
+
+def _run_phase1(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll_s, stage_timeout_s, max_pauses,
+                docker, allow_empty_lessons, overrides_dir, config_path, states_dir) -> Phase1Result:
     _check_config_path(config_path, states_dir)
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
@@ -303,7 +342,8 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
             agent.tracker.check(f"arc stage {stage}")
             try:
                 _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s,
-                           stage_timeout_s, max_pauses, run_label, save_spend)
+                           stage_timeout_s, max_pauses, run_label, save_spend,
+                           reset_lessons=system != HARVEST_VARIANT)
                 check_no_leak(snap, log, required=stage >= 4)
                 ck["completed"].append(stage)
             finally:
@@ -421,11 +461,12 @@ def _launch_watched(launch, kill, shim, poll_s, **kw) -> tuple[ExitInfo, str | N
 
 
 def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s, timeout_s,
-               max_pauses, run_label, save_spend) -> None:
+               max_pauses, run_label, save_spend, reset_lessons: bool = True) -> None:
     cmd = arc_cmd(topic, stage)
     d = snap / f"stage-{stage:02d}"
     for attempt in itertools.count():
-        _reset_lessons(snap, run_dir)
+        if reset_lessons:  # False only for HARVEST_VARIANT
+            _reset_lessons(snap, run_dir)
         shutil.rmtree(d, ignore_errors=True)  # a relaunch never inherits files from a killed or degraded attempt
         n0 = len(_log_entries(log))
         shim.retry_after = None
