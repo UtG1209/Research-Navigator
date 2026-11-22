@@ -14,6 +14,8 @@ polls the shim. On a budget stop (shim.budget_hit) it kills the container and ru
 with the checkpoint saved. On a long rate-limit wait (shim answered 503 + Retry-After) it kills the container,
 sleeps the Retry-After and relaunches the stage from the checkpoint; the killed attempt's spend is not refunded.
 """
+import contextlib
+import hashlib
 import itertools
 import json
 import os
@@ -23,6 +25,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Callable
 
 import yaml
 
@@ -32,7 +35,10 @@ from navigator.isolation.container import LABEL, ExitInfo, _docker, kill_arc, ru
 from navigator.isolation.snapshot import build_arc_config, snapshot_for
 from navigator.llm import BudgetExceeded
 from navigator.llm_shim import LLMShim
-from navigator.loop.trace import Tracer
+from navigator.loop.evals import EvalInputMissing, missed_key_papers
+from navigator.loop.regress import INPUT_STAGE, CaseOutcome, RegressionCase
+from navigator.loop.trace import Tracer, load_trace
+from navigator.topics.loader import topic_area
 from navigator.systems.factory import ROOT, Agent, get_agent
 from navigator.types import Gap, Paper, Phase1Result
 
@@ -176,17 +182,20 @@ def check_no_leak(snap: Path, log: Path, required: bool = False) -> None:
 
 # ---------------- config and checkpoint ----------------
 
-def prepare_arc_config(system: str, snap: Path) -> dict:
-    """Merged ARC config plus prompts: the frozen base override for all; extra_prompts from OVERRIDES_DIR for C only."""
-    cfg = build_arc_config(system, snap)
+def prepare_arc_config(system: str, snap: Path, overrides_dir: Path | None = None,
+                       config_path: Path | None = None) -> dict:
+    """Merged ARC config plus prompts: the frozen base override for all; extra_prompts from overrides_dir (default
+    OVERRIDES_DIR) for C only. config_path replaces the condition YAML (the loop passes a copy's C.yaml as data)."""
+    cfg = build_arc_config(system, snap, config_path)
+    overrides_dir = Path(overrides_dir) if overrides_dir is not None else OVERRIDES_DIR
     cfg.pop("navigator", None)
     (snap / "prompts").mkdir(exist_ok=True)
     shutil.copy(BASE_PROMPTS, snap / "prompts" / "base.yaml")
     extra = {}
     if system == "C":
-        files = sorted(p for p in OVERRIDES_DIR.glob("*.md") if p.name != "README.md")
+        files = sorted(p for p in overrides_dir.glob("*.md") if p.name != "README.md")
         if bad := [p.stem for p in files if p.stem not in OVERRIDE_KEYS]:
-            raise ValueError(f"unknown ARC stage keys in {OVERRIDES_DIR}: {bad}")
+            raise ValueError(f"unknown ARC stage keys in {overrides_dir}: {bad}")
         if files:
             (snap / "prompts" / "extra").mkdir()
         for p in files:
@@ -203,7 +212,8 @@ def _save(run_dir: Path, ck: dict) -> None:
     os.replace(tmp, run_dir / "checkpoint.json")  # atomic: a crash never leaves a half checkpoint
 
 
-def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path) -> dict:
+def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, overrides_dir: Path | None = None,
+                     config_path: Path | None = None) -> dict:
     p = run_dir / "checkpoint.json"
     ident = {"system": system, "topic": topic, "seed": seed}
     if p.exists():
@@ -212,7 +222,7 @@ def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path) -> dict:
             raise ValueError(f"checkpoint in {run_dir} belongs to {[ck[k] for k in ident]}, not {list(ident.values())}")
         return ck
     snap = snapshot_for(system, topic, seed, run_dir)  # raises SnapshotExists rather than reuse unknown state
-    prepare_arc_config(system, snap)
+    prepare_arc_config(system, snap, overrides_dir, config_path)
     shutil.copytree(snap / "evolution", run_dir / "evolution_seed")
     ck = {**ident, "snapshot": snap.name, "completed": [], "spent_usd": 0.0}
     _save(run_dir, ck)
@@ -244,9 +254,12 @@ def _check_lessons(system: str, allow_empty: bool) -> None:
 def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config | None = None,
                agent: Agent | None = None, launch=docker_launch, kill=kill_arc, sleep=time.sleep,
                poll_s: float = 1.0, stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker,
-               allow_empty_lessons: bool = False) -> Phase1Result:
+               allow_empty_lessons: bool = False, overrides_dir: Path | None = None,
+               config_path: Path | None = None) -> Phase1Result:
     """seed only names the run (snapshot dir); it is not passed to ARC or the LLM, so replicates differ by
-    sampling noise alone, the same for every system."""
+    sampling noise alone, the same for every system. overrides_dir / config_path (default OVERRIDES_DIR and
+    navigator/config/<system>.yaml) are read as data when the run is first prepared; a resumed run keeps the
+    config its checkpoint was made with."""
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
     run_dir = Path(run_dir)
@@ -256,6 +269,41 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
         _open_checkpoint(system, topic, seed, run_dir)  # identity check before returning a finished result
         return Phase1Result.model_validate_json(done.read_text())
     _check_lessons(system, allow_empty_lessons)
+    with _shim_session(cfg, agent, docker) as (shim, run_label):
+        ck = _open_checkpoint(system, topic, seed, run_dir, overrides_dir, config_path)
+        snap, log = run_dir / ck["snapshot"], run_dir / "proxy" / "proxy.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        tracer = Tracer(run_dir)  # trims a fragment left by a crash mid-write (6a fix)
+        agent.tracker.new_run()
+        agent.tracker.run = ck["spent_usd"]  # per-run cap counts spend from before a resume
+
+        def save_spend():
+            ck["spent_usd"] = agent.tracker.run
+            _save(run_dir, ck)
+        for stage in STAGE_NAMES:
+            if stage in ck["completed"]:
+                continue
+            agent.tracker.check(f"arc stage {stage}")
+            try:
+                _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s,
+                           stage_timeout_s, max_pauses, run_label, save_spend)
+                check_no_leak(snap, log, required=stage >= 4)
+                ck["completed"].append(stage)
+            finally:
+                save_spend()  # every outcome: success, failure, LeakRisk, budget stop, interrupt
+        try:
+            result = _finish(snap, log, agent, tracer, topic)
+        finally:
+            save_spend()
+    tmp = run_dir / "result.json.tmp"
+    tmp.write_text(result.model_dump_json())
+    os.replace(tmp, done)
+    return result
+
+
+@contextlib.contextmanager
+def _shim_session(cfg: Config, agent: Agent, docker):
+    """One ARC session: process lock, shim bound and started, stale containers swept; always cleaned up."""
     with _RUN_LOCK:
         try:  # binding the port first: if another runner is alive we must not touch its containers
             shim = LLMShim(agent.llm, {cfg.agent.model}, cfg.shim.host, cfg.shim.port, max_wait_s=cfg.shim.max_wait_s)
@@ -265,38 +313,72 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
         run_label = f"nav-{uuid.uuid4().hex[:12]}"
         try:
             sweep_stale(docker)
-            ck = _open_checkpoint(system, topic, seed, run_dir)
-            snap, log = run_dir / ck["snapshot"], run_dir / "proxy" / "proxy.jsonl"
-            log.parent.mkdir(exist_ok=True)
-            tracer = Tracer(run_dir)  # trims a fragment left by a crash mid-write (6a fix)
-            agent.tracker.new_run()
-            agent.tracker.run = ck["spent_usd"]  # per-run cap counts spend from before a resume
-
-            def save_spend():
-                ck["spent_usd"] = agent.tracker.run
-                _save(run_dir, ck)
-            for stage in STAGE_NAMES:
-                if stage in ck["completed"]:
-                    continue
-                agent.tracker.check(f"arc stage {stage}")
-                try:
-                    _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s,
-                               stage_timeout_s, max_pauses, run_label, save_spend)
-                    check_no_leak(snap, log, required=stage >= 4)
-                    ck["completed"].append(stage)
-                finally:
-                    save_spend()  # every outcome: success, failure, LeakRisk, budget stop, interrupt
-            try:
-                result = _finish(snap, log, agent, tracer, topic)
-            finally:
-                save_spend()
+            yield shim, run_label
         finally:
             shim.stop()
             cleanup_run(run_label, docker)
-        tmp = run_dir / "result.json.tmp"
-        tmp.write_text(result.model_dump_json())
-        os.replace(tmp, done)
-        return result
+
+
+def _tree_sha(d: Path) -> str | None:
+    if not d.exists():
+        return None
+    h = hashlib.sha256()
+    for p in sorted(d.rglob("*")):
+        h.update(p.relative_to(d).as_posix().encode() + b"\0" + (p.read_bytes() if p.is_file() else b"dir") + b"\0")
+    return h.hexdigest()
+
+
+def replay_stage(case: RegressionCase, overrides_dir: Path, config_path: Path, run_dir: Path, *, suite_dir: Path,
+                 check_gaps: Callable[[RegressionCase, list[Gap]], CaseOutcome] | None = None,
+                 key_papers: list[dict] | None = None, cfg: Config | None = None, agent: Agent | None = None,
+                 launch=docker_launch, kill=kill_arc, sleep=time.sleep, poll_s: float = 1.0,
+                 stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker) -> CaseOutcome:
+    """Re-run ONE stage (case.stage) of system C from the case's snapshotted stage input, with the given overrides
+    and C.yaml (data only), and evaluate the case's check. key_paper_kept: the target (matched on every id of its
+    key_papers entry when given) must be in the replayed stage-5 shortlist. Stage-8 checks: check_gaps (scoring
+    side, supplied by the loop) gets the replayed gaps. run_dir/outcome.json stores the outcome; a rerun returns it
+    without launching. A replay that creates or changes stage-04 candidates raises LeakRisk (the stage-04 input
+    passed the proxy check in its original run; nothing else may add candidates)."""
+    if case.stage == 8 and check_gaps is None:
+        raise ValueError("stage-8 replays need check_gaps (the scoring-side check)")
+    cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
+    agent = agent or get_agent(cfg)
+    run_dir, done = Path(run_dir), Path(run_dir) / "outcome.json"
+    if done.exists():
+        return CaseOutcome.model_validate_json(done.read_text())
+    src = Path(suite_dir) / case.stage_input_path / f"stage-{INPUT_STAGE[case.stage]:02d}"
+    if not src.is_dir():
+        raise EvalInputMissing(f"{src} missing: the case's stage input was not snapshotted")
+    if run_dir.exists():
+        shutil.rmtree(run_dir)  # an unfinished replay: its partial snapshot is not reusable
+    run_dir.mkdir(parents=True)
+    area = topic_area(case.topic_id)
+    with _shim_session(cfg, agent, docker) as (shim, run_label):
+        snap = snapshot_for("C", area, 0, run_dir)
+        prepare_arc_config("C", snap, overrides_dir, config_path)
+        shutil.copytree(snap / "evolution", run_dir / "evolution_seed")
+        shutil.copytree(src, snap / src.name)
+        before, log = _tree_sha(snap / "stage-04"), run_dir / "proxy" / "proxy.jsonl"
+        log.parent.mkdir()
+        tracer = Tracer(run_dir)
+        agent.tracker.new_run()
+        agent.tracker.check(f"replay stage {case.stage}")
+        _run_stage(case.stage, area, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s,
+                   stage_timeout_s, max_pauses, run_label, lambda: None)
+        if _tree_sha(snap / "stage-04") != before:
+            raise LeakRisk(f"replay of stage {case.stage} created or changed stage-04 candidates")
+        if case.stage == 8:
+            gaps = _finish(snap, log, agent, tracer, area).gaps
+    if case.check == "key_paper_kept":
+        entry = next((k for k in key_papers or [] if k.get("key") == case.target), case.target)
+        missed = missed_key_papers(load_trace(run_dir), [entry])
+        out = CaseOutcome(passed=not missed, detail=f"missed {case.target}" if missed else f"kept {case.target}")
+    else:
+        out = check_gaps(case, gaps)
+    tmp = run_dir / "outcome.json.tmp"
+    tmp.write_text(out.model_dump_json())
+    os.replace(tmp, done)
+    return out
 
 
 def _launch_watched(launch, kill, shim, poll_s, **kw) -> tuple[ExitInfo, str | None]:

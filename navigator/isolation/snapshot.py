@@ -53,10 +53,12 @@ def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir:
     return snap
 
 
-def build_arc_config(system: str, snapshot_dir: Path) -> dict:
-    """Condition config (B/C yaml if present, else A) plus the isolation overrides; written to <snap>/arc_config.yaml."""
+def build_arc_config(system: str, snapshot_dir: Path, config_path: Path | None = None) -> dict:
+    """Condition config (config_path if given, else B/C yaml if present, else A) plus the isolation overrides;
+    written to <snap>/arc_config.yaml. config_path is read as YAML data only (the loop passes a copy's C.yaml)."""
     f = CONFIG_DIR / f"{system}.yaml"
-    cfg = yaml.safe_load((f if f.exists() else CONFIG_DIR / "A.yaml").read_text())
+    f = Path(config_path) if config_path is not None else f if f.exists() else CONFIG_DIR / "A.yaml"
+    cfg = yaml.safe_load(f.read_text())
     cfg = {**cfg, **ARC_ISOLATION, "llm": {**cfg["llm"], **ARC_LLM}}
     (Path(snapshot_dir) / "arc_config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     return cfg

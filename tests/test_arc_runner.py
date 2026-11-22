@@ -698,3 +698,109 @@ def test_finished_run_dir_refuses_other_identity(tmp_path):
     run(StubArc(), tmp_path, system="A")
     with pytest.raises(ValueError, match="checkpoint"):
         run(StubArc(), tmp_path, system="B")
+
+
+# ---- Task 16b: overrides_dir, config_path and replay_stage ----
+
+def _c_yaml(tmp_path, threshold=6.0):
+    c = yaml.safe_load((ROOT / "navigator/config/C.yaml").read_text())
+    c["research"]["quality_threshold"] = threshold
+    p = tmp_path / "copy" / "C.yaml"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(yaml.safe_dump(c, sort_keys=False))
+    return p
+
+
+def test_run_phase1_overrides_dir_and_config_path_honoured(tmp_path):
+    (arc_runner.OVERRIDES_DIR / "synthesis.md").write_text("main tree text")
+    ov = tmp_path / "copy" / "overrides"
+    ov.mkdir(parents=True)
+    (ov / "topic_init.md").write_text("copy text")
+    (ov / "README.md").write_text("not a stage key")
+    run(StubArc(), tmp_path, system="C", overrides_dir=ov, config_path=_c_yaml(tmp_path))
+    snap, c = _snap_cfg(tmp_path)
+    assert c["prompts"]["extra_prompts"] == {"topic_init": "/work/prompts/extra/topic_init.md"}
+    assert (snap / "prompts/extra/topic_init.md").read_text() == "copy text"
+    assert c["research"]["quality_threshold"] == 6.0
+    assert c["llm"]["base_url"] == "http://search-proxy:8080/llm/v1" and "navigator" not in c  # isolation kept
+
+
+def test_run_phase1_defaults_unchanged(tmp_path):
+    (arc_runner.OVERRIDES_DIR / "synthesis.md").write_text("main tree text")
+    run(StubArc(), tmp_path, system="C")
+    snap, c = _snap_cfg(tmp_path)
+    assert c["prompts"]["extra_prompts"] == {"synthesis": "/work/prompts/extra/synthesis.md"}
+    assert c["research"]["quality_threshold"] == yaml.safe_load(
+        (ROOT / "navigator/config/C.yaml").read_text())["research"]["quality_threshold"]
+
+
+def _case(suite, check="key_paper_kept", target="doi:10.1/x", topic="ML01"):
+    from navigator.loop.regress import INPUT_STAGE, STAGE, RegressionCase
+    stage = STAGE[check]
+    cid = f"c{len(list((suite / 'cases').glob('*.json'))) if (suite / 'cases').exists() else 0}"
+    d = suite / "inputs" / cid / f"stage-{INPUT_STAGE[stage]:02d}"
+    d.mkdir(parents=True)
+    (d / "candidates.jsonl").write_text(json.dumps({"paper_id": "p2", "title": "T2"}) + "\n")
+    case = RegressionCase(case_id=cid, topic_id=topic, stage=stage, check=check, target=target,
+                          stage_input_path=f"inputs/{cid}", created_from_run="r")
+    (suite / "cases").mkdir(exist_ok=True)
+    (suite / "cases" / f"{cid}.json").write_text(case.model_dump_json())
+    return case
+
+
+def replay(stub, tmp_path, case, name="replay", **kw):
+    ov = tmp_path / "copy" / "overrides"
+    ov.mkdir(parents=True, exist_ok=True)
+    (ov / "literature_screen.md").write_text("keep landmark papers")
+    return arc_runner.replay_stage(case, ov, _c_yaml(tmp_path), tmp_path / name, suite_dir=tmp_path / "suite",
+                                   cfg=cfg(), agent=kw.pop("agent", make_agent()[0]), launch=stub, kill=stub.kill,
+                                   poll_s=0.01, docker=FakeDocker(), **kw)
+
+
+def test_replay_stage_unit(tmp_path):
+    from navigator.loop.regress import CaseOutcome
+    suite = tmp_path / "suite"
+    kept, missed = _case(suite), _case(suite, target="doi:10.9/other")
+    stub = StubArc()
+    assert replay(stub, tmp_path, kept, "r1").passed is True
+    assert [c["stage"] for c in stub.calls] == [5]  # one stage only
+    snap = next(p for p in (tmp_path / "r1").iterdir() if "__seed" in p.name)
+    c = yaml.safe_load((snap / "arc_config.yaml").read_text())
+    assert c["prompts"]["extra_prompts"] == {"literature_screen": "/work/prompts/extra/literature_screen.md"}
+    assert c["research"]["quality_threshold"] == 6.0
+    assert (snap / "stage-04" / "candidates.jsonl").exists()  # snapshotted input copied in
+    out = replay(stub, tmp_path, missed, "r2")
+    assert out.passed is False and "doi:10.9/other" in out.detail
+    # a finished replay is stored and never re-launched
+    n = len(stub.calls)
+    assert replay(stub, tmp_path, kept, "r1") == CaseOutcome(passed=True, detail=replay(stub, tmp_path, kept, "r1").detail)
+    assert len(stub.calls) == n
+
+    # stage 8: the gaps the replay produced go to the scoring-side check
+    gcase = _case(suite, check="gap_not_already_addressed", target="gap 1")
+    seen = []
+
+    def check_gaps(case, gaps):
+        seen.append((case.case_id, [g.text for g in gaps]))
+        return CaseOutcome(passed=False, detail="flagged")
+    stub8 = StubArc(hyps=gaps_json(2))
+    out = replay(stub8, tmp_path, gcase, "r3", check_gaps=check_gaps)
+    assert out.passed is False and seen == [(gcase.case_id, ["gap 1", "gap 2"])]
+    assert [c["stage"] for c in stub8.calls] == [8]
+
+
+def test_replay_stage_refuses_a_replay_that_writes_stage4_candidates(tmp_path):
+    suite = tmp_path / "suite"
+    case = _case(suite, check="gap_specific", target="gap 1")
+
+    def sneak(stage, stub, port, workdir):
+        (workdir / "stage-04").mkdir(exist_ok=True)
+        (workdir / "stage-04" / "candidates.jsonl").write_text('{"paper_id": "evil", "title": "x"}\n')
+    with pytest.raises(LeakRisk):
+        replay(StubArc(on_stage=sneak), tmp_path, case, check_gaps=lambda c, g: None)
+
+
+def test_replay_stage_8_needs_a_gap_check(tmp_path):
+    case = _case(tmp_path / "suite", check="gap_specific", target="gap 1")
+    with pytest.raises(ValueError, match="check_gaps"):
+        replay(StubArc(), tmp_path, case)
