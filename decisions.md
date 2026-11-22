@@ -64,19 +64,19 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - Shaurya's progress on search layer and runner.
 - Final T, after the dry run.
 
-## D10. Pin ARC at be4ba47; run ARC in-process and monkeypatch search instead of patching ARC
+## D15. Pin ARC at be4ba47; run ARC in-process and monkeypatch search instead of patching ARC
 - Date: 2026-11-21. Decided by: implementer call (Task 1).
 - Why: all search imports in ARC are lazy (inside functions), so replacing `researchclaw.literature.search.search_papers*` at runtime covers stage 4, 8 and 23 callers with zero ARC file edits, keeping A stock. Fallback is a one-file patch of `literature/search.py`.
 - Alternatives: patch ARC (A less stock); wrapper over stage functions.
 
-## D11. Route ARC LLM calls through a local OpenAI-compatible shim that wraps our LLM class
+## D16. Route ARC LLM calls through a local OpenAI-compatible shim that wraps our LLM class
 - Date: 2026-11-21. Decided by: implementer call (Task 1).
 - Why: ARC's cost tracker module is missing in this pin so its budget never fires; the shim gives caching, spend caps and tracing with no ARC patch. Needs `provider: openai`, `base_url` of the shim, empty `fallback_models`.
 
-## D12. Top-10 gaps come from a frozen base prompt override of stage 8 plus our parser
+## D17. Top-10 gaps come from a frozen base prompt override of stage 8 plus our parser
 - Date: 2026-11-21. Decided by: implementer call (Task 1).
 - Why: stage 8 emits free-form hypotheses.md, not a ranked list. The format override is part of the protected base, not improver-editable (rule 3).
 
-## D13. Agent model: llama-3.3-70b-versatile is deprecated on Groq (shutdown 2026-08-16); candidate gpt-oss-120b
+## D18. Agent model: llama-3.3-70b-versatile is deprecated on Groq (shutdown 2026-08-16); candidate gpt-oss-120b
 - Date: 2026-11-21. Decided by: implementer call (flag only; team must confirm in Task 2).
 - Why: Groq deprecations page lists the shutdown for free/developer tiers. gpt-oss-120b cutoff is June 2024, still more than 3 months before T=2025-08-01. Not applied to config yet.
