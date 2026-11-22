@@ -5,6 +5,7 @@ topic_means drops topics with no usable seed (absent from the result, never zero
 H1 (C vs A) is the only confirmatory test; it is judged on the primary CI lower bound > 0, and robust_h1
 additionally needs the sign to agree under the penalized mean (D35, D36).
 """
+import math
 import warnings
 from itertools import product
 from typing import NamedTuple, Optional
@@ -38,7 +39,7 @@ def _guard(name: str) -> None:
         raise ForbiddenInAgent(f"{name} must never run inside the agent process")
 
 
-def topic_means(scores_by_seed: dict) -> dict:
+def topic_means(scores_by_seed: dict[str, list[float | None]]) -> dict[str, float]:
     _guard("topic_means")
     out = {}
     for t, v in scores_by_seed.items():
@@ -48,12 +49,23 @@ def topic_means(scores_by_seed: dict) -> dict:
     return out
 
 
-def dropped_topics(scores_by_seed: dict) -> list:
+def dropped_topics(scores_by_seed: dict[str, list[float | None]]) -> list[str]:
     _guard("dropped_topics")
     return sorted(set(scores_by_seed) - set(topic_means(scores_by_seed)))
 
 
+def _finite(x) -> bool:
+    return x is not None and math.isfinite(x)
+
+
+def _flat(x: float, scale: float) -> bool:
+    # relative tolerance: float noise (differences of 0.3 from different baselines) counts as constant
+    return x <= 1e-12 * max(1.0, abs(scale))
+
+
 def _perm_p(d: np.ndarray, n_boot: int, seed: int) -> float:
+    if not np.all(np.isfinite(d)):
+        raise ValueError("non-finite differences")
     n = len(d)
     obs = abs(d.mean())
     tol = 1e-12
@@ -65,7 +77,9 @@ def _perm_p(d: np.ndarray, n_boot: int, seed: int) -> float:
 
 
 def _ci(d: np.ndarray, n_boot: int, seed: int):
-    if len(d) >= 3 and np.ptp(d) > 0:
+    if not np.all(np.isfinite(d)):
+        raise ValueError("non-finite differences")
+    if len(d) >= 3 and not _flat(np.ptp(d), d.mean()):
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
@@ -81,29 +95,35 @@ def _ci(d: np.ndarray, n_boot: int, seed: int):
     return (float(lo), float(hi)), "percentile"
 
 
-def compare(a: dict, b: dict, n_boot: int = 10000, seed: int = 0) -> Comparison:
+def compare(a: dict[str, float], b: dict[str, float], n_boot: int = 10000, seed: int = 0) -> Comparison:
     _guard("compare")
-    common = sorted(set(a) & set(b))
-    excluded = sorted(set(a) ^ set(b))
+    both = set(a) & set(b)
+    common = sorted(t for t in both if _finite(a[t]) and _finite(b[t]))
+    excluded = sorted(set(a) ^ set(b) | (both - set(common)))  # one-sided or None/NaN/inf
     if len(common) < 2:
         raise InsufficientTopics(f"need at least 2 common topics, got {len(common)}")
     d = np.array([a[t] - b[t] for t in common], dtype=float)
     n = len(d)
     ci, method = _ci(d, n_boot, seed)
     w = None
-    if n >= WILCOXON_MIN_N:
+    nz = d[np.abs(d) > 1e-12 * max(1.0, abs(d.mean()))]  # scipy drops zero differences; gate on the rest
+    if len(nz) >= WILCOXON_MIN_N:
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                w = float(sps.wilcoxon(d).pvalue)
+                w = float(sps.wilcoxon(nz).pvalue)
             w = None if np.isnan(w) else w
         except ValueError:
             w = None
     sd = d.std(ddof=1)
-    dz = float(d.mean() / sd) if sd > 0 else None
+    dz = None if _flat(sd, d.mean()) else float(d.mean() / sd)
     return Comparison(float(d.mean()), ci, _perm_p(d, n_boot, seed), n, excluded, w, dz, method)
 
 
-def robust_h1(primary: Comparison, penalized: Comparison) -> bool:
+def robust_h1(primary: Comparison | None, penalized: Comparison | None) -> bool:
     _guard("robust_h1")
+    if primary is None or penalized is None:
+        return False
+    if not (math.isfinite(primary.ci95[0]) and math.isfinite(penalized.diff)):
+        return False
     return bool(primary.ci95[0] > 0 and penalized.diff > 0)
