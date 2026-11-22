@@ -1,0 +1,10 @@
+{
+  "model": "sentence-transformers/allenai-specter@2c68eeca61259b2dd70c3f2628219f925df7031a",
+  "gap": "Existing graph neural networks lose accuracy on very deep architectures because of oversmoothing; methods to keep node representations distinct are missing.",
+  "papers": [
+    {"id": "p-bread", "title": "Sourdough fermentation kinetics", "abstract": "We measure yeast and lactic acid bacteria growth in sourdough starters at different temperatures and hydration levels."},
+    {"id": "p-gnn", "title": "Mitigating oversmoothing in deep graph neural networks", "abstract": "We propose a normalisation scheme that keeps node embeddings distinguishable as the number of message passing layers grows."},
+    {"id": "p-cv", "title": "Image classification with convolutional networks", "abstract": "We train a residual convolutional network on a large image dataset and report top-1 accuracy."}
+  ],
+  "expected_ranking": ["p-gnn", "p-cv", "p-bread"]
+}

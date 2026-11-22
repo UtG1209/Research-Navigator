@@ -26,3 +26,4 @@ packages = ["navigator"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: downloads the real embedding model; runs only with RUN_SLOW=1"]
