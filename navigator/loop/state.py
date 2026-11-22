@@ -216,6 +216,65 @@ def atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
+# ---------------- protocol record, spend file and caps (shared by the loop and the test experiment) ----------------
+
+class SpendCapMissing(ValueError):
+    pass
+
+
+class ProtocolChanged(RuntimeError):
+    pass
+
+
+class ProtocolFileCorrupt(RuntimeError):
+    pass
+
+
+def check_caps(budgets) -> None:
+    if not all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0
+               for x in (budgets.per_run_usd, budgets.per_round_usd, budgets.total_usd)):
+        raise SpendCapMissing("every spend cap (per run, per round, total) must be a finite positive USD amount")
+
+
+def protocol_hash(proto: dict) -> str:
+    return hashlib.sha256(json.dumps(proto, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def check_protocol(path: Path, proto: dict, *, write: bool = True) -> str:
+    """Compare proto with the record at path (ProtocolChanged naming the differing keys, ProtocolFileCorrupt if it
+    does not parse); write it atomically when absent and write is set. Returns the protocol hash prefix."""
+    proto = json.loads(json.dumps(proto))
+    p = Path(path)
+    if p.exists():
+        try:
+            old = json.loads(p.read_text())
+        except ValueError as e:
+            raise ProtocolFileCorrupt(f"{p} does not parse ({e}); it was written atomically, so it was edited or the "
+                                      "disk is damaged: restore it or start a new runs dir") from None
+        if diff := sorted(k for k in old.keys() | proto.keys() if old.get(k) != proto.get(k)):
+            raise ProtocolChanged(f"{p} differs on {diff}: start a new runs dir for a new protocol")
+    elif write:
+        atomic_write_text(p, json.dumps(proto, indent=2, sort_keys=True))
+    return protocol_hash(proto)
+
+
+def budget_scope(e: Exception) -> str:
+    """'total', 'per_round' or 'per_run' from SpendTracker.check's message ('unknown' otherwise)."""
+    head = str(e).split(" cap hit", 1)[0]
+    return head if head in ("total", "per_round", "per_run") else "unknown"
+
+
+def restore_spend(tracker, out: Path) -> None:
+    p = Path(out) / "spend.json"
+    if p.exists():
+        tracker.total = max(tracker.total, float(json.loads(p.read_text())["total_usd"]))
+
+
+def save_spend(tracker, out: Path) -> None:
+    atomic_write_text(Path(out) / "spend.json", json.dumps({"total_usd": tracker.total,
+                                                            "updated": datetime.now(timezone.utc).isoformat()}))
+
+
 # ---------------- loop lock ----------------
 
 class LoopLocked(RuntimeError):

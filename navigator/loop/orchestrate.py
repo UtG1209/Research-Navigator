@@ -21,7 +21,6 @@ ProtocolChanged, and every evaluation or replay cache sits under a directory nam
 import hashlib
 import json
 import logging
-import math
 import shutil
 import tempfile
 import uuid
@@ -43,9 +42,11 @@ from navigator.loop.gate import (METRICS, VOCABULARY, HumanApprover, count_vetoe
 from navigator.loop.improver import Proposal, ProposalParseError, _check_llm, propose_change
 from navigator.loop.noise import NoiseResult
 from navigator.loop.regress import CaseOutcome, RegressionCase, add_failures, case_id, run_regression
-from navigator.loop.state import (OVERRIDES_REL, LoopAlreadyFrozen, StateMismatch, append_round, apply_state,
-                                  atomic_write_text, load_eval, load_states, loop_dir, loop_lock, read_rounds,
-                                  save_eval, state_hash, write_frozen_round, write_state)
+from navigator.loop.state import (OVERRIDES_REL, LoopAlreadyFrozen, ProtocolChanged, ProtocolFileCorrupt,
+                                  SpendCapMissing, StateMismatch, append_round, apply_state, atomic_write_text,
+                                  budget_scope, check_caps, check_protocol, load_eval, load_states, loop_dir,
+                                  loop_lock, read_rounds, restore_spend, save_eval, save_spend, state_hash,
+                                  write_frozen_round, write_state)
 from navigator.systems.arc_runner import EmptyLessonsStore, LeakRisk
 from navigator.systems.factory import ROOT
 from navigator.topics.loader import (TopicNotAllowed, allowed_topic_set, assert_split_frozen, assert_topics_frozen,
@@ -69,18 +70,6 @@ FIXED_REASONS = VOCABULARY | {PROPOSAL_UNUSABLE, REPLAY_UNAVAILABLE, *_REJECT.va
 _CHECK_ORDER = {"key_paper_kept": 0, "gap_not_already_addressed": 1, "gap_specific": 2}
 
 
-class SpendCapMissing(ValueError):
-    pass
-
-
-class ProtocolChanged(RuntimeError):
-    pass
-
-
-class ProtocolFileCorrupt(RuntimeError):
-    pass
-
-
 @dataclass
 class LoopResult:
     dry_run: bool
@@ -91,23 +80,14 @@ class LoopResult:
     frozen: dict | None = None
 
 
-def budget_scope(e: BudgetExceeded) -> str:
-    """'total', 'per_round' or 'per_run' from SpendTracker.check's message ('unknown' otherwise)."""
-    head = str(e).split(" cap hit", 1)[0]
-    return head if head in ("total", "per_round", "per_run") else "unknown"
-
-
 # ---------------- spend across invocations (M-6) ----------------
 
 def _restore_spend(deps: LoopDeps, out: Path) -> None:
-    p = out / "spend.json"
-    if p.exists():
-        deps.spend.total = max(deps.spend.total, float(json.loads(p.read_text())["total_usd"]))
+    restore_spend(deps.spend, out)
 
 
 def _save_spend(deps: LoopDeps, out: Path) -> None:
-    atomic_write_text(out / "spend.json", json.dumps({"total_usd": deps.spend.total,
-                                                       "updated": datetime.now(timezone.utc).isoformat()}))
+    save_spend(deps.spend, out)
 
 
 # ---------------- preconditions and protocol ----------------
@@ -115,10 +95,7 @@ def _save_spend(deps: LoopDeps, out: Path) -> None:
 def _preconditions(deps: LoopDeps, dry_run: bool, topics: list[str]) -> NoiseResult:
     """Every free check, failing closed before any LLM spend. The leak guards (they spend) are NOT here: run_loop
     calls them after the protocol check and _reconcile, inside its budget handling (N-4, N-6)."""
-    b = deps.spend.budgets
-    if not all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0
-               for x in (b.per_run_usd, b.per_round_usd, b.total_usd)):
-        raise SpendCapMissing("every spend cap (per run, per round, total) must be a finite positive USD amount")
+    check_caps(deps.spend.budgets)
     assert_split_frozen()
     assert_topics_frozen()
     if dry_run:
@@ -146,19 +123,7 @@ def _protocol(deps: LoopDeps, out: Path, repo_root: Path, topics: list[str], see
              "seeds_per_evaluation": len(seeds), "topics": list(topics), "metrics": list(METRICS),
              "gate_k": cfg.loop.gate_k, "max_new_cases_per_round": cfg.loop.max_new_cases_per_round,
              "max_suite_cases": cfg.loop.max_suite_cases, "rounds_cap": MAX_ROUNDS}
-    proto = json.loads(json.dumps(proto))
-    p = out / "protocol.json"
-    if p.exists():
-        try:
-            old = json.loads(p.read_text())
-        except ValueError as e:
-            raise ProtocolFileCorrupt(f"{p} does not parse ({e}); it was written atomically, so it was edited or the "
-                                      "disk is damaged: restore it or start a new runs dir") from None
-        if diff := sorted(k for k in old.keys() | proto.keys() if old.get(k) != proto.get(k)):
-            raise ProtocolChanged(f"{p} differs on {diff}: start a new runs dir for a new protocol")
-    else:
-        atomic_write_text(p, json.dumps(proto, indent=2, sort_keys=True))
-    return hashlib.sha256(json.dumps(proto, sort_keys=True).encode()).hexdigest()[:16]
+    return check_protocol(out / "protocol.json", proto)
 
 
 # ---------------- evaluation and regression ----------------

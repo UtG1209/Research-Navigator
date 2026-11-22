@@ -155,5 +155,13 @@ def scientific_config_hash(text: str) -> str:
     return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def budgets_for(base: Budgets, total: float, per_run: float | None = None, per_round: float | None = None) -> Budgets:
+    """One invocation's caps (loop and test-experiment CLIs, D53): overrides where given, else base.yaml's clipped to
+    the total. Budgets validates the ordering (ValueError)."""
+    return Budgets(per_run_usd=per_run if per_run is not None else min(base.per_run_usd, total),
+                   per_round_usd=per_round if per_round is not None else min(base.per_round_usd, total),
+                   total_usd=total)
+
+
 def load_config(path: str | Path) -> Config:
     return Config(**yaml.safe_load(Path(path).read_text()))

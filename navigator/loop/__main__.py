@@ -14,6 +14,7 @@ import math
 import sys
 from pathlib import Path
 
+from navigator.config.loader import budgets_for  # noqa: F401  (re-exported; tests and callers use cli.budgets_for)
 from navigator.loop.orchestrate import finish_loop
 from navigator.systems.factory import ROOT
 
@@ -30,15 +31,6 @@ def _make_deps(cfg, loop_dir: Path, dry_run: bool, topics: list[str]):
 def _approver():
     from navigator.loop.gate import StdinApprover
     return StdinApprover()
-
-
-def budgets_for(base, total: float, per_run: float | None = None, per_round: float | None = None):
-    """This invocation's caps: overrides where given, else base.yaml's clipped to the total. Budgets validates the
-    ordering (ValueError)."""
-    from navigator.config.loader import Budgets
-    return Budgets(per_run_usd=per_run if per_run is not None else min(base.per_run_usd, total),
-                   per_round_usd=per_round if per_round is not None else min(base.per_round_usd, total),
-                   total_usd=total)
 
 
 def stop_message(res) -> str:
