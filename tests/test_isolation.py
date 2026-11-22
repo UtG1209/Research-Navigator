@@ -125,14 +125,70 @@ def test_condition_A_config_equals_ARC_defaults_except_llm_and_search():
 
 
 @pytest.mark.parametrize("host", ["api.groq.com", "api.anthropic.com"])
-def test_proxy_allows_llm_hosts(host):
-    assert _proxy().is_allowed(host, "") is True
+def test_is_allowed_denies_llm_hosts_connect_now(host):
+    assert _proxy().is_allowed(host, "") is False  # LLM traffic goes through the host shim only
 
 
 def test_proxy_allows_own_search_path_only():
     p = _proxy()
     assert p.is_allowed("search-proxy", "/search") is True
+    assert p.is_allowed("search-proxy", "/llm/v1/chat/completions") is True
+    assert p.is_allowed("search-proxy", "/llm/v2/x") is False
     assert p.is_allowed("search-proxy", "/admin") is False
+
+
+def test_merged_arc_config_points_llm_at_proxy_shim_path(tmp_path, seed_dir):
+    cfg = build_arc_config("A", snapshot_for("A", "t", 0, tmp_path / "runs"))
+    assert cfg["llm"]["base_url"] == "http://search-proxy:8080/llm/v1"
+    assert cfg["llm"]["api_key"] == "" and cfg["llm"]["fallback_models"] == []
+    assert cfg["llm"]["primary_model"] == "openai/gpt-oss-120b"
+
+
+def test_arc_container_env_has_no_keys(monkeypatch):
+    from navigator.isolation.container import arc_env, run_in_container
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-host-secret")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-host-secret")
+    env = arc_env("http://search-proxy:8080", {"X": "1"})
+    assert not [k for k in env if "KEY" in k or "TOKEN" in k or "SECRET" in k]
+    assert "secret" not in "".join(env.values())
+    assert env["X"] == "1" and env["HTTP_PROXY"] == "http://search-proxy:8080"
+    with pytest.raises(TypeError):  # the escape hatch is gone now the shim holds the keys
+        run_in_container(["true"], Path("/tmp/w"), {}, 5, allow_secrets=True)
+
+
+def test_proxy_forwards_llm_path_to_shim_without_auth(monkeypatch):
+    import json
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    seen = []
+
+    class Up(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.path, self.headers.get("Authorization"), self.rfile.read(int(self.headers["Content-Length"]))))
+            out = b'{"ok": true}'
+            self.send_response(201)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    p = _proxy()
+    up, px = ThreadingHTTPServer(("127.0.0.1", 0), Up), ThreadingHTTPServer(("127.0.0.1", 0), p.Handler)
+    for s in (up, px):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    monkeypatch.setenv("NAVIGATOR_SHIM_URL", f"http://127.0.0.1:{up.server_address[1]}")
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{px.server_address[1]}/llm/v1/chat/completions",
+                                     data=b'{"model": "m"}', headers={"Host": "search-proxy:8080",
+                                                                      "Authorization": "Bearer leak"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            assert r.status == 201 and json.loads(r.read()) == {"ok": True}
+    finally:
+        up.shutdown(), px.shutdown()
+    assert seen == [("/v1/chat/completions", None, b'{"model": "m"}')]
 
 
 @pytest.mark.parametrize("host,path", [

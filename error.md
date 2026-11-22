@@ -60,3 +60,9 @@ Entry format:
 - Cause: Docker Desktop not started (controller ruled not to start it).
 - Fix: test_container_blocks_arbitrary_host skips with a reason when the daemon is down. Image build, network creation and proxy tunnelling were not run.
 - Prevent: start Docker Desktop and run `uv run pytest tests/test_isolation.py -v`; the integration test must pass (not skip) before any real run.
+
+## E-T6a. Hook-rewritten Bash rejected by the auto-mode classifier again (recurrence of E-T1)
+- Symptom: a `cat` of several files was rejected because the rtk hook rewrote it to `rtk read`.
+- Cause: same as E-T1.
+- Fix: retried once with the exact rewritten command, as instructed.
+- Prevent: use Read or `rtk read` directly for file reads.

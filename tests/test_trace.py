@@ -58,3 +58,32 @@ def test_load_trace_raises_on_corrupt_middle_line(tmp_path):
 def test_load_trace_empty_file_returns_empty_list(tmp_path):
     (tmp_path / "trace.jsonl").write_text("")
     assert load_trace(tmp_path) == []
+
+
+def test_tracer_reopen_truncates_dangling_fragment(tmp_path, caplog):
+    p = _seed(tmp_path)
+    good = p.read_text()
+    p.write_text(good + '{"stage": 3, "inp')
+    Tracer(tmp_path)
+    assert p.read_text() == good
+    assert "dangling" in caplog.text
+
+
+def test_tracer_reopen_clean_file_untouched(tmp_path):
+    p = _seed(tmp_path)
+    before = p.read_bytes()
+    Tracer(tmp_path)
+    assert p.read_bytes() == before
+
+
+def test_tracer_record_after_reopen_loads_cleanly(tmp_path):
+    p = _seed(tmp_path)
+    p.write_text(p.read_text() + '{"stage": 3, "inp')
+    Tracer(tmp_path).record(3, "e", "f", [], 0.0)
+    assert [t.stage for t in load_trace(tmp_path)] == [1, 2, 3]
+
+
+def test_tracer_reopen_single_fragment_line_truncates_to_empty(tmp_path):
+    (tmp_path / "trace.jsonl").write_text('{"stage": 1')
+    Tracer(tmp_path).record(1, "a", "b", [], 0.0)
+    assert [t.stage for t in load_trace(tmp_path)] == [1]

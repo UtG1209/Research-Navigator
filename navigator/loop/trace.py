@@ -33,6 +33,13 @@ class Tracer:
         run_dir.mkdir(parents=True, exist_ok=True)
         self.path = run_dir / "trace.jsonl"
         self._pending: dict[int, list[dict]] = {}
+        if self.path.exists() and (data := self.path.read_bytes()) and not data.endswith(b"\n"):
+            # a crash mid-write left a fragment; drop it so the next record starts on a fresh line
+            keep = data.rfind(b"\n") + 1
+            logging.getLogger(__name__).warning("dropping dangling %d-byte fragment at end of %s",
+                                                len(data) - keep, self.path)
+            with self.path.open("r+b") as f:
+                f.truncate(keep)
 
     def emit(self, stage: int, call: dict) -> None:
         self._pending.setdefault(stage, []).append(call)
@@ -55,7 +62,7 @@ class Tracer:
         calls = list(tool_calls) + self._pending.pop(stage, [])
         cost = cost_usd + sum(c["cost_usd"] for c in calls if c.get("kind") == "llm")
         line = StageTrace(stage=stage, inputs=inputs, outputs=outputs, tool_calls=calls, cost_usd=cost)
-        with self.path.open("a") as f:  # append only, never truncate
+        with self.path.open("a") as f:  # append only; only an unterminated fragment is ever truncated (__init__)
             f.write(line.model_dump_json() + "\n")  # single write, then flush
             f.flush()
 

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -57,6 +58,7 @@ class SpendTracker:
     def __init__(self, budgets: Budgets):
         self.budgets = budgets
         self.run = self.round = self.total = 0.0
+        self._lock = threading.Lock()  # the shim serves parallel requests
 
     def check(self, tag: str) -> None:
         for scope in ("total", "round", "run"):  # widest first so equal caps name the widest
@@ -66,9 +68,10 @@ class SpendTracker:
                 raise BudgetExceeded(f"{name} cap hit: spent {spent:.4f} of {cap} USD before call '{tag}'")
 
     def charge(self, usd: float) -> None:
-        self.run += usd
-        self.round += usd
-        self.total += usd
+        with self._lock:
+            self.run += usd
+            self.round += usd
+            self.total += usd
 
     def new_run(self) -> None:
         self.run = 0.0
@@ -80,8 +83,8 @@ class SpendTracker:
 class LLM:
     def __init__(self, spec: ModelSpec, *, tracker: SpendTracker, transport: Transport = default_transport,
                  cache_dir: Path | None = None, on_call: Callable[[str, Completion, bool], None] | None = None,
-                 max_retries: int = 5, sleep: Callable[[float], None] = time.sleep):
-        self.spec, self.tracker, self.transport = spec, tracker, transport
+                 max_retries: int = 5, sleep: Callable[[float], None] = time.sleep, limiter=None):
+        self.spec, self.tracker, self.transport, self.limiter = spec, tracker, transport, limiter
         self.cache_dir, self.on_call = cache_dir, on_call
         self.max_retries, self.sleep = max_retries, sleep
         self.spent = 0.0
@@ -107,14 +110,22 @@ class LLM:
                 self.on_call(tag, out, True)
             return out
         self.tracker.check(tag)
+        estimate = (len(system) + len(user)) // 4 + 1  # rough chars-per-token; record() corrects it
         for attempt in range(self.max_retries + 1):
+            if self.limiter:
+                self.limiter.acquire(estimate)
             try:
                 text, i, o = self.transport(self.spec, system, user, seed)
-                break
-            except RateLimited:
-                if attempt == self.max_retries:
+            except BaseException as e:
+                if self.limiter:
+                    self.limiter.record(0)  # the request still counts toward rpm, its tokens do not
+                if not isinstance(e, RateLimited) or attempt == self.max_retries:
                     raise
                 self.sleep(min(2 ** attempt, 60))
+                continue
+            if self.limiter:
+                self.limiter.record(i + o)
+            break
         cost = (i * self.spec.input_usd_per_mtok + o * self.spec.output_usd_per_mtok) / 1e6
         self.spent += cost
         self.tracker.charge(cost)

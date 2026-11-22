@@ -5,8 +5,11 @@
 #   llama-3.3-70b-versatile is deprecated on Groq (shutdown 2026-08-16): https://console.groq.com/docs/deprecations
 # Judge: https://platform.claude.com/docs/en/about-claude/models/overview and
 #   https://platform.claude.com/docs/en/about-claude/pricing ($0.10 in / $0.50 out per MTok, prompts up to 100K).
-# Rate limits (developer plan, gpt-oss-120b: 30 RPM, 8K TPM, 200K TPD): https://console.groq.com/docs/rate-limits
-#   Far too low for the study; a higher tier is needed. Account limits unverified (login required).
+# Rate limits for openai/gpt-oss-120b, read 2026-11-21 from https://console.groq.com/docs/rate-limits:
+#   30 RPM, 1K RPD, 8K TPM, 200K TPD. The page labels its table "base limits for the Developer plan" and
+#   does not state the Free plan figures separately, so the free-tier values below are those figures used as
+#   conservative placeholders; check https://console.groq.com/settings/limits (login) for the account's real
+#   limits. RPD is not enforced by RateLimiter (tpm/tpd/rpm only). Judge: no limits set (unlimited).
 # Budgets are placeholders sized from docs/cost-estimate.md (~$100 realistic cap); team to confirm.
 T: 2025-08-01
 scoring_date: 2026-11-01
@@ -17,6 +20,9 @@ agent:
   training_cutoff: 2024-06-01
   input_usd_per_mtok: 0.15
   output_usd_per_mtok: 0.60
+  tpm: 8000
+  tpd: 200000
+  rpm: 30
 judge:
   provider: anthropic
   model: claude-haiku-5-5
@@ -31,3 +37,6 @@ container:
   cpus: 2.0
   memory: 4g
   pids_limit: 256
+shim:  # host-side OpenAI-compatible LLM shim (navigator/llm_shim.py); the proxy forwards /llm/v1/* here
+  host: 127.0.0.1
+  port: 8765

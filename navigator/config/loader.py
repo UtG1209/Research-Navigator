@@ -19,6 +19,9 @@ class ModelSpec(BaseModel):
     training_cutoff: date
     input_usd_per_mtok: float = 0.0
     output_usd_per_mtok: float = 0.0
+    tpm: int | None = None  # provider rate limits; None means unlimited (RateLimiter)
+    tpd: int | None = None
+    rpm: int | None = None
 
 
 class Budgets(BaseModel):
@@ -39,6 +42,11 @@ class ContainerLimits(BaseModel):
     pids_limit: int = 256
 
 
+class ShimConfig(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = 8765
+
+
 class Config(BaseModel):
     T: date
     scoring_date: date
@@ -47,6 +55,7 @@ class Config(BaseModel):
     budgets: Budgets
     seeds: int = 3
     container: ContainerLimits = ContainerLimits()
+    shim: ShimConfig = ShimConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "Config":

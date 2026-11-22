@@ -22,6 +22,8 @@ class SnapshotExists(FileExistsError):
 
 ARC_ISOLATION = {"web_search": {"enabled": False, "enable_scholar": False, "enable_crawling": False,
                                 "enable_pdf_extraction": False}}
+# ARC's LLM traffic goes to the proxy, which forwards /llm/v1/* to the host shim; ARC holds no key (D27).
+ARC_LLM = {"base_url": "http://search-proxy:8080/llm/v1", "api_key": "", "fallback_models": []}
 
 
 def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir: Path) -> Path:
@@ -51,6 +53,6 @@ def build_arc_config(system: str, snapshot_dir: Path) -> dict:
     """Condition config (B/C yaml if present, else A) plus the isolation overrides; written to <snap>/arc_config.yaml."""
     f = CONFIG_DIR / f"{system}.yaml"
     cfg = yaml.safe_load((f if f.exists() else CONFIG_DIR / "A.yaml").read_text())
-    cfg = {**cfg, **ARC_ISOLATION}
+    cfg = {**cfg, **ARC_ISOLATION, "llm": {**cfg["llm"], **ARC_LLM}}
     (Path(snapshot_dir) / "arc_config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     return cfg

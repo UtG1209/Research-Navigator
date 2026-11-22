@@ -43,6 +43,13 @@ def arc_run_argv(*, name: str, envfile: Path, network: str, workdir: Path, cpus:
             "-v", f"{Path(workdir).resolve()}:/work", "-w", "/work", image, *cmd]
 
 
+def arc_env(proxy_url: str, env: dict[str, str]) -> dict[str, str]:
+    """The ARC container's whole environment: proxy routing plus the caller's (already key-checked) env.
+    Host env is never read, so LLM keys stay with the host shim (D27)."""
+    return {"HTTPS_PROXY": proxy_url, "HTTP_PROXY": proxy_url, "NAVIGATOR_SEARCH_URL": proxy_url,
+            "HOME": "/work/home", **env}
+
+
 def build_image() -> None:
     r = _docker("build", "-f", str(ROOT / "docker/arc.Dockerfile"), "-t", IMAGE, str(ROOT))
     if r.returncode:
@@ -51,11 +58,10 @@ def build_image() -> None:
 
 def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout_s: int, *,
                      T: date | None = None, cpus: float | None = None, memory: str | None = None,
-                     cache_dir: Path | None = None, allow_secrets: bool = False) -> ExitInfo:
-    if not allow_secrets:
-        bad = [k for k in env if SECRET_KEY.search(k)]
-        if bad:  # LLM keys stay host-side (shim, Task 6); see decisions.md
-            raise ValueError(f"secret env keys not allowed in the ARC container: {bad}")
+                     cache_dir: Path | None = None) -> ExitInfo:
+    bad = [k for k in env if SECRET_KEY.search(k)]
+    if bad:  # LLM keys stay with the host shim (navigator/llm_shim.py); see decisions.md
+        raise ValueError(f"secret env keys not allowed in the ARC container: {bad}")
     if any("\n" in k or "\n" in v for k, v in env.items()):
         raise ValueError("newline in env key or value")
     from navigator.config.loader import load_config
@@ -74,7 +80,10 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
         # Proxy: agent guard on, only the T it is given; its cache is a separate mount from the ARC workdir.
         cache = Path(cache_dir or workdir.parent / "search_cache")
         cache.mkdir(parents=True, exist_ok=True)
+        # host.docker.internal reaches the host shim (built in on Docker Desktop; host-gateway maps it on Linux)
         r = _docker("run", "-d", "--rm", "--name", proxy, "--network", outside, *hard,
+                    "--add-host", "host.docker.internal:host-gateway",
+                    "-e", f"NAVIGATOR_SHIM_URL=http://host.docker.internal:{cfg.shim.port}",
                     "-v", f"{cache}:/cache", "-e", f"NAVIGATOR_T={T.isoformat()}", "-e", "NAVIGATOR_AGENT=1",
                     "-e", "NAVIGATOR_CACHE=/cache/search.sqlite", IMAGE, "python", "/app/search_proxy.py")
         if r.returncode:
@@ -89,8 +98,8 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
         else:
             raise RuntimeError("search proxy did not become ready: " + _docker("logs", proxy).stdout[-1000:])
         url = f"http://{PROXY}:8080"
-        envs = {"HTTPS_PROXY": url, "HTTP_PROXY": url, "NAVIGATOR_SEARCH_URL": url, "HOME": "/work/home", **env}
-        envfile = Path(workdir).resolve().parent / f".env-{tag}"  # 0600, outside the mounted workdir, so keys stay off argv
+        envs = arc_env(url, env)
+        envfile = Path(workdir).resolve().parent / f".env-{tag}"  # 0600, outside the mounted workdir
         fd = os.open(envfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write("".join(f"{k}={v}\n" for k, v in envs.items()))

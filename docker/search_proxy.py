@@ -1,21 +1,21 @@
 """Egress proxy: the only container with outside access (rule 1).
 
 - GET /search?q=..&limit=..  served here through PastSearch (date filter applied here, not by the agent).
-- CONNECT <llm host>:443     tunnelled, but only for LLM_HOSTS.
-- everything else            403.
-Env: NAVIGATOR_T (YYYY-MM-DD), NAVIGATOR_CACHE (sqlite path), NAVIGATOR_AGENT=1 is set so the agent guard is live.
+- GET|POST /llm/v1/*         forwarded to the host LLM shim at NAVIGATOR_SHIM_URL + /v1/* (Authorization dropped).
+- everything else            403, including every CONNECT: the ARC side holds no LLM keys and has no LLM route.
+Env: NAVIGATOR_T (YYYY-MM-DD), NAVIGATOR_CACHE (sqlite path), NAVIGATOR_AGENT=1 is set so the agent guard is live,
+NAVIGATOR_SHIM_URL (e.g. http://host.docker.internal:8765).
 """
 import ipaddress
 import json
 import os
-import select
-import socket
-import threading
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-LLM_HOSTS = frozenset({"api.groq.com", "api.anthropic.com"})
 OWN_HOSTS = frozenset({"search-proxy", "localhost"})
+LLM_PREFIX = "/llm/v1/"
 
 
 def is_allowed(host: str, path: str) -> bool:
@@ -30,9 +30,9 @@ def is_allowed(host: str, path: str) -> bool:
         pass
     if host.isdigit():  # decimal IP literal
         return False
-    if host in LLM_HOSTS:
-        return True
-    return host in OWN_HOSTS and (path == "/search" or path.startswith("/search?"))
+    if host not in OWN_HOSTS:
+        return False
+    return path == "/search" or path.startswith("/search?") or path.startswith(LLM_PREFIX)
 
 
 _search = None
@@ -61,6 +61,8 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0]
         if not is_allowed(host, u.path):
             return self._deny("denied")
+        if u.path.startswith(LLM_PREFIX):
+            return self._forward_llm(u)
         q = parse_qs(u.query)
         try:
             papers = _get_search().search(q["q"][0], int(q.get("limit", ["20"])[0]))
@@ -76,28 +78,35 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_CONNECT(self):
-        host, _, port = self.path.partition(":")
-        if port != "443" or not is_allowed(host, ""):
-            return self._deny("denied")
+    def _forward_llm(self, u):
+        n = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(n) if n else None
+        url = os.environ["NAVIGATOR_SHIM_URL"].rstrip("/") + u.path[len("/llm"):] + (f"?{u.query}" if u.query else "")
+        req = urllib.request.Request(url, data=data, method=self.command,  # caller headers, incl. auth, dropped
+                                     headers={"Content-Type": self.headers.get("Content-Type", "application/json")})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            up = socket.create_connection((host, 443), timeout=15)
-        except OSError:
-            return self.send_error(502)
-        self.send_response(200, "Connection Established")
+            with opener.open(req, timeout=900) as r:
+                code, body = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            code, body = e.code, e.read()
+        except OSError as e:
+            code, body = 502, json.dumps({"error": {"message": f"shim unreachable: {e}", "type": "proxy"}}).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        pair = [self.connection, up]
-        while True:
-            r, _, _ = select.select(pair, [], [], 60)
-            if not r:
-                break
-            for s in r:
-                data = s.recv(65536)
-                if not data:
-                    up.close()
-                    return
-                (up if s is self.connection else self.connection).sendall(data)
-        up.close()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if not (is_allowed(host, u.path) and u.path.startswith(LLM_PREFIX)):
+            return self._deny("denied")
+        self._forward_llm(u)
+
+    def do_CONNECT(self):
+        self._deny("denied")
 
     def log_message(self, fmt, *a):  # one line per request on stderr; the container log is the audit trail
         print(self.address_string(), fmt % a, flush=True)
