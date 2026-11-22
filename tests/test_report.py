@@ -2,6 +2,7 @@
 import ast
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -71,13 +72,15 @@ def tree(tmp_path, monkeypatch):
 
 def build(tmp_path, monkeypatch, *, mm=default_mm, pen=None, failed=None, excluded=(), no_seed=(), cost=0.25,
           null_other=2.0, null_restate=1.5, validation=None, threshold=7, attempts=None, git_head="h1",
-          rounds=None, vetoes=None, spend_total=12.5, gate_k=2.0, guards=True) -> Tree:
+          rounds=None, vetoes=None, spend_total=12.5, gate_k=2.0, guards=True, rules=None,
+          guard_extra=()) -> Tree:
     repo = tmp_path / "repo"
     runs = repo / "runs"
     # judge freeze record and threshold, at their repo paths
     fj, tj = repo / "navigator/scoring/frozen.json", repo / "navigator/scoring/threshold.json"
     fj.parent.mkdir(parents=True, exist_ok=True)
-    ev = {"rules": {"human_positive_min": 7, "min_human_kappa": 0.6, "min_positives": 10, "min_judge_spearman": 0.5},
+    ev = {"rules": rules or {"human_positive_min": 7, "min_human_kappa": 0.6, "min_positives": 10,
+                             "min_judge_spearman": 0.5},
           "validation": {"array": validation or GOOD_VALIDATION, "pair": GOOD_VALIDATION,
                          "array_vs_pair": {"mean_abs_diff": 0.4, "spearman_array_human": 0.61,
                                            "spearman_pair_human": 0.63, "recommend_pair_mode": False}}}
@@ -126,7 +129,7 @@ def build(tmp_path, monkeypatch, *, mm=default_mm, pen=None, failed=None, exclud
                     "provenance": {"cost_usd": cost, "tokens": 100}})
                 if t in excluded:
                     sc = Scores(n_gaps=10, n_failed=0, excluded=True, excluded_reason="future pool has 12 papers (< 20)")
-                elif (s, t) in no_seed:
+                elif (s, t) in no_seed or (s, t, k) in no_seed:
                     sc = Scores(n_gaps=0, n_failed=0)
                 else:
                     v = mm(s, ti, k)
@@ -153,9 +156,9 @@ def build(tmp_path, monkeypatch, *, mm=default_mm, pen=None, failed=None, exclud
     g = [{"passed": True, "details": ["data dates all on or after T"]},
          {"passed": True, "details": ["control: 9/10 pre-T papers found (min required 8)", "search clean: 12 known"]},
          {"passed": True, "details": ["post-T: 1/20 correct (max allowed 2)",
-                                      "pre-T control: 7/10 correct (min required 5)"]}]
+                                      "pre-T control: 7/10 correct (min required 5)", *guard_extra]}]
     rows = attempts if attempts is not None else [
-        {"event": "start", **base}, *([{"event": "guards", "guards": g, **base}] if guards else []),
+        {"event": "start", "runs_dir": str(runs), **base}, *([{"event": "guards", "guards": g, **base}] if guards else []),
         {"event": "unit_start", "key": "gaps/A/x/0", **base}, {"event": "unit_finish", "key": "gaps/A/x/0", **base},
         {"event": "done", **base}]
     _jsonl(repo / "runs" / "experiment_attempts.jsonl", rows)
@@ -237,13 +240,13 @@ def _rows(t):
     return [json.loads(x) for x in t.log.read_text().splitlines()]
 
 
-@pytest.mark.parametrize("extra", ["second_done", "crash_restart", "unit_rerun", "unit_refinished", "other_state"])
+@pytest.mark.parametrize("extra", ["second_done", "unit_rerun", "unit_refinished", "other_state", "file_missing"])
 def test_attempts_log_red_flag_on_rerun(tree, extra):
     t = tree()
     rows = _rows(t)
     base = {k: rows[0][k] for k in ("frozen_state_sha256", "protocol_hash", "git_head")}
     add = {"second_done": [{"event": "start", **base}, {"event": "done", **base}],
-           "crash_restart": [{"event": "start", **base}],
+           "file_missing": [{"event": "unit_file_missing", "key": "gaps/A/x/0", **base}],
            "unit_rerun": [{"event": "unit_start", "key": "gaps/A/x/0", **base}],
            "unit_refinished": [{"event": "unit_finish", "key": "gaps/A/x/0", **base}],
            "other_state": [{"event": "start", **{**base, "frozen_state_sha256": "other"}}]}[extra]
@@ -470,21 +473,36 @@ def test_systems_table_values_from_files(tree):
     sy = _section(tree(failed=lambda s, ti, k: 1 if s == "B" and k == 0 else 0).report(), "## Systems")
     a = _row(sy, "A")
     # A: topic means 4.01 + 0.1 ti -> mean 4.46, sd 0.1 * sd(0..9); hit = mean/10; 10 topics x 3 seeds x 10 gaps
-    assert a == ["A", "4.460", "0.303", "2.460", "2.960", "0.446", "0.000", "0.900", "0.000", "300", "0", "none",
+    assert a == ["A", "4.460", "0.303", "2.460", "2.960", "0.446", "0.000", "0.900", "0.000", "300", "0",
                  "9.00", "3300"], a
     b = _row(sy, "B")
     assert b[8] == "0.033" and b[10] == "10", b  # one failed gap in seed 0 of every topic: share 0.1 / 3
     assert "total spend (spend.json): 12.50 USD" in sy and "null baselines: 0.10 USD" in sy
 
 
-def test_excluded_topics_listed_with_reasons(tree):
-    t = tree(excluded=(TOPICS[2],), no_seed={("B", TOPICS[5]), ("B", TOPICS[6])})
+def test_excluded_topics_listed_per_system_reason(tree):
+    t = tree(excluded=(TOPICS[2],), no_seed={("B", TOPICS[5]), ("C", TOPICS[6], 1)})
     r = t.report()
-    assert f"{TOPICS[2]}: future pool has 12 papers (< 20)" in r
-    assert f"{TOPICS[5]} (B): no seed with a scored gap" in r
-    h1 = _section(r, "## H1")
-    assert "n topics: 9" in h1 and f"excluded topics: {TOPICS[2]}" in h1
-    assert _row(_section(r, "## Systems"), "B")[11] == f"{TOPICS[2]}, {TOPICS[5]}, {TOPICS[6]}"
+    for x in (f"{TOPICS[2]}: all systems: future pool has 12 papers (< 20)",
+              f"{TOPICS[5]}: B: seeds 0, 1, 2 have no scored gap", f"{TOPICS[6]}: C: seed 1 has no scored gap"):
+        assert x in _section(r, "## H1") and x in _section(r, "## Systems"), x
+    head = next(x for x in r.splitlines() if x.startswith("## H1"))
+    assert "analysis set: 7 of 10 test topics" in head
+    for sec in ("## H1", "## H3"):
+        assert all(f"n topics: 7" in b for b in [_section(r, sec)])
+
+
+def test_all_sections_use_same_topic_set(tree):
+    r = tree(no_seed={("C", TOPICS[9])}).report()
+    h1, sy = _section(r, "## H1"), _section(r, "## Systems")
+    diff = float(re.search(r"difference \(C minus A\): (-?[\d.]+)", h1)[1])
+    table = float(_row(sy, "C")[1]) - float(_row(sy, "A")[1])
+    side = float(_row(h1, "C")[1]) - float(_row(h1, "A")[1])
+    assert diff == pytest.approx(table, abs=2e-3) == pytest.approx(side, abs=2e-3)
+    assert "n topics: 9" in h1 and _row(sy, "A")[1] == "4.410"  # A over the same 9 topics (ti 0..8)
+    assert _row(sy, "null: other topic")[1] == "2.000"
+    assert f"{TOPICS[9]}: C: seeds 0, 1, 2 have no scored gap" in h1
+
 
 
 def test_loop_section_counts_and_vetoes(tree):
@@ -532,6 +550,7 @@ def test_limitations_and_guards(tree):
     lim = _section(tree().report(), "## Limitations")
     for s in ("10 test topics", "lower bound", "popularity", "free-tier", "single LLM", "one seed set",
               "search control found 9 of 10", "quiz post-T correct 1 of 20", "pre-T control correct 7 of 10",
+              "Leak guards recorded as passed on 1 of 1 logged invocations",
               "keyword", "ARC can replay stages", "gate k = 2.0", "about 1.4 sigma", "8%",
               "C minus the other-topic null: 2.960", "not a measure of research quality"):
         assert s in lim, s
@@ -551,12 +570,13 @@ def test_reproducibility_section(tree):
               _sha(t.runs / "frozen_round.json"), _sha(loader.LOCK_PATH), _sha(loader.TOPICS_LOCK_PATH)):
         assert s in rep, s
     for row in _rows(t):
-        assert json.dumps(row, sort_keys=True) in rep
+        assert json.dumps(rp._display_row(row, t.repo), sort_keys=True) in rep
 
 
 def test_no_gap_text_or_abstract_in_report(tree):
     t = tree()
-    r = t.report().replace(str(t.repo), "<repo>")  # the tmp path carries this test's name
+    r = t.report()
+    r = r.replace(re.search(r"test_\w+", str(t.repo))[0], "")  # pytest's tmp dir name carries this test's name
     assert SECRET not in r and "abstract" not in r.lower() and "rationale" not in r.lower()
 
 
@@ -567,7 +587,7 @@ def test_every_number_traced_to_files(tree):
     s1, s2 = _section(r1, "## Systems"), _section(r2, "## Systems")
     for label in ("A", "S", "B", "C", "null: other topic", "null: restate topic"):
         assert _row(s1, label) != _row(s2, label), label
-    assert _row(s2, "A")[1] == f"{4.46 * 1.1:.3f}" and _row(s2, "A")[12] == "16.50"
+    assert _row(s2, "A")[1] == f"{4.46 * 1.1:.3f}" and _row(s2, "A")[11] == "16.50"
     assert "20.00 USD" in s2 and "gate k = 2.5" in r2
     assert _section(r1, "## H1") != _section(r2, "## H1")
 
@@ -601,3 +621,198 @@ def test_report_cli_runs_without_network(tree, monkeypatch, capsys):
 
 def test_report_has_no_emojis(tree):
     assert all(ord(c) < 0x2000 for c in tree().report())
+
+
+# ---------------- fix report 1 (review I-1 to I-4, M-1, M-2, M-4 to M-7) ----------------
+
+def test_h1_verdict_c_clearly_worse_says_lower_not_underpowered(tree):
+    t = tree(mm=lambda s, ti, k: default_mm("A", ti, k) - 0.3 - 0.05 * (ti % 2) if s == "C" else default_mm(s, ti, k))
+    h1 = _section(t.report(), "## H1")
+    assert "Verdict: H1 not supported: C scored LOWER than A (the whole interval is below zero)." in h1
+    assert "at this sample size" not in h1 and "minimum detectable effect" not in h1
+
+
+def test_h1_noncomputable_says_not_computable(tree):
+    from navigator.scoring.stats import Comparison
+    t = tree(no_seed={("C", x) for x in TOPICS[1:]})  # one topic left: compare needs 2
+    h1 = _section(t.report(), "## H1")
+    assert "Verdict: H1 not computable: " in h1 and "minimum detectable effect" not in h1
+    assert "H1 holds" not in h1.replace('"H1 holds if', "")
+    nan = Comparison(0.1, (float("nan"), 0.5), 0.5, 10, [], None, None, "percentile")
+    assert rp.h1_verdict(nan)[0] == "not computable" and rp.h1_verdict(None, "why")[0] == "not computable"
+    assert rp.h1_verdict(nan._replace(ci95=(0.0, 0.4)))[0] == "underpowered"
+    assert rp.h1_verdict(nan._replace(ci95=(-0.4, -0.1)))[0] == "lower"
+    assert rp.h1_verdict(nan._replace(ci95=(0.1, 0.4)))[0] == "holds"
+
+
+def _base(t):
+    r = _rows(t)[0]
+    return {k: r[k] for k in ("frozen_state_sha256", "protocol_hash", "git_head")}
+
+
+def _log(t, *events):
+    """Rows from (event, key) pairs; key None for rows without a unit."""
+    b = _base(t)
+    _jsonl(t.log, [{"event": e, **({"key": k} if k else {}), **b} for e, k in events])
+
+
+K = "gaps/A/ML02/0"
+
+
+def test_budget_stop_inside_unit_then_resume_is_not_flagged_not_clean(tree):
+    t = tree()
+    _log(t, ("start", None), ("unit_start", K), ("budget_stop", None), ("start", None), ("unit_start", K),
+         ("unit_finish", K), ("done", None))
+    d = t.load()
+    assert d.integrity == [] and any("resume" in n and K in n for n in d.notes), d.notes
+    r = t.report()
+    assert "Experiment integrity: clean" in r and "Resumes" in r
+
+
+def test_crash_restart_is_a_note_not_a_flag(tree):
+    t = tree()
+    _log(t, ("start", None), ("unit_start", K), ("start", None), ("unit_start", K), ("unit_finish", K),
+         ("done", None))
+    d = t.load()
+    assert d.integrity == [] and any(n.startswith("NOTE: crash restart") for n in d.notes), d.notes
+    assert "NOTE: crash restart" in t.report()
+
+
+def test_finished_unit_restarted_is_not_clean(tree):
+    t = tree()
+    _log(t, ("start", None), ("unit_start", K), ("unit_finish", K), ("budget_stop", None), ("start", None),
+         ("unit_start", K), ("done", None))
+    assert any("finished" in x and K in x for x in t.load().integrity)
+    assert "Experiment integrity: NOT CLEAN" in t.report()
+
+
+def test_second_completed_run_is_not_clean(tree):
+    t = tree()
+    _log(t, ("start", None), ("done", None), ("start", None), ("done", None))
+    assert any("completed" in x for x in t.load().integrity)
+
+
+@pytest.mark.parametrize("where", ["middle", "last"])
+def test_torn_row_is_not_clean(tree, where):
+    t = tree()
+    rows = [json.dumps(r) for r in _rows(t)]
+    rows.insert(1 if where == "middle" else len(rows), '{"event": "unit_st')
+    t.log.write_text("\n".join(rows) + ("\n" if where == "middle" else ""))
+    assert any("does not parse" in x for x in t.load().integrity)
+
+
+def test_protocol_hash_change_between_invocations_is_not_clean(tree):
+    t = tree()
+    b = _base(t)
+    _jsonl(t.log, [{"event": "start", **b}, {"event": "budget_stop", **b},
+                   {"event": "start", **{**b, "protocol_hash": "other"}}, {"event": "done", **b}])
+    assert any("protocol hash" in x for x in t.load().integrity)
+
+
+def test_report_has_no_absolute_paths_at_all(tree, tmp_path):
+    t = tree(guards=True)
+    r = t.report()
+    assert '"runs_dir": "runs"' in r  # the logged runs dir, shown repo-relative
+    for bad in (str(t.repo), str(t.repo.resolve()), str(Path.home()), "/Users/", str(tmp_path),
+                str(tmp_path.resolve()), "/var/folders", "/private/"):
+        assert bad not in r, bad
+    t2, _ = _git_tree(tree)
+    flags = "\n".join(t2.load().red_flags)
+    assert "runs/frozen_round.json" not in flags or str(t2.repo) not in flags
+
+
+def test_paths_outside_repo_shown_as_basename(tmp_path):
+    assert rp._show(tmp_path / "elsewhere" / "frozen.json", tmp_path / "repo") == "<outside-repo>/frozen.json"
+    assert rp._show(tmp_path / "repo" / "runs" / "x.json", tmp_path / "repo") == "runs/x.json"
+    assert rp._show("relative/thing", tmp_path / "repo") == "<outside-repo>/thing"
+
+
+def test_guards_row_printed_as_counts_only(tree):
+    q = "post-T answered correctly (possible leak): Which QUIZSECRET method won in 2026?"
+    t = tree(guard_extra=(q,))
+    r = t.report()
+    assert "QUIZSECRET" not in r and "possible leak" not in r
+    assert "search control found 9 of 10" in r and "quiz post-T correct 1 of 20" in r
+
+
+def test_dev_score_comes_from_verified_state(tree):
+    t = tree()
+    fr = json.loads((t.runs / "frozen_round.json").read_text())
+    fr["dev_mean_match"] = 9.9  # not covered by the state sha256
+    (t.runs / "frozen_round.json").write_text(json.dumps(fr))
+    lp = _section(t.report(), "## The loop")
+    assert "dev mean_match at the frozen round: 5.500" in lp and "9.900" not in lp
+
+
+def test_rules_printed_come_from_frozen_json(tree):
+    rules = {"human_positive_min": 8, "min_human_kappa": 0.75, "min_positives": 12, "min_judge_spearman": 0.55}
+    t = tree(rules=rules)
+    jv = _section(t.report(), "## Judge validity")
+    assert ("pre-registered rules (recorded in frozen.json): human-human weighted kappa >= 0.75, positives >= 12, "
+            "judge-human Spearman >= 0.55, positive = mean human score >= 8") in jv
+    assert "RED FLAG" in jv and "human_human_kappa_quadratic" in jv  # 0.72 < the recorded 0.75
+    assert "0.6," not in jv
+    rec = json.loads(freeze.FROZEN_PATH.read_text())
+    assert rp.judge_rules(rec) == rules
+    del rec["rules"]
+    assert rp.judge_rules(rec) == {"human_positive_min": 7, "min_human_kappa": 0.6, "min_positives": 10,
+                                   "min_judge_spearman": 0.5}
+
+
+def test_malformed_unit_file_blocks_with_reason(tree):
+    t = tree()
+    f = t.out / "scores/A" / TOPICS[0] / "seed0.json"
+    rec = json.loads(f.read_text())
+    del rec["scores"]
+    _w(f, rec)
+    with pytest.raises(rp.ReportBlocked, match="seed0"):
+        t.load()
+
+
+def test_head_moved_only_by_runs_commits_is_a_note_not_a_flag(tree):
+    t, head = _git_tree(tree)
+    _set_head(t, head)
+    _git(t.repo, "add", "-f", "runs/experiment_attempts.jsonl")
+    _git(t.repo, "commit", "-q", "-m", "results")
+    d = t.load()
+    assert not any("HEAD" in f for f in d.red_flags) and any("runs/" in n and "HEAD" in n for n in d.notes)
+    (t.repo / "navigator" / "code.py").write_text("x = 1\n")
+    _git(t.repo, "add", "navigator/code.py")
+    _git(t.repo, "commit", "-q", "-m", "code")
+    assert any("HEAD" in f for f in t.load().red_flags)
+
+
+def test_cli_default_runs_dir_is_the_loop_dir():
+    from navigator import experiment_cli, report_cli
+    assert report_cli.RUNS_DIR == experiment_cli.RUNS_DIR == ROOT / "runs" / "loop"
+
+
+COMMITTABLE = ["runs/experiment_attempts.jsonl", "runs/loop/frozen_round.json", "runs/loop/rounds.jsonl",
+               "runs/loop/vetoes.jsonl", "runs/loop/protocol.json", "runs/loop/states/round-1/state.json",
+               "runs/loop/states/round-1/C.yaml", "runs/loop/states/round-1/overrides/synthesis.md",
+               "runs/loop/test_eval/protocol.json", "runs/loop/test_eval/DONE.json",
+               "runs/loop/test_eval/scores/A/ML02/seed0.json", "runs/loop/test_eval/pools/ML02.json"]
+IGNORED = ["runs/loop/test_eval/gaps/A/ML02/seed0.json", "runs/loop/test_eval/arc/A/ML02/seed0/trace.jsonl",
+           "runs/loop/test_eval/nulls/ML02.json", "runs/loop/test_eval/spend.json", "runs/loop/loop.lock",
+           "runs/loop/evals/abc/eval.json", "runs/loop/dry/rounds.jsonl", "runs/loop/suite/cases/x.json",
+           "runs/noise.json", "runs/dry/20261122/result.json", "runs/loop/report.md", "cache/llm/x.json"]
+
+
+def test_gitignore_allows_integrity_files_and_blocks_working_dirs(tmp_path):
+    repo = tmp_path / "g"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / ".gitignore").write_text((ROOT / ".gitignore").read_text())  # the REAL rules
+    for p in COMMITTABLE + IGNORED:
+        (repo / p).parent.mkdir(parents=True, exist_ok=True)
+        (repo / p).write_text("x\n")
+    for p in COMMITTABLE:
+        r = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", p])
+        assert r.returncode == 1, f"{p} is ignored but must be committable"
+    for p in IGNORED:
+        r = subprocess.run(["git", "-C", str(repo), "check-ignore", "-v", p], capture_output=True, text=True)
+        assert r.returncode == 0 and not r.stdout.split("\t")[0].split(":")[-1].startswith("!"), f"{p} not ignored"
+    st = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all"],
+                        capture_output=True, text=True).stdout
+    listed = {ln[3:] for ln in st.splitlines()}
+    assert set(COMMITTABLE) <= listed and not set(IGNORED) & listed

@@ -914,6 +914,8 @@ def test_finished_unit_with_missing_file_raises(env):
     with pytest.raises(ex.UnitFileMissing):
         run(deps, env)
     assert ("run", "A", t, 0) not in deps.calls
+    miss = [r for r in _log_rows() if r["event"] == "unit_file_missing"]  # the report flags it (Task 17b I-3)
+    assert len(miss) == 1 and miss[0]["key"] == f"gaps/A/{t}/0" and miss[0]["protocol_hash"]
 
 
 def test_crashed_unit_may_be_rerun(env):

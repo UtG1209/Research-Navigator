@@ -255,6 +255,8 @@ def _begin(c: _Ctx, f: Path, kind: str, system: str | None, t: str, k: int | Non
     """Log a unit start; a unit the log shows FINISHED whose file is gone is a re-roll attempt: UnitFileMissing."""
     key = f"{kind}/{system}/{t}/{k}"
     if key in c.finished:
+        _append({"event": "unit_file_missing", "kind": kind, "system": system, "topic": t, "seed": k, "key": key,
+                 **c.base})  # the report flags it NOT CLEAN
         raise UnitFileMissing(f"{f} is missing but the attempts log records unit {key} as finished: a deleted "
                               "result is never recomputed")
     ident = {"kind": kind, "system": system, "topic": t, "seed": k, "key": key, **c.base}

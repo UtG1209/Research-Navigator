@@ -1,5 +1,21 @@
 .env
-runs/
+# runs/: working dirs stay ignored; the records the study's integrity rests on are committable (D60)
+runs/*
+!runs/experiment_attempts.jsonl
+!runs/loop/
+runs/loop/*
+!runs/loop/frozen_round.json
+!runs/loop/rounds.jsonl
+!runs/loop/vetoes.jsonl
+!runs/loop/protocol.json
+!runs/loop/states/
+!runs/loop/states/**
+!runs/loop/test_eval/
+runs/loop/test_eval/*
+!runs/loop/test_eval/protocol.json
+!runs/loop/test_eval/DONE.json
+!runs/loop/test_eval/scores/
+!runs/loop/test_eval/pools/
 cache/
 .venv/
 __pycache__/
