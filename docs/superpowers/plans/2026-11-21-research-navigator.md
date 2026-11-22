@@ -172,6 +172,10 @@ Split from Task 6 because Task 6 absorbed deferrals from Tasks 3 and 5 and decis
 
 - [ ] **Step 1:** Tests `test_kappa_perfect_is_1`, `test_kappa_chance_near_0`, `test_threshold_maximizes_agreement`, `test_threshold_file_not_overwritten`, `test_pairs_stratified_across_systems`, `test_positive_count_reported`. **Step 2:** FAIL. **Step 3:** Implement; CLI writes each labeler to a separate JSONL so labelers cannot see each other. **Step 4:** PASS. **Step 5:** Commit; then both labelers label 100 pairs, record kappa, positives, array-vs-pair difference, and freeze (manual).
 
+### Task 12b (inserted by controller ruling, 2026-11-22): Topics and frozen split
+
+Plan defect: no task created `navigator/topics/` (the 25 ARC-Bench ML topic area names and the frozen 10/10/5 `split.json`), although Global Constraints and Tasks 12 and 13 depend on it. Brief: see the SDD workspace task-12b-brief.md. Deliverables: topics.json (area names only), split.json plus split.lock, loader with `assert_split_frozen`, and docs/topics.md.
+
 ### Task 13: Stage evals and regression suite
 
 **Files:** Create `navigator/loop/evals.py`, `regress.py`, `navigator/topics/key_papers.json`; Test `tests/test_evals.py`, `tests/test_regress.py`
