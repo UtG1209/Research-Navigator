@@ -30,6 +30,9 @@ class Scores(BaseModel):
     n_failed: int  # gaps the judge could not score (ok=False)
     mean_match: float | None = None  # over ok gaps only
     hit_rate: float | None = None  # hits / ok gaps
+    failure_share: float | None = None  # n_failed / n_gaps
+    # sensitivity analysis: failed gaps and gaps missing below expected_gaps scored 1; primary stays mean_match
+    mean_match_penalized: float | None = None
     false_gap_rate: float | None = None
     specificity: float | None = None
     excluded: bool = False

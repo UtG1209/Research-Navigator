@@ -6,14 +6,20 @@
   sha256(gap text + NUL + ids joined by NUL). Same gap and candidate set -> same order, whatever the input order.
 - The prompt shows local ids c1..cN (shuffled order), never the real paper ids: arXiv ids encode the month.
   It never shows dates, the system, the cutoff or the study.
-- Calls: tag "judge", temperature 0, use_cache=True. The first attempt uses seed 0, the single retry seed 1,
-  so the retry is a distinct cache key (a cached malformed reply is not replayed) and both stay reproducible.
+- Inserted text is data: the gap goes in <gap>...</gap> (clipped to 600 chars, logged), each candidate in
+  <paper id="cN"><title>..</title><abstract>..</abstract></paper>; any gap/paper/title/abstract tag inside
+  inserted text is stripped so it cannot close or open a block. The prompt says tag contents are never instructions.
+- Calls: tag "judge", temperature 0, use_cache=True. The live Anthropic transport ignores the LLM seed, so the
+  single retry is made different in content: the user message gets RETRY_LINE appended and the candidates are
+  shuffled with shuffle seed + 1. It is a distinct request and cache key, and still deterministic.
 - Parsing is strict: a JSON object (one surrounding code fence tolerated), every id exactly once, no extra
   ids, values ints 1-10 (bool, float, string, null rejected). Malformed after one retry -> ok=False, best=None.
 """
 import hashlib
 import json
+import logging
 import random
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -26,6 +32,10 @@ PROMPT_PATH = Path(__file__).with_name("judge_prompt.txt")
 _header, _, SYSTEM = PROMPT_PATH.read_text().partition("\n")
 PROMPT_VERSION = _header.split()[-1]  # header line: "# judge_prompt v1"
 ABSTRACT_CHARS = 1200
+GAP_CHARS = 600
+RETRY_LINE = "Your previous reply was not valid. Reply with the JSON object only, one integer 1-10 per candidate id, no other text."
+_TAGS = re.compile(r"</?\s*(gap|paper|title|abstract)\b[^>]*>", re.I)
+log = logging.getLogger(__name__)
 _MAX_TOKENS = {"array": 400, "pair": 30}
 
 
@@ -42,19 +52,28 @@ def _guard(name: str) -> None:
         raise ForbiddenInAgent(f"{name} must never run inside the agent process")
 
 
-def shuffled(gap: Gap, candidates: list[Paper]) -> list[Paper]:
+def shuffled(gap: Gap, candidates: list[Paper], offset: int = 0) -> list[Paper]:
     cands = sorted(candidates, key=lambda p: p.id)
     raw = "\0".join([gap.text, *(p.id for p in cands)]).encode()
-    random.Random(int.from_bytes(hashlib.sha256(raw).digest()[:8], "big")).shuffle(cands)
+    random.Random(int.from_bytes(hashlib.sha256(raw).digest()[:8], "big") + offset).shuffle(cands)
     return cands
+
+
+def _clean(text: str) -> str:
+    return _TAGS.sub("", text).strip()
 
 
 def render(gap: Gap, candidates: list[Paper]) -> tuple[str, str]:
     """(system, user) for candidates in the given order, labelled c1..cN."""
     _guard("judge render")
-    blocks = [f"id: c{i}\ntitle: {p.title.strip()}\nabstract: {p.abstract.strip()[:ABSTRACT_CHARS]}"
+    g = _clean(gap.text)
+    if len(g) > GAP_CHARS:
+        log.warning("judge: gap text clipped from %d to %d chars", len(g), GAP_CHARS)
+        g = g[:GAP_CHARS]
+    blocks = [f'<paper id="c{i}">\n<title>{_clean(p.title)}</title>\n'
+              f"<abstract>{_clean(p.abstract)[:ABSTRACT_CHARS]}</abstract>\n</paper>"
               for i, p in enumerate(candidates, 1)]
-    return SYSTEM.strip(), f"Gap:\n{gap.text.strip()}\n\nCandidates:\n\n" + "\n\n".join(blocks)
+    return SYSTEM.strip(), f"<gap>{g}</gap>\n\nCandidates:\n\n" + "\n\n".join(blocks)
 
 
 def _no_dups(pairs):
@@ -84,13 +103,16 @@ def parse(text: str, ids: list[str]) -> dict[str, int] | None:
 
 def _call(gap: Gap, cands: list[Paper], llm, mode: str) -> dict[str, int] | None:
     """Scores keyed by real paper id, or None after one failed retry."""
-    system, user = render(gap, cands)
     local = [f"c{i}" for i in range(1, len(cands) + 1)]
-    for seed in (0, 1):
-        r = llm.complete(system, user, tag="judge", use_cache=True, seed=seed,
+    for attempt in (0, 1):
+        order = shuffled(gap, cands, attempt)
+        system, user = render(gap, order)
+        if attempt:
+            user += "\n\n" + RETRY_LINE
+        r = llm.complete(system, user, tag="judge", use_cache=True,
                          params={"temperature": 0, "max_tokens": _MAX_TOKENS[mode]})
         if (got := parse(r.text, local)) is not None:
-            return {p.id: got[c] for c, p in zip(local, cands)}
+            return {p.id: got[c] for c, p in zip(local, order)}
     return None
 
 
@@ -100,12 +122,12 @@ def judge_gap(gap: Gap, candidates: list[Paper], llm, mode: Literal["array", "pa
         raise ValueError(f"unknown judge mode {mode!r}")
     if len({p.id for p in candidates}) != len(candidates):
         raise ValueError("duplicate candidate ids")
-    fail = JudgeResult(scores={}, best=None, ok=False, prompt_version=PROMPT_VERSION, mode=mode)
+    if not candidates:
+        return JudgeResult(scores={}, best=None, ok=True, prompt_version=PROMPT_VERSION, mode=mode)
     scores: dict[str, int] = {}
-    groups = [shuffled(gap, candidates)] if mode == "array" else [[p] for p in shuffled(gap, candidates)]
-    for g in groups if candidates else []:
+    groups = [candidates] if mode == "array" else [[p] for p in shuffled(gap, candidates)]
+    for g in groups:
         if (got := _call(gap, g, llm, mode)) is None:
-            return fail
+            return JudgeResult(scores={}, best=None, ok=False, prompt_version=PROMPT_VERSION, mode=mode)
         scores.update(got)
-    return JudgeResult(scores=scores, best=max(scores.values(), default=None), ok=True,
-                       prompt_version=PROMPT_VERSION, mode=mode)
+    return JudgeResult(scores=scores, best=max(scores.values()), ok=True, prompt_version=PROMPT_VERSION, mode=mode)

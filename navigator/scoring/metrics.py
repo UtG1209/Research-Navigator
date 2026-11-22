@@ -4,6 +4,9 @@ Definitions (decisions.md D35):
 - Per gap: best = max judge score over the top-20 most similar candidates (matcher).
 - mean_match: mean best over ok gaps only. hit_rate: hits / ok gaps, hit = best >= threshold.
   Failed gaps (judge ok=False) are never scored 0; they are counted in n_failed and n_gaps.
+- failure_share = n_failed / n_gaps. mean_match_penalized (sensitivity analysis): mean over
+  max(n_gaps, expected_gaps) slots where failed gaps, ok gaps with no candidates and missing gaps
+  (fewer than expected_gaps returned) score 1. The primary mean_match is unchanged.
 - A topic whose future pool has fewer than 20 papers is excluded (excluded=True) with no LLM calls.
 - false_gap_rate: per gap, PastSearch.search(gap text, limit=PAST_LIMIT), top 20 by matcher, judged;
   the gap is false if best >= threshold. Rate = false gaps / ok gaps.
@@ -35,8 +38,14 @@ def _rate(flags: list[bool]) -> float | None:
     return sum(flags) / len(flags) if flags else None
 
 
+def _penalized(results, expected_gaps: int) -> float | None:
+    vals = [r.best if r.ok and r.best is not None else 1 for r in results]
+    vals += [1] * (expected_gaps - len(vals))
+    return sum(vals) / len(vals) if vals else None
+
+
 def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Paper]], llm, threshold: int, *,
-                 embedder=None, mode="array") -> dict[str, Scores]:
+                 embedder=None, mode="array", expected_gaps: int = 10) -> dict[str, Scores]:
     _guard("score_system")
     out = {}
     for topic, gaps in gaps_by_topic.items():
@@ -49,7 +58,9 @@ def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Pape
         bests = [r.best for r in results if r.ok and r.best is not None]
         out[topic] = Scores(n_gaps=len(gaps), n_failed=sum(not r.ok for r in results),
                             mean_match=sum(bests) / len(bests) if bests else None,
-                            hit_rate=_rate([b >= threshold for b in bests]))
+                            hit_rate=_rate([b >= threshold for b in bests]),
+                            failure_share=_rate([not r.ok for r in results]),
+                            mean_match_penalized=_penalized(results, expected_gaps))
     return out
 
 
@@ -63,8 +74,8 @@ def false_gap_rate(gaps: list[Gap], past_search, llm, threshold: int, *, embedde
     return _rate(flags)
 
 
-def specificity(gaps: list[Gap], other_pools: dict[str, list[Paper]], llm, threshold: int, *, embedder=None,
-                max_other_topics: int = 3, own_topic: str | None = None) -> float | None:
+def specificity(gaps: list[Gap], other_pools: dict[str, list[Paper]], llm, threshold: int, *, own_topic: str,
+                embedder=None, max_other_topics: int = 3) -> float | None:
     _guard("specificity")
     topics = [t for t in sorted(other_pools) if t != own_topic and len(other_pools[t]) >= MIN_POOL][:max_other_topics]
     flags = []

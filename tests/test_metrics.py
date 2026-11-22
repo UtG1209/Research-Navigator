@@ -33,7 +33,7 @@ def pool(prefix, n=20):
 def gap_score_judge(score_for):
     """Every candidate gets score_for(gap_text, title); None means reply garbage for that call."""
     def reply(user):
-        gap = user.split("Gap:\n", 1)[1].split("\n", 1)[0]
+        gap = re.search(r"<gap>(.*?)</gap>", user, re.S).group(1)
         pairs = ids_titles(user)
         vals = [score_for(gap, t) for _, t in pairs]
         if any(v is None for v in vals):
@@ -93,7 +93,7 @@ def test_score_system_forbidden_in_agent(monkeypatch):
     fake = gap_score_judge(lambda g, t: 5)
     for call in (lambda: score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E),
                  lambda: false_gap_rate([Gap(text="g", rank=1)], None, fake, 7, embedder=E),
-                 lambda: specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, 7, embedder=E),
+                 lambda: specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, 7, own_topic="t", embedder=E),
                  lambda: null_gaps("t", [])):
         with pytest.raises(ForbiddenInAgent):
             call()
@@ -141,7 +141,7 @@ def test_specificity_uses_other_topics_only_max_three():
 def test_specificity_stops_at_first_hit():
     pools = {t: pool(t) for t in ("a", "c", "d")}
     fake = gap_score_judge(lambda g, t: 9)
-    assert specificity([Gap(text="g", rank=1)], pools, fake, 7, embedder=E) == 0.0
+    assert specificity([Gap(text="g", rank=1)], pools, fake, 7, own_topic="z", embedder=E) == 0.0
     assert len(fake.calls) == 1
 
 
@@ -152,3 +152,40 @@ def test_null_baselines_built_from_other_topics():
     assert n["other_topic"] == other[:10]
     assert n["restate_topic"] == [Gap(text="Open problems in graph neural networks", rank=1)]
     assert re.search("graph neural networks", n["restate_topic"][0].text)
+
+
+def test_specificity_requires_own_topic():
+    with pytest.raises(TypeError):
+        specificity([Gap(text="g", rank=1)], {"a": pool("a")}, gap_score_judge(lambda g, t: 5), 7, embedder=E)
+
+
+def test_failure_share_computed():
+    gaps = [Gap(text="g4", rank=1), Gap(text="g8", rank=2), Gap(text="bad", rank=3), Gap(text="bad2", rank=4)]
+    fake = gap_score_judge(lambda g, t: None if g.startswith("bad") else int(g[1:]))
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    assert s.failure_share == 0.5
+
+
+def test_penalized_mean_counts_failed_as_1():
+    gaps = [Gap(text="g4", rank=1), Gap(text="g8", rank=2), Gap(text="bad", rank=3)]
+    fake = gap_score_judge(lambda g, t: None if g == "bad" else int(g[1:]))
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, expected_gaps=3)["t"]
+    assert s.mean_match_penalized == pytest.approx((4 + 8 + 1) / 3)
+
+
+def test_penalized_mean_counts_missing_gaps_as_1():
+    gaps = [Gap(text="g9", rank=1), Gap(text="g7", rank=2)]
+    fake = gap_score_judge(lambda g, t: int(g[1:]))
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]  # expected_gaps defaults to 10
+    assert s.mean_match_penalized == pytest.approx((9 + 7 + 8 * 1) / 10)
+    assert s.n_gaps == 2
+
+
+def test_primary_mean_unchanged_by_penalty_fields():
+    gaps = [Gap(text="g9", rank=1), Gap(text="bad", rank=2)]
+    fake = gap_score_judge(lambda g, t: None if g == "bad" else int(g[1:]))
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    assert s.mean_match == 9.0 and s.hit_rate == 1.0 and s.n_failed == 1
+    assert s.mean_match_penalized == pytest.approx((9 + 9 * 1) / 10)
+    assert Scores(n_gaps=0, n_failed=0).failure_share is None
+    assert Scores(n_gaps=0, n_failed=0).mean_match_penalized is None
