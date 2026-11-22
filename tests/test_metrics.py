@@ -48,7 +48,7 @@ E = HashEmb()
 def test_failed_gaps_counted_not_zero():
     gaps = [Gap(text="g4", rank=1), Gap(text="g8", rank=2), Gap(text="bad", rank=3)]
     fake = gap_score_judge(lambda g, t: None if g == "bad" else int(g[1:]))
-    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)["t"]
     assert s.n_gaps == 3 and s.n_failed == 1
     assert s.mean_match == 6.0  # failed gap excluded, never scored as 0
     assert s.hit_rate == 0.5  # hits / ok gaps
@@ -58,13 +58,13 @@ def test_failed_gaps_counted_not_zero():
 def test_hit_rate_boundary_at_threshold():
     gaps = [Gap(text="g7", rank=1), Gap(text="g6", rank=2)]
     fake = gap_score_judge(lambda g, t: int(g[1:]))
-    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)["t"]
     assert s.hit_rate == 0.5 and s.mean_match == 6.5
 
 
 def test_best_is_max_over_candidates():
     fake = gap_score_judge(lambda g, t: 9 if t == "t paper 3" else 2)
-    s = score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t", 25)}, fake, 7, embedder=E)["t"]
+    s = score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t", 25)}, fake, 7, embedder=E, require_frozen=False)["t"]
     assert len(ids_titles(fake.calls[0]["user"])) == 20  # top 20 of 25
     assert s.mean_match in (9.0, 2.0)  # depends on whether paper 3 is in the top 20; check it directly
     shown = {t for _, t in ids_titles(fake.calls[0]["user"])}
@@ -74,7 +74,7 @@ def test_best_is_max_over_candidates():
 def test_pool_under_20_topic_excluded_no_llm_calls():
     fake = gap_score_judge(lambda g, t: 5)
     out = score_system({"small": [Gap(text="g", rank=1)], "ok": [Gap(text="g", rank=1)]},
-                       {"small": pool("s", 19), "ok": pool("o")}, fake, 7, embedder=E)
+                       {"small": pool("s", 19), "ok": pool("o")}, fake, 7, embedder=E, require_frozen=False)
     assert out["small"].excluded and "19" in out["small"].excluded_reason
     assert out["small"].mean_match is None and out["small"].hit_rate is None
     assert not out["ok"].excluded and len(fake.calls) == 1
@@ -83,7 +83,7 @@ def test_pool_under_20_topic_excluded_no_llm_calls():
 
 def test_scores_optional_fields_none_when_not_computed():
     fake = gap_score_judge(lambda g, t: 5)
-    s = score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    s = score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)["t"]
     assert s.false_gap_rate is None and s.specificity is None and s.excluded is False
     assert Scores(n_gaps=0, n_failed=0).mean_match is None
 
@@ -91,7 +91,7 @@ def test_scores_optional_fields_none_when_not_computed():
 def test_score_system_forbidden_in_agent(monkeypatch):
     monkeypatch.setenv("NAVIGATOR_AGENT", "1")
     fake = gap_score_judge(lambda g, t: 5)
-    for call in (lambda: score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E),
+    for call in (lambda: score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False),
                  lambda: false_gap_rate([Gap(text="g", rank=1)], None, fake, 7, embedder=E),
                  lambda: specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, 7, own_topic="t", embedder=E),
                  lambda: null_gaps("t", [])):
@@ -162,21 +162,21 @@ def test_specificity_requires_own_topic():
 def test_failure_share_computed():
     gaps = [Gap(text="g4", rank=1), Gap(text="g8", rank=2), Gap(text="bad", rank=3), Gap(text="bad2", rank=4)]
     fake = gap_score_judge(lambda g, t: None if g.startswith("bad") else int(g[1:]))
-    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)["t"]
     assert s.failure_share == 0.5
 
 
 def test_penalized_mean_counts_failed_as_1():
     gaps = [Gap(text="g4", rank=1), Gap(text="g8", rank=2), Gap(text="bad", rank=3)]
     fake = gap_score_judge(lambda g, t: None if g == "bad" else int(g[1:]))
-    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, expected_gaps=3)["t"]
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False, expected_gaps=3)["t"]
     assert s.mean_match_penalized == pytest.approx((4 + 8 + 1) / 3)
 
 
 def test_penalized_mean_counts_missing_gaps_as_1():
     gaps = [Gap(text="g9", rank=1), Gap(text="g7", rank=2)]
     fake = gap_score_judge(lambda g, t: int(g[1:]))
-    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]  # expected_gaps defaults to 10
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)["t"]  # expected_gaps defaults to 10
     assert s.mean_match_penalized == pytest.approx((9 + 7 + 8 * 1) / 10)
     assert s.n_gaps == 2
 
@@ -184,7 +184,7 @@ def test_penalized_mean_counts_missing_gaps_as_1():
 def test_primary_mean_unchanged_by_penalty_fields():
     gaps = [Gap(text="g9", rank=1), Gap(text="bad", rank=2)]
     fake = gap_score_judge(lambda g, t: None if g == "bad" else int(g[1:]))
-    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)["t"]
     assert s.mean_match == 9.0 and s.hit_rate == 1.0 and s.n_failed == 1
     assert s.mean_match_penalized == pytest.approx((9 + 9 * 1) / 10)
     assert Scores(n_gaps=0, n_failed=0).failure_share is None
@@ -194,7 +194,7 @@ def test_primary_mean_unchanged_by_penalty_fields():
 def test_gap_empty_after_cleaning_counted_failed_in_score_system():
     gaps = [Gap(text="g8", rank=1), Gap(text="<></>", rank=2)]
     fake = gap_score_judge(lambda g, t: int(g[1:]))
-    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, expected_gaps=2)["t"]
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False, expected_gaps=2)["t"]
     assert s.n_gaps == 2 and s.n_failed == 1 and s.mean_match == 8.0 and len(fake.calls) == 1
     assert s.mean_match_penalized == pytest.approx((8 + 1) / 2)
 
@@ -211,5 +211,22 @@ def test_has_content_computed_once_per_gap(monkeypatch):
     monkeypatch.setattr(metrics, "has_content", counting)
     gaps = [Gap(text="g8", rank=1), Gap(text="g5", rank=2), Gap(text="<></>", rank=3)]
     fake = gap_score_judge(lambda g, t: int(g[1:]))
-    score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)
+    score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)
     assert sorted(calls) == sorted(g.text for g in gaps) and len(fake.calls) == 2
+
+
+def test_score_system_requires_frozen_by_default(tmp_path, monkeypatch):
+    from navigator.scoring import freeze, judge
+    monkeypatch.setattr(freeze, "FROZEN_PATH", tmp_path / "frozen.json")
+    fake = gap_score_judge(lambda g, t: 5)
+    args = ({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7)
+    with pytest.raises(freeze.JudgeNotFrozen):
+        score_system(*args, embedder=E)
+    freeze.freeze_judge(prompt_path=judge.PROMPT_PATH, mode="pair", threshold=7, model="m", provider="anthropic")
+    with pytest.raises(freeze.FrozenMismatch):
+        score_system(*args, embedder=E)  # default mode "array" differs from the frozen "pair"
+    with pytest.raises(freeze.FrozenMismatch):
+        score_system(*args[:3], 6, embedder=E, mode="pair")  # threshold differs from the frozen 7
+    assert fake.calls == []
+    s = score_system(*args, embedder=E, mode="pair")["t"]
+    assert s.mean_match == 5.0

@@ -83,3 +83,14 @@ Entry format:
 - Symptom: a multi-file cat/tail Bash call was rewritten by the rtk hook and the classifier returned no verdict.
 - Fix: re-issued the exact rewritten command; it then ran.
 - Prevent: keep reads narrow (sed -n ranges, single files) as E-T1 says.
+
+## E-T12. Hook-rewritten Bash rejected by the auto-mode classifier (recurrence of E-T1)
+- Symptom: a multi-file cat plus grep Bash call was rewritten by the rtk hook and the classifier returned no verdict.
+- Fix: re-issued the exact rewritten command; it then ran.
+- Prevent: keep reads narrow (sed -n ranges, single files) as E-T1 says.
+
+## E-T12b. Two hand-computed test expectations were wrong
+- Symptom: test_kappa_known_value and the third case of test_array_vs_pair_report_recommendation failed after implementation.
+- Cause: the 2x2 kappa table had marginals that gave expected agreement 0.54 (kappa 0.348), not 0.5; the array/pair case had a mean absolute difference of 1.67, not under 1.
+- Fix: used the textbook table (20/5/10/15, kappa 0.4) and a case with difference 0.67 and a lower array Spearman; the code was right.
+- Prevent: compute expected values for statistical fixtures with a quick numeric check before writing the assertion.

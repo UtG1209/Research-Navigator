@@ -14,8 +14,11 @@ Definitions (decisions.md D35):
   3 other topics: sorted topic names, own topic and topics with pools under 20 papers skipped, first 3.
   Stops at the first hit per gap. Gaps where no comparison was ok are left out of the denominator.
 - Any rate with an empty denominator is None (never NaN).
+- score_system(require_frozen=True) refuses to run unless navigator/scoring/frozen.json matches the judge prompt
+  hash, mode and threshold (navigator/scoring/freeze.py). Dev-time tests pass require_frozen=False.
 """
-from navigator.scoring.judge import empty_gap_result, has_content, judge_checked
+from navigator.scoring import freeze
+from navigator.scoring.judge import PROMPT_PATH, empty_gap_result, has_content, judge_checked
 from navigator.scoring.matcher import top_k_similar
 from navigator.search.sources import ForbiddenInAgent, in_agent
 from navigator.types import Gap, Paper, Scores
@@ -48,8 +51,10 @@ def _penalized(results, expected_gaps: int) -> float | None:
 
 
 def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Paper]], llm, threshold: int, *,
-                 embedder=None, mode="array", expected_gaps: int = 10) -> dict[str, Scores]:
+                 embedder=None, mode="array", expected_gaps: int = 10, require_frozen: bool = True) -> dict[str, Scores]:
     _guard("score_system")
+    if require_frozen:  # test-topic scoring only with the frozen prompt, mode and threshold (D39)
+        freeze.assert_frozen_matches(PROMPT_PATH, mode, threshold=threshold)
     out = {}
     for topic, gaps in gaps_by_topic.items():
         pool = pools.get(topic, [])
