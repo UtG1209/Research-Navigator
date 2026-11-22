@@ -382,3 +382,222 @@ def test_report_reads_test_split_only_here(tree):
     _w(t.out / "DONE.json", done)
     with pytest.raises(rp.ReportBlocked, match="test split"):
         t.load()
+
+
+# ---------------- rendering (rulings 2-11) ----------------
+
+def _section(text: str, start: str) -> str:
+    i = text.index(start)
+    j = text.find("\n## ", i + 1)
+    return text[i:] if j < 0 else text[i:j]
+
+
+def _row(text: str, label: str) -> list[str]:
+    line = next(x for x in text.splitlines() if x.startswith(f"| {label} |"))
+    return [c.strip() for c in line.strip("|").split("|")]
+
+
+def test_h1_section_first_and_labelled_confirmatory(tree):
+    r = tree().report()
+    heads = [x for x in r.splitlines() if x.startswith("## ")]
+    assert heads[0].startswith("## H1") and "confirmatory" in heads[0] and "C minus A" in heads[0]
+    h1 = _section(r, heads[0])
+    assert '"H1 holds if the lower bound of the 95% CI of C minus A is above zero"' in h1
+    for s in ("mean_match", "95% CI: [0.500, 0.500] (method: percentile bootstrap over topics)",
+              "permutation p (two-sided, exact sign flips): 0.002", "effect size dz (mean / sd of the paired differences): n/a", "n topics: 10",
+              "excluded topics: none"):
+        assert s in h1, s
+
+
+@pytest.mark.parametrize("lo,holds", [(0.01, True), (-0.2, False), (0.0, False), (float("nan"), False)])
+def test_h1_verdict_from_ci_lower_bound(lo, holds, tree):
+    from navigator.scoring.stats import Comparison
+    assert rp.h1_holds(Comparison(0.3, (lo, 0.6), 0.04, 10, [], 0.05, 0.8, "bca")) is holds
+    assert rp.h1_holds(None) is False
+
+
+def test_h1_verdict_rendered(tree):
+    assert "Verdict: H1 holds." in tree().report()
+    flip = tree(mm=lambda s, ti, k: BASE["A"] + 0.1 * ti + (0.3 if ti % 2 else -0.3) * (s == "C") + 0.0 * k
+                if s in ("A", "C") else default_mm(s, ti, k))
+    r = flip.report()
+    h1 = _section(r, "## H1")
+    assert "Verdict: H1 not supported at this sample size." in h1 and "H1 holds." not in h1
+    assert "minimum detectable effect" in h1 and "0.280" in h1
+
+
+def test_minimum_detectable_effect_formula():
+    d = [0.1, 0.4, -0.2, 0.3]
+    import statistics
+    assert rp.mde(d) == pytest.approx(2.8 * statistics.stdev(d) / 2)
+    assert rp.mde([0.5]) is None
+
+
+def test_h3_labelled_exploratory(tree):
+    r = tree().report()
+    head = next(x for x in r.splitlines() if x.startswith("## H3"))
+    assert "(exploratory, not confirmatory, no multiplicity correction)" in head
+    h3 = _section(r, head)
+    assert "C minus B" in h3 and "A minus S" in h3 and "95% CI" in h3 and "effect size dz" in h3
+    assert "holds" not in h3 and "significant" not in h3.replace("no significance is claimed", "")
+    assert "No significance is claimed" in h3
+
+
+def test_robust_h1_side_by_side_with_failure_share(tree):
+    # penalized: C loses to A, so the primary holds but robust_h1 is False
+    t = tree(pen=lambda s, ti, k: 3.0 if s == "C" else 4.0, failed=lambda s, ti, k: 2 if s == "C" else 0)
+    h1 = _section(t.report(), "## H1")
+    assert "robust_h1 (primary CI lower bound > 0 and penalized difference > 0): no" in h1
+    assert "penalized difference (C minus A): -1.000" in h1
+    row = _row(h1, "C")
+    assert row[1:] == ["4.960", "3.000", "0.200"], row
+    assert _row(h1, "A")[1:] == ["4.460", "4.000", "0.000"]
+    assert "robust_h1 (primary CI lower bound > 0 and penalized difference > 0): yes" in _section(tree().report(),
+                                                                                                  "## H1")
+
+
+def test_null_baselines_present_for_every_system(tree):
+    r = tree().report()
+    sy = _section(r, "## Systems")
+    for s, mean in (("A", 4.46), ("S", 3.46), ("B", 4.66), ("C", 4.96)):
+        row = _row(sy, s)
+        assert row[3] == f"{mean - 2.0:.3f}" and row[4] == f"{mean - 1.5:.3f}", row
+    assert _row(sy, "null: other topic")[1] == "2.000" and _row(sy, "null: restate topic")[1] == "1.500"
+    assert "frozen threshold 7" in sy
+
+
+def test_systems_table_values_from_files(tree):
+    sy = _section(tree(failed=lambda s, ti, k: 1 if s == "B" and k == 0 else 0).report(), "## Systems")
+    a = _row(sy, "A")
+    # A: topic means 4.01 + 0.1 ti -> mean 4.46, sd 0.1 * sd(0..9); hit = mean/10; 10 topics x 3 seeds x 10 gaps
+    assert a == ["A", "4.460", "0.303", "2.460", "2.960", "0.446", "0.000", "0.900", "0.000", "300", "0", "none",
+                 "9.00", "3300"], a
+    b = _row(sy, "B")
+    assert b[8] == "0.033" and b[10] == "10", b  # one failed gap in seed 0 of every topic: share 0.1 / 3
+    assert "total spend (spend.json): 12.50 USD" in sy and "null baselines: 0.10 USD" in sy
+
+
+def test_excluded_topics_listed_with_reasons(tree):
+    t = tree(excluded=(TOPICS[2],), no_seed={("B", TOPICS[5]), ("B", TOPICS[6])})
+    r = t.report()
+    assert f"{TOPICS[2]}: future pool has 12 papers (< 20)" in r
+    assert f"{TOPICS[5]} (B): no seed with a scored gap" in r
+    h1 = _section(r, "## H1")
+    assert "n topics: 9" in h1 and f"excluded topics: {TOPICS[2]}" in h1
+    assert _row(_section(r, "## Systems"), "B")[11] == f"{TOPICS[2]}, {TOPICS[5]}, {TOPICS[6]}"
+
+
+def test_loop_section_counts_and_vetoes(tree):
+    lp = _section(tree().report(), "## The loop")
+    for s in ("rounds run: 4", "kept: 1", "dropped by metric: 1", "dropped by regression: 1", "vetoed: 1",
+              "budget stops: 1", "human vetoes count as part of system C", "round 4 vetoed (diff bbbbbbbbbbbb)"):
+        assert s in lp, s
+
+
+def test_dev_vs_test_gap_only_at_frozen_round_and_states_no_per_round_test_scores(tree):
+    lp = _section(tree().report(), "## The loop")
+    assert "| 0 | 5.000 |" in lp and "| 1 | 5.500 |" in lp  # dev trajectory, accepted states only
+    assert "frozen round: 1" in lp
+    assert "dev mean_match at the frozen round: 5.500" in lp and "test mean_match of C: 4.960" in lp
+    assert "difference (test minus dev): -0.540" in lp
+    assert "No per-round test scores exist by design" in lp and "D48" in lp
+    assert lp.count("4.960") == 1  # the test score appears once: at the frozen round only
+
+
+def test_judge_validity_section(tree):
+    jv = _section(tree().report(), "## Judge validity")
+    for s in ("human-human weighted kappa (quadratic): 0.720", "judge-human Spearman: 0.610",
+              "judge-human weighted kappa (quadratic): 0.580", "positives: 14", "frozen mode: array",
+              "threshold: 7", "mean absolute difference 0.400", "recommend pair mode: no",
+              freeze.load_frozen()["prompt_sha256"], freeze.load_frozen()["prompt_version"]):
+        assert s in jv, s
+    assert "RED FLAG" not in jv
+    bad = _section(tree(validation={**GOOD_VALIDATION, "n_positives": 9}).report(), "## Judge validity")
+    assert "RED FLAG" in bad and "n_positives" in bad
+
+
+def test_integrity_section_rendered(tree):
+    r = tree().report()
+    assert "Experiment integrity: clean" in r
+    t = tree()
+    rows = _rows(t)
+    _jsonl(t.log, rows + [{**rows[0], "event": "start"}])
+    r = t.report()
+    sec = _section(r, "## Experiment integrity: NOT CLEAN")
+    assert "RED FLAG" in sec and '"event": "start"' in sec
+    assert "red flags: " in r.split("## ", 1)[0]  # counted under the title, before H1
+
+
+def test_limitations_and_guards(tree):
+    lim = _section(tree().report(), "## Limitations")
+    for s in ("10 test topics", "lower bound", "popularity", "free-tier", "single LLM", "one seed set",
+              "search control found 9 of 10", "quiz post-T correct 1 of 20", "pre-T control correct 7 of 10",
+              "keyword", "ARC can replay stages", "gate k = 2.0", "about 1.4 sigma", "8%",
+              "C minus the other-topic null: 2.960", "not a measure of research quality"):
+        assert s in lim, s
+    assert "guard results not recorded" in _section(tree(guards=False).report(), "## Limitations")
+
+
+def test_h2_placeholder(tree):
+    r = tree().report()
+    assert "H2: phase 2, not run" in r and "Task 18" in r
+
+
+def test_reproducibility_section(tree):
+    t = tree()
+    rep = _section(t.report(), "## Reproducibility")
+    for s in ("protocol hash", CFG.agent.model, CFG.judge.model, CFG.T.isoformat(), CFG.scoring_date.isoformat(),
+              "seeds: 0, 1, 2", _sha(freeze.FROZEN_PATH), _sha(agreement.THRESHOLD_PATH),
+              _sha(t.runs / "frozen_round.json"), _sha(loader.LOCK_PATH), _sha(loader.TOPICS_LOCK_PATH)):
+        assert s in rep, s
+    for row in _rows(t):
+        assert json.dumps(row, sort_keys=True) in rep
+
+
+def test_no_gap_text_or_abstract_in_report(tree):
+    t = tree()
+    r = t.report().replace(str(t.repo), "<repo>")  # the tmp path carries this test's name
+    assert SECRET not in r and "abstract" not in r.lower() and "rationale" not in r.lower()
+
+
+def test_every_number_traced_to_files(tree):
+    r1 = tree().report()
+    r2 = tree(mm=lambda s, ti, k: default_mm(s, ti, k) * 1.1, cost=0.5, null_other=2.5, null_restate=1.25,
+              spend_total=20.0, gate_k=2.5).report()
+    s1, s2 = _section(r1, "## Systems"), _section(r2, "## Systems")
+    for label in ("A", "S", "B", "C", "null: other topic", "null: restate topic"):
+        assert _row(s1, label) != _row(s2, label), label
+    assert _row(s2, "A")[1] == f"{4.46 * 1.1:.3f}" and _row(s2, "A")[12] == "16.50"
+    assert "20.00 USD" in s2 and "gate k = 2.5" in r2
+    assert _section(r1, "## H1") != _section(r2, "## H1")
+
+
+def test_report_written_atomically(tree, monkeypatch):
+    t = tree()
+    seen = []
+    real = rp.atomic_write_text
+    monkeypatch.setattr(rp, "atomic_write_text", lambda p, text: (seen.append(p), real(p, text)))
+    p = rp.write_report(t.runs, repo_root=t.repo)
+    assert seen == [t.runs / "report.md"] == [p]
+    assert p.read_text() == t.report()
+    assert not [x for x in t.runs.iterdir() if x.name.endswith(".tmp")]
+
+
+def test_report_cli_runs_without_network(tree, monkeypatch, capsys):
+    import socket
+    from navigator import report_cli
+
+    def no_net(*a, **k):
+        raise AssertionError("network used")
+    monkeypatch.setattr(socket.socket, "connect", no_net)
+    monkeypatch.setattr(socket, "create_connection", no_net)
+    t = tree()
+    assert report_cli.main(["--runs-dir", str(t.runs), "--repo-root", str(t.repo)]) == 0
+    assert (t.runs / "report.md").exists() and str(t.runs / "report.md") in capsys.readouterr().out
+    (t.out / "DONE.json").unlink()
+    assert report_cli.main(["--runs-dir", str(t.runs), "--repo-root", str(t.repo)]) == 2
+    assert "DONE.json" in capsys.readouterr().err
+
+
+def test_report_has_no_emojis(tree):
+    assert all(ord(c) < 0x2000 for c in tree().report())
