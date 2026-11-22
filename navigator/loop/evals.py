@@ -25,6 +25,10 @@ class TopicMismatch(RuntimeError):
     pass
 
 
+class ImproverView(str):
+    """The text improver_view returns; propose_change accepts nothing else (a plain str is refused)."""
+
+
 def topic_id_of(value) -> str | None:
     """A topic id or area name, as run data records it, resolved to the topic id; None if unknown."""
     return next((t.id for t in load_topics() if isinstance(value, str) and value in (t.id, t.area)), None)
@@ -142,7 +146,7 @@ def _check_strict(text: str) -> None:
 
 def improver_view(stage_scores: StageScores, trace: list[StageTrace], *, topic_id: str,
                   missed_keys: list[str] | None = None,
-                  false_gaps: list[tuple[int, str, str | None]] | None = None) -> str:
+                  false_gaps: list[tuple[int, str, str | None]] | None = None) -> ImproverView:
     """Plain text for the improver. missed_keys: doi:/arxiv: ids (ValueError otherwise). false_gaps: (gap rank,
     gap text, title of the pre-T paper that already addressed it or None), printed in rank order. Only dev topics
     (ViewLeak), only this topic's run (TopicMismatch); caller text with anything score-like raises ViewLeak.
@@ -179,4 +183,4 @@ def improver_view(stage_scores: StageScores, trace: list[StageTrace], *, topic_i
         if n:
             lines += ["", f"Specificity problems: {n} of {stage_scores.n_gaps} gaps are generic and would fit "
                           "other topics too; make gaps name this topic's own methods and settings."]
-    return "\n".join(lines) + "\n"
+    return ImproverView("\n".join(lines) + "\n")
