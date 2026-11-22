@@ -7,51 +7,71 @@ import logging
 import re
 from collections import Counter
 from datetime import date
+from itertools import zip_longest
 
 from navigator.loop.trace import emit_tool_call
 from navigator.search.cache import SearchCache
-from navigator.search.sources import RawPaper, Source, Window
+from navigator.search.sources import RawPaper, Source, Window, check_window, set_cutoff
 from navigator.types import Paper
 
 log = logging.getLogger(__name__)
 _FULL = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def to_paper(r: RawPaper, window: Window) -> Paper | None:
-    """Return a Paper if r has a full valid date inside window, else None (and log why)."""
+def identity(id: str, doi: str | None, title: str) -> str:
+    """Normalised identity: lowercased DOI, else arXiv id (no version), else normalised title."""
+    d = re.sub(r"^https?://(dx\.)?doi\.org/", "", (doi or "").strip().lower())
+    if d.startswith("10.48550/arxiv."):  # arXiv's own DOI
+        return "arxiv:" + d.split("arxiv.", 1)[1]
+    if d:
+        return "doi:" + d
+    if id.startswith("arxiv:"):
+        return id
+    return "title:" + re.sub(r"\W+", " ", title.lower()).strip()
+
+
+def parse_date(r: RawPaper) -> date | None:
+    """A full valid date, else None (and log why)."""
     if not r.published or not _FULL.fullmatch(r.published):
         log.warning("dropped %s (%s): missing or partial date %r", r.id, r.source, r.published)
         return None
     try:
-        d = date.fromisoformat(r.published)
+        return date.fromisoformat(r.published)
     except ValueError:
         log.warning("dropped %s (%s): unparseable date %r", r.id, r.source, r.published)
         return None
-    if not window.contains(d):
-        log.info("dropped %s (%s): date %s outside window %s", r.id, r.source, d, window.key())
-        return None
-    return Paper(id=r.id, title=r.title, abstract=r.abstract, published=d, source=r.source, doi=r.doi)
 
 
 def fetch(sources: list[Source], cache: SearchCache, query: str, limit: int, window: Window
           ) -> tuple[list[Paper], bool, int]:
-    """Query every source (cache first), re-check dates, dedupe. Returns (papers, all_cache_hits, n_dropped)."""
-    papers, seen, dropped, all_hit = [], set(), 0, True
-    for s in sources:
+    """Query every source (cache first), dedupe across sources keeping the EARLIEST date, THEN apply
+    the window, interleave sources round-robin. Returns (papers, all_cache_hits, n_dropped)."""
+    check_window(window)
+    best: dict[str, tuple[date, int, RawPaper]] = {}
+    all_hit, dropped = True, 0
+    for i, s in enumerate(sources):
         items = cache.get(s.name, query, window.key(), limit)
         if items is None:
             all_hit = False
             items = [r.model_dump() for r in s.search(query, limit, window)]
             cache.put(s.name, query, window.key(), limit, items)
         for it in items:
-            p = to_paper(RawPaper(**it), window)
-            if p is None:
+            r = RawPaper(**it)
+            if (d := parse_date(r)) is None:
                 dropped += 1
                 continue
-            k = (p.doi or "").lower() or re.sub(r"\W+", " ", p.title.lower()).strip() or p.id
-            if k not in seen:
-                seen.add(k)
-                papers.append(p)
+            k = identity(r.id, r.doi, r.title)
+            if k not in best or d < best[k][0]:
+                best[k] = (d, i, r)
+    per_source: list[list[Paper]] = [[] for _ in sources]
+    for d, i, r in best.values():
+        if window.contains(d):
+            per_source[i].append(Paper(id=r.id, title=r.title, abstract=r.abstract, published=d,
+                                       source=r.source, doi=r.doi))
+        else:
+            dropped += 1
+            log.info("dropped %s (%s): date %s outside window %s", r.id, r.source, d, window.key())
+    papers = [p for row in zip_longest(*per_source) for p in row if p is not None]
     return papers, all_hit, dropped
 
 
@@ -63,6 +83,7 @@ class PastSearch:
         if window_lt > T:
             raise ValueError(f"past window must be strictly before T: lt:{window_lt} > T={T}")
         self.sources, self.cache, self.window = sources, cache, Window(lt=window_lt)
+        set_cutoff(T)
 
     def search(self, query: str, limit: int = 20, stage: int | None = None) -> list[Paper]:
         papers, hit, dropped = fetch(self.sources, self.cache, query, limit, self.window)

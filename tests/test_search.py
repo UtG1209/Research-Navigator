@@ -5,9 +5,10 @@ import pytest
 
 from navigator.loop.trace import Tracer, load_trace
 from navigator.scoring.future_pool import ForbiddenInAgent, FuturePool
+from navigator.search import sources as sources_mod
 from navigator.search.cache import SearchCache
-from navigator.search.sources import RawPaper, parse_arxiv
-from navigator.search.timesplit import PastSearch, key_terms
+from navigator.search.sources import ArxivSource, RawPaper, Window, _get, parse_arxiv
+from navigator.search.timesplit import PastSearch, fetch, key_terms
 from navigator.types import Paper
 
 T = date(2025, 8, 1)
@@ -18,15 +19,21 @@ class FakeSource:
     """Ignores the date window on purpose: the layer must re-check."""
     name = "fake"
 
-    def __init__(self, items, paged=False):
-        self.items, self.paged = items, paged
-        self.calls = 0
+    def __init__(self, items, paged=False, honest=False, name="fake"):
+        self.items, self.paged, self.honest, self.name = items, paged, honest, name
+        self.calls, self.queries = 0, []
 
     def search(self, query, limit, window):
         self.calls += 1
-        if self.paged:  # each call yields the next slice, so distinct queries find distinct papers
-            return list(self.items)[(self.calls - 1) * limit:self.calls * limit]
-        return list(self.items)[:limit]
+        items = list(self.items)
+        if self.honest:  # an API that does honour the window
+            items = [r for r in items if r.published and window.contains(date.fromisoformat(r.published))]
+        if self.paged:  # each distinct query yields the next slice, so queries find distinct papers
+            if query not in self.queries:
+                self.queries.append(query)
+            k = self.queries.index(query)
+            return items[k * limit:(k + 1) * limit]
+        return items[:limit]
 
 
 def raw(i, published, title=None):
@@ -153,3 +160,116 @@ def test_search_emits_trace(tmp_path):
 
 def test_search_no_tracer_no_stage_ok(tmp_path):
     past(FakeSource([raw(1, "2024-01-01")]), tmp_path).search("q")
+
+
+# ---- review fixes
+
+def dup(i, published, src, doi="10.1/x", title="same paper"):
+    return RawPaper(id=f"{src}{i}", title=title, abstract="a", published=published, source=src, doi=doi)
+
+
+def test_dedup_keeps_earliest_date_across_sources(tmp_path):
+    a = FakeSource([dup(1, "2024-06-01", "a")], name="a")
+    b = FakeSource([dup(2, "2024-01-01", "b", doi="HTTPS://doi.org/10.1/X")], name="b")
+    out = PastSearch([a, b], T, SearchCache(tmp_path / "c.db")).search("q")
+    assert len(out) == 1 and out[0].published == date(2024, 1, 1)
+
+
+def test_dedup_happens_before_window_filter(tmp_path):
+    a = FakeSource([dup(1, "2025-07-01", "a")], name="a")  # pre-T copy
+    b = FakeSource([dup(2, "2025-09-01", "b")], name="b")  # later copy
+    papers, _, _ = fetch([a, b], SearchCache(tmp_path / "c.db"), "q", 20, Window(ge=T, le=SCORING))
+    assert papers == []
+
+
+def test_future_pool_excludes_paper_with_pre_T_copy(tmp_path):
+    a = FakeSource([dup(1, "2025-06-01", "a"), dup(3, "2025-09-05", "a", doi="10.1/y", title="other")],
+                   honest=True, name="a")
+    b = FakeSource([dup(2, "2025-09-01", "b")], honest=True, name="b")
+    out = FuturePool([a, b], T, SCORING, SearchCache(tmp_path / "f.db")).build("topic", [])
+    assert [p.title for p in out] == ["other"]
+
+
+def test_guard_blocks_fetch_with_future_window_when_agent_flag(tmp_path, monkeypatch):
+    monkeypatch.setenv("NAVIGATOR_AGENT", "1")
+    monkeypatch.setattr(sources_mod, "_CUTOFF", T)
+    src = FakeSource([raw(1, "2026-01-01")])
+    for w in (Window(ge=T, le=SCORING), Window(lt=T + timedelta(days=1)), Window()):
+        with pytest.raises(ForbiddenInAgent):
+            fetch([src], SearchCache(tmp_path / "c.db"), "q", 5, w)
+    assert src.calls == 0
+
+
+def test_guard_blocks_source_search_with_future_window_when_agent_flag(monkeypatch):
+    monkeypatch.setenv("NAVIGATOR_AGENT", "1")
+    monkeypatch.setattr(sources_mod, "_CUTOFF", T)
+    monkeypatch.setattr(sources_mod.httpx, "get", lambda *a, **k: pytest.fail("network call"))
+    for s in (ArxivSource(), sources_mod.OpenAlexSource(), sources_mod.SemanticScholarSource()):
+        with pytest.raises(ForbiddenInAgent):
+            s.search("q", 5, Window(ge=T, le=SCORING))
+
+
+@pytest.mark.parametrize("v", ["1", "true", "TRUE", "Yes", " yes "])
+def test_guard_accepts_truthy_variants(monkeypatch, v):
+    monkeypatch.setenv("NAVIGATOR_AGENT", v)
+    monkeypatch.setattr(sources_mod, "_CUTOFF", T)
+    with pytest.raises(ForbiddenInAgent):
+        sources_mod.check_window(Window(ge=T))
+
+
+def test_guard_does_not_block_past_search_when_flag_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("NAVIGATOR_AGENT", "1")
+    src = FakeSource([raw(1, "2024-01-01")])
+    assert [p.id for p in past(src, tmp_path).search("q")] == ["p1"]
+
+
+class Resp:
+    def __init__(self, status, headers=None):
+        self.status_code, self.headers = status, headers or {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"http {self.status_code}")
+
+
+def run_get(statuses):
+    seq, sleeps, calls = list(statuses), [], []
+
+    def http_get(*a, **k):
+        calls.append(1)
+        return seq.pop(0)
+
+    lim = sources_mod.RateLimiter(0)
+    return lambda: _get("u", {}, lim, sleep=sleeps.append, http_get=http_get), sleeps, calls
+
+
+def test_retry_on_429_then_success():
+    go, sleeps, calls = run_get([Resp(429), Resp(503), Resp(200)])
+    assert go().status_code == 200 and len(calls) == 3 and sleeps == [1.0, 2.0]
+
+
+def test_retry_gives_up_after_max_attempts_and_raises():
+    go, sleeps, calls = run_get([Resp(500)] * 6)
+    with pytest.raises(RuntimeError):
+        go()
+    assert len(calls) == 4 and len(sleeps) == 3
+
+
+def test_retry_honors_retry_after_without_real_sleep():
+    go, sleeps, _ = run_get([Resp(429, {"Retry-After": "7"}), Resp(429, {"Retry-After": "500"}), Resp(200)])
+    assert go().status_code == 200 and sleeps == [7.0, 53.0]  # capped by the 60 s total
+
+
+def test_limit_interleaves_sources(tmp_path):
+    a = FakeSource([raw(i, "2024-01-01", title=f"a {i}") for i in range(5)], name="a")
+    b = FakeSource([raw(10 + i, "2024-01-01", title=f"b {i}") for i in range(5)], name="b")
+    out = PastSearch([a, b], T, SearchCache(tmp_path / "c.db")).search("q", limit=4)
+    assert [p.id for p in out] == ["p0", "p10", "p1", "p11"]
+
+
+def test_cache_hit_drops_planted_out_of_window_row(tmp_path):
+    cache = SearchCache(tmp_path / "c.db")
+    ps = PastSearch([FakeSource([])], T, cache)
+    cache.put("fake", "q", ps.window.key(), 20, [raw(1, "2026-01-01").model_dump(), raw(2, "2024-01-01").model_dump()])
+    assert [p.id for p in ps.search("q")] == ["p2"]
+    assert ps.sources[0].calls == 0

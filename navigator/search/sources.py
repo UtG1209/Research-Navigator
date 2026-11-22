@@ -49,6 +49,30 @@ class Window:
         return self.ge, (min(ends) if ends else None)
 
 
+class ForbiddenInAgent(RuntimeError):
+    pass
+
+
+# Set by PastSearch: the cutoff T of this process. In agent mode no request may reach past it.
+_CUTOFF: date | None = None
+
+
+def set_cutoff(T: date) -> None:
+    global _CUTOFF
+    _CUTOFF = T
+
+
+def in_agent() -> bool:
+    return os.environ.get("NAVIGATOR_AGENT", "").strip().lower() in ("1", "true", "yes")
+
+
+def check_window(window: "Window") -> None:
+    """Single choke point: with the agent flag set, only a pure past window (lt <= T) may be requested."""
+    if in_agent() and not (window.lt is not None and window.ge is None and window.le is None
+                           and _CUTOFF is not None and window.lt <= _CUTOFF):
+        raise ForbiddenInAgent(f"window {window.key() or 'unbounded'} is not strictly before T in the agent process")
+
+
 class Source(Protocol):
     name: str
 
@@ -67,10 +91,24 @@ class RateLimiter:
             self._last = time.monotonic()
 
 
-def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = None) -> httpx.Response:
-    limiter.wait()
-    r = httpx.get(url, params=params, headers={"User-Agent": USER_AGENT, **(headers or {})},
-                  timeout=30, follow_redirects=True)
+def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = None, *,
+         sleep=time.sleep, http_get=httpx.get) -> httpx.Response:
+    """GET with up to 4 attempts on 429/5xx, exponential backoff, Retry-After honoured, total wait <= 60 s."""
+    waited = 0.0
+    for attempt in range(4):
+        limiter.wait()
+        r = http_get(url, params=params, headers={"User-Agent": USER_AGENT, **(headers or {})},
+                     timeout=30, follow_redirects=True)
+        if r.status_code != 429 and r.status_code < 500:
+            break
+        if attempt == 3:
+            break
+        ra = r.headers.get("Retry-After", "")
+        delay = min(float(ra) if ra.replace(".", "", 1).isdigit() else 2.0 ** attempt, 60 - waited)
+        if delay <= 0:
+            break
+        sleep(delay)
+        waited += delay
     r.raise_for_status()
     return r
 
@@ -102,6 +140,7 @@ class ArxivSource:
         self.limiter = RateLimiter(3.0)
 
     def search(self, query, limit, window):
+        check_window(window)
         start, end = window.bounds()
         q = f'all:"{query}"'
         if start or end:  # submittedDate is the v1 date
@@ -130,6 +169,7 @@ class OpenAlexSource:
         self.limiter = RateLimiter(0.2)
 
     def search(self, query, limit, window):
+        check_window(window)
         start, end = window.bounds()
         flt = ",".join(f"{k}:{v.isoformat()}" for k, v in
                        (("from_publication_date", start), ("to_publication_date", end)) if v)
@@ -153,6 +193,7 @@ class SemanticScholarSource:
         self.limiter = RateLimiter(1.1 if self.key else 5.0)  # keyless pool is shared and slow
 
     def search(self, query, limit, window):
+        check_window(window)
         start, end = window.bounds()
         params = {"query": query, "limit": min(limit, 100), "fields": "title,abstract,publicationDate,externalIds"}
         if start or end:
