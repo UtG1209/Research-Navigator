@@ -7,8 +7,10 @@
 - The prompt shows local ids c1..cN (shuffled order), never the real paper ids: arXiv ids encode the month.
   It never shows dates, the system, the cutoff or the study.
 - Inserted text is data: the gap goes in <gap>...</gap> (clipped to 600 chars, logged), each candidate in
-  <paper id="cN"><title>..</title><abstract>..</abstract></paper>; any gap/paper/title/abstract tag inside
-  inserted text is stripped so it cannot close or open a block. The prompt says tag contents are never instructions.
+  <paper id="cN"><title>..</title><abstract>..</abstract></paper>. Every "<" and ">" in inserted text (gap,
+  titles, abstracts) becomes a space before the template tags are added, so nothing can close, open or
+  reassemble a tag. The prompt says tag contents are never instructions. A gap that is blank or tags-only
+  (has_content) is never sent: ok=False, no call, warning logged.
 - Calls: tag "judge", temperature 0, use_cache=True. The live Anthropic transport ignores the LLM seed, so the
   single retry is made different in content: the user message gets RETRY_LINE appended and the candidates are
   shuffled with shuffle seed + 1. It is a distinct request and cache key, and still deterministic.
@@ -34,7 +36,6 @@ PROMPT_VERSION = _header.split()[-1]  # header line: "# judge_prompt v1"
 ABSTRACT_CHARS = 1200
 GAP_CHARS = 600
 RETRY_LINE = "Your previous reply was not valid. Reply with the JSON object only, one integer 1-10 per candidate id, no other text."
-_TAGS = re.compile(r"</?\s*(gap|paper|title|abstract)\b[^>]*>", re.I)
 log = logging.getLogger(__name__)
 _MAX_TOKENS = {"array": 400, "pair": 30}
 
@@ -59,19 +60,28 @@ def shuffled(gap: Gap, candidates: list[Paper], offset: int = 0) -> list[Paper]:
     return cands
 
 
-def _clean(text: str) -> str:
-    return _TAGS.sub("", text).strip()
+def clean(text: str) -> str:
+    """Inserted text with every angle bracket replaced by a space (no regex tag stripping to reassemble)."""
+    return text.replace("<", " ").replace(">", " ").strip()
+
+
+def has_content(text: str) -> bool:
+    """False for a gap that is blank or only tags (e.g. "<gap></gap>"). Decides sending only; never builds prompt text."""
+    prev = None
+    while prev != text:  # repeat so nested tricks like "<<a>b>" are removed too
+        prev, text = text, re.sub(r"<[^<>]*>", "", text)
+    return bool(clean(text))
 
 
 def render(gap: Gap, candidates: list[Paper]) -> tuple[str, str]:
     """(system, user) for candidates in the given order, labelled c1..cN."""
     _guard("judge render")
-    g = _clean(gap.text)
+    g = clean(gap.text)
     if len(g) > GAP_CHARS:
         log.warning("judge: gap text clipped from %d to %d chars", len(g), GAP_CHARS)
         g = g[:GAP_CHARS]
-    blocks = [f'<paper id="c{i}">\n<title>{_clean(p.title)}</title>\n'
-              f"<abstract>{_clean(p.abstract)[:ABSTRACT_CHARS]}</abstract>\n</paper>"
+    blocks = [f'<paper id="c{i}">\n<title>{clean(p.title)}</title>\n'
+              f"<abstract>{clean(p.abstract)[:ABSTRACT_CHARS]}</abstract>\n</paper>"
               for i, p in enumerate(candidates, 1)]
     return SYSTEM.strip(), f"<gap>{g}</gap>\n\nCandidates:\n\n" + "\n\n".join(blocks)
 
@@ -122,6 +132,9 @@ def judge_gap(gap: Gap, candidates: list[Paper], llm, mode: Literal["array", "pa
         raise ValueError(f"unknown judge mode {mode!r}")
     if len({p.id for p in candidates}) != len(candidates):
         raise ValueError("duplicate candidate ids")
+    if not has_content(gap.text):
+        log.warning("judge: gap text is empty after cleaning, not sent (rank %s)", gap.rank)
+        return JudgeResult(scores={}, best=None, ok=False, prompt_version=PROMPT_VERSION, mode=mode)
     if not candidates:
         return JudgeResult(scores={}, best=None, ok=True, prompt_version=PROMPT_VERSION, mode=mode)
     scores: dict[str, int] = {}

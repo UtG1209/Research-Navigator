@@ -189,3 +189,11 @@ def test_primary_mean_unchanged_by_penalty_fields():
     assert s.mean_match_penalized == pytest.approx((9 + 9 * 1) / 10)
     assert Scores(n_gaps=0, n_failed=0).failure_share is None
     assert Scores(n_gaps=0, n_failed=0).mean_match_penalized is None
+
+
+def test_gap_empty_after_cleaning_counted_failed_in_score_system():
+    gaps = [Gap(text="g8", rank=1), Gap(text="<></>", rank=2)]
+    fake = gap_score_judge(lambda g, t: int(g[1:]))
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, expected_gaps=2)["t"]
+    assert s.n_gaps == 2 and s.n_failed == 1 and s.mean_match == 8.0 and len(fake.calls) == 1
+    assert s.mean_match_penalized == pytest.approx((8 + 1) / 2)
