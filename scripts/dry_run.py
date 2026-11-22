@@ -48,10 +48,15 @@ def main() -> int:
     agent = get_agent(cfg)
     if a.build:
         build_image()
+    from navigator.isolation.snapshot import DEV_SEED
+    empty = a.system != "A" and not list(DEV_SEED.glob("*.jsonl"))
+    if empty:
+        print(f"WARNING: {DEV_SEED} has no lessons; this {a.system} dry run behaves like A. Not a real {a.system} run.",
+              file=sys.stderr)
     run_dir = ROOT / "runs" / "dry" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     try:
-        r = run_phase1(a.system, a.topic, 0, run_dir, cfg=cfg, agent=agent)
-        print(f"gaps: {len(r.gaps)} (dropped {r.n_dropped}, parse_ok {r.parse_ok}), retrieved: {len(r.retrieved)}")
+        r = run_phase1(a.system, a.topic, 0, run_dir, cfg=cfg, agent=agent, allow_empty_lessons=True)
+        print(f"gaps: {len(r.gaps)} (dropped {r.n_dropped}, status {r.status}), retrieved: {len(r.retrieved)}")
     except BudgetExceeded as e:
         print(f"stopped by budget: {e}")
     finally:

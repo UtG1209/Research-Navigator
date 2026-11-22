@@ -12,6 +12,8 @@ from pathlib import Path
 IMAGE = "navigator-arc:latest"
 ROOT = Path(__file__).resolve().parent.parent.parent
 PROXY = "search-proxy"
+READY_PATH = "/healthz"  # proxy readiness: touches no upstream and writes no log line (never /search)
+LABEL = "nav-run"  # every container and network we start carries nav-run=<run label> (stale sweep, cleanup)
 
 
 @dataclass
@@ -32,11 +34,12 @@ SECRET_KEY = re.compile(r"API_KEY|TOKEN|SECRET", re.I)
 
 
 def arc_run_argv(*, name: str, envfile: Path, network: str, workdir: Path, cpus: float, memory: str, pids: int,
-                 uid: int, gid: int, cmd: list[str], image: str = IMAGE) -> list[str]:
+                 uid: int, gid: int, cmd: list[str], image: str = IMAGE, label: str | None = None) -> list[str]:
     """Pure builder for the ARC container's `docker run` argv (unit-tested for the exact hardening flags)."""
     if uid == 0:
         raise ValueError("container must not run as root")
-    return ["run", "--rm", "--name", name, "--env-file", str(envfile), "--network", network,
+    return ["run", "--rm", "--name", name, "--label", f"{LABEL}={label or name}", "--env-file", str(envfile),
+            "--network", network,
             "--dns", "127.0.0.1", "--dns-search", ".",  # internal network cannot resolve outside names
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
             "--user", f"{uid}:{gid}", "--cpus", str(cpus), "--memory", memory, "--pids-limit", str(pids),
@@ -59,7 +62,7 @@ def build_image() -> None:
 def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout_s: int, *,
                      T: date | None = None, cpus: float | None = None, memory: str | None = None,
                      cache_dir: Path | None = None, tag: str | None = None, proxy_log_dir: Path | None = None,
-                     shim_port: int | None = None) -> ExitInfo:
+                     shim_port: int | None = None, label: str | None = None) -> ExitInfo:
     """tag names the containers (ARC is nav-arc-<tag>, see kill_arc). proxy_log_dir receives the proxy's
     request log (proxy.jsonl), outside the ARC workdir so ARC cannot write it."""
     bad = [k for k in env if SECRET_KEY.search(k)]
@@ -73,11 +76,12 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
     Path(workdir).mkdir(parents=True, exist_ok=True)
     tag = tag or uuid.uuid4().hex[:8]
     internal, outside, proxy = f"nav-int-{tag}", f"nav-out-{tag}", f"{PROXY}-{tag}"
+    lab = ["--label", f"{LABEL}={label or tag}"]
     hard = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
             "--user", f"{os.getuid()}:{os.getgid()}", "--cpus", str(cpus), "--memory", memory,
             "--pids-limit", str(cfg.container.pids_limit)]
     try:
-        for args in (("network", "create", "--internal", internal), ("network", "create", outside)):
+        for args in (("network", "create", *lab, "--internal", internal), ("network", "create", *lab, outside)):
             if (r := _docker(*args)).returncode:
                 raise RuntimeError(r.stderr)
         # Proxy: agent guard on, only the T it is given; its cache is a separate mount from the ARC workdir.
@@ -88,7 +92,7 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
             Path(proxy_log_dir).mkdir(parents=True, exist_ok=True)
             log = ["-v", f"{Path(proxy_log_dir).resolve()}:/proxylog", "-e", "NAVIGATOR_PROXY_LOG=/proxylog/proxy.jsonl"]
         # host.docker.internal reaches the host shim (built in on Docker Desktop; host-gateway maps it on Linux)
-        r = _docker("run", "-d", "--rm", "--name", proxy, "--network", outside, *hard,
+        r = _docker("run", "-d", "--rm", "--name", proxy, *lab, "--network", outside, *hard,
                     "--add-host", "host.docker.internal:host-gateway",
                     "-e", f"NAVIGATOR_SHIM_URL=http://host.docker.internal:{shim_port or cfg.shim.port}", *log,
                     "-v", f"{cache}:/cache", "-e", f"NAVIGATOR_T={T.isoformat()}", "-e", "NAVIGATOR_AGENT=1",
@@ -99,7 +103,7 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
             raise RuntimeError(r.stderr)
         for _ in range(30):  # wait until the proxy answers so ARC never starts against a dead proxy
             if _docker("exec", proxy, "python", "-c",
-                       "import urllib.request as u;u.urlopen('http://localhost:8080/search?q=x',timeout=5)").returncode == 0:
+                       f"import urllib.request as u;u.urlopen('http://localhost:8080{READY_PATH}',timeout=5)").returncode == 0:
                 break
             time.sleep(1)
         else:
@@ -111,7 +115,8 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
         with os.fdopen(fd, "w") as fh:
             fh.write("".join(f"{k}={v}\n" for k, v in envs.items()))
         run = arc_run_argv(name=f"nav-arc-{tag}", envfile=envfile, network=internal, workdir=workdir, cpus=cpus,
-                           memory=memory, pids=cfg.container.pids_limit, uid=os.getuid(), gid=os.getgid(), cmd=cmd)
+                           memory=memory, pids=cfg.container.pids_limit, uid=os.getuid(), gid=os.getgid(), cmd=cmd,
+                           label=label or tag)
         try:
             p = _docker(*run, timeout=timeout_s)
             return ExitInfo(p.returncode, False, p.stdout, p.stderr)

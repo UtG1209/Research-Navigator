@@ -72,3 +72,9 @@ Entry format:
 - Cause: the stub ARC looped "call the shim until killed"; before the watchdog existed nothing killed it. macOS has no `timeout` command to bound the run.
 - Fix: bounded the stub loop (100 iterations of a 20 ms wait), stopped the background task, re-ran only the new tests with `-k`.
 - Prevent: stubs that wait for an external event must always have a bound, so a missing feature fails instead of hanging.
+
+## E-T6b-2. A test hung in LLMShim.stop() on a shim that was never started
+- Symptom: tests/test_arc_runner.py stalled at test_resume_refuses_other_identity and was moved to the background.
+- Cause: run_phase1 created the shim, then a ValueError (checkpoint identity) was raised before shim.start(); the finally called shim.stop(), and ThreadingHTTPServer.shutdown() waits forever for a serve_forever loop that never ran.
+- Fix: start the shim right after it binds, before anything that can raise.
+- Prevent: pair every socketserver shutdown() with a serve_forever that has already started; run new thread-using tests with `pytest -v` in the background and read the last PASSED line to find a hang.

@@ -42,4 +42,7 @@ class Phase1Result(BaseModel):
     gaps: list[Gap]  # at most 10, ranks 1..n, never padded or invented
     retrieved: list[Paper]  # every paper the search proxy returned to ARC in this run, first-seen order
     n_dropped: int = 0  # empty or duplicate gaps removed by the parser
-    parse_ok: bool = True  # False: stage 8 output and its one repair both failed to parse, so gaps == []
+    parse_ok: bool = True  # False whenever gaps came from no parseable model output (status not ok/repaired)
+    # ok | repaired (one reformat call) | parse_failed | fallback_used (ARC's canned _default_hypotheses text,
+    # no repair call) | missing (no stage-08/hypotheses.md, no repair call); the last three always have gaps == []
+    status: str = "ok"

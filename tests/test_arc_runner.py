@@ -78,8 +78,9 @@ class StubArc:
         self.killed.append(tag)
         self.kill_event.set()
 
-    def __call__(self, cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s):
+    def __call__(self, cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s, run_label):
         stage = NAMES[cmd[cmd.index("--from-stage") + 1]]
+        self.run_label = run_label
         evo = sorted(p.name for p in (workdir / "evolution").glob("*.jsonl"))
         lessons = [ln for p in (workdir / "evolution").glob("*.jsonl") for ln in p.read_text().splitlines() if ln]
         self.calls.append({"stage": stage, "cmd": cmd, "evo": evo, "lessons": lessons, "tag": tag})
@@ -108,10 +109,28 @@ class StubArc:
         return ExitInfo(0, False, "", "")
 
 
+class FakeDocker:
+    """Records docker CLI calls; `ps` answers come from self.ps[filter] (newline-separated ids)."""
+
+    def __init__(self, ps=None, log=None):
+        self.calls, self.ps, self.log = [], ps or {}, log if log is not None else []
+
+    def __call__(self, *args):
+        self.calls.append(list(args))
+        self.log.append(("docker", list(args)))
+        out = ""
+        if args[:2] == ("ps", "-aq"):
+            out = self.ps.get(args[3], "")
+        return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+
+    def removed(self):
+        return [c[2:] for c in self.calls if c[:2] == ["rm", "-f"]]
+
+
 def run(stub, tmp_path, system="A", agent=None, **kw):
     agent = agent or make_agent()[0]
     return run_phase1(system, "graph neural nets", 0, tmp_path / "run", cfg=kw.pop("cfg", cfg()), agent=agent,
-                      launch=stub, kill=stub.kill, poll_s=0.01, **kw)
+                      launch=stub, kill=stub.kill, poll_s=kw.pop("poll_s", 0.01), docker=kw.pop("docker", FakeDocker()), **kw)
 
 
 @pytest.fixture(autouse=True)
@@ -428,3 +447,247 @@ def test_pause_resume_on_503_retry_after(tmp_path):
     assert len(stub.killed) == 1 and len(r.gaps) == 3
     tr = [x for x in load_trace(tmp_path / "run") if x.stage == 3]
     assert len(tr) == 1 and tr[0].outputs["relaunches"] == 1
+
+
+
+# ---- review fixes (I0-I4, empty lessons store) ----
+
+def _proxy_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("search_proxy_t", ROOT / "docker/search_proxy.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class FakeSearch:
+    def __init__(self, papers):
+        self.papers, self.calls = papers, []
+
+    def search(self, q, limit):
+        self.calls.append(q)
+        from navigator.types import Paper
+        return [Paper.model_validate(p) for p in self.papers]
+
+
+@pytest.fixture
+def live_proxy(monkeypatch, tmp_path):
+    """The real proxy handler on a free port, with a fake PastSearch that logs like the real one would."""
+    from http.server import ThreadingHTTPServer
+    m = _proxy_module()
+    fake = FakeSearch([paper(9)])
+    monkeypatch.setattr(m, "_get_search", lambda: fake)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), m.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield m, fake, f"http://localhost:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def _probe(base):
+    from navigator.isolation import container
+    with urllib.request.urlopen(base + container.READY_PATH, timeout=5) as r:
+        return r.status
+
+
+def test_readiness_probe_does_not_log_or_trace(live_proxy, tmp_path, monkeypatch):
+    m, fake, base = live_proxy
+    log = tmp_path / "probe.jsonl"
+    monkeypatch.setenv("NAVIGATOR_PROXY_LOG", str(log))
+    assert _probe(base) == 200
+    assert not log.exists() and fake.calls == []  # no upstream search, no log line
+    with urllib.request.urlopen(base + "/search?q=x", timeout=5) as r:  # sanity: a real search IS logged
+        assert r.status == 200
+    assert log.exists() and fake.calls == ["x"]
+
+
+def test_retrieved_excludes_probe_papers(live_proxy, tmp_path, monkeypatch):
+    m, fake, base = live_proxy
+    stub = StubArc()
+
+    def launch(cmd, workdir, *, proxy_log_dir, **kw):
+        monkeypatch.setenv("NAVIGATOR_PROXY_LOG", str(proxy_log_dir / "proxy.jsonl"))
+        assert _probe(base) == 200  # what run_in_container does before every ARC start
+        return stub(cmd, workdir, proxy_log_dir=proxy_log_dir, **kw)
+    launch.kill = stub.kill
+    r = run_phase1("A", "graph neural nets", 0, tmp_path / "run", cfg=cfg(), agent=make_agent()[0],
+                   launch=launch, kill=stub.kill, poll_s=0.01, docker=FakeDocker())
+    assert "p9" not in {p.id for p in r.retrieved} and fake.calls == []
+    assert all(c["query"] != "x" for t in load_trace(tmp_path / "run") for c in t.tool_calls if c["kind"] == "search")
+
+
+def test_arc_default_hypotheses_yield_zero_gaps_and_no_repair_call(tmp_path):
+    # verbatim shape of vendor researchclaw/pipeline/_helpers.py:1591-1604 (_default_hypotheses)
+    default = ("# Hypotheses\n\n## H1\nIncreasing protocol control for graph neural nets improves metric "
+               "stability across random seeds.\n\n## H2\nAdding robustness-aware objectives for graph neural nets "
+               "improves out-of-domain performance without major in-domain regression.\n\n## H3\nThe combined "
+               "approach outperforms either component under fixed compute budget.\n\n## Generated\n2026-01-01\n")
+    agent, t = make_agent(Transport(reply=gaps_json(3)))
+    r = run(StubArc(hyps=default), tmp_path, agent=agent)
+    assert r.gaps == [] and r.status == "fallback_used" and r.parse_ok is False
+    assert t.calls == []
+
+
+def test_missing_hypotheses_file_makes_no_repair_call(tmp_path):
+    def no_stage8_file(stage, stub, port, wd):
+        if stage == 8:
+            (wd / "stage-08").mkdir(exist_ok=True)
+            return ExitInfo(0, False, "", "")
+    agent, t = make_agent()
+    r = run(StubArc(on_stage=no_stage8_file), tmp_path, agent=agent)
+    assert r.gaps == [] and r.status == "missing" and t.calls == []
+
+
+def test_exit_zero_after_503_is_relaunched_not_checkpointed(tmp_path):
+    from navigator.ratelimit import RateLimiter
+    from tests.test_ratelimit import Clock
+    c = Clock()
+    limiter = RateLimiter(None, 1000, None, now=c.now, sleep=c.sleep)
+    limiter.acquire(1000)
+    limiter.record(1000)
+    codes = []
+
+    def swallow(stage, stub, port, wd):
+        if stage != 3:
+            return None
+        code, _ = shim_post(port)
+        codes.append(code)
+        if code == 503:  # ARC swallows the error, writes degraded output and exits 0 before any watchdog poll
+            (wd / "stage-03").mkdir(exist_ok=True)
+            (wd / "stage-03" / "degraded.md").write_text("fallback")
+            return ExitInfo(0, False, "", "")
+        return None
+    agent, _ = make_agent(limiter=limiter)
+    stub = StubArc(on_stage=swallow)
+    run(stub, tmp_path, agent=agent, sleep=c.sleep, poll_s=30, cfg=cfg(max_wait_s=300))
+    assert codes == [503, 200]
+    assert [x["stage"] for x in stub.calls] == [1, 2, 3, 3, 4, 5, 6, 7, 8]
+    snap = next(p for p in (tmp_path / "run").iterdir() if "__seed" in p.name)
+    assert not (snap / "stage-03" / "degraded.md").exists()  # degraded attempt's outputs discarded
+    tr3 = [x for x in load_trace(tmp_path / "run") if x.stage == 3]
+    assert tr3[0].outputs["relaunches"] == 1 and "degraded.md" not in tr3[0].outputs["files"]
+
+
+def _spend_then(result):
+    def on_stage(stage, stub, port, wd, _r=result):
+        if stage == _r[0]:
+            assert shim_post(port)[0] == 200
+            return _r[1](wd) if callable(_r[1]) else _r[1]
+    return on_stage
+
+
+def _ck(tmp_path):
+    return json.loads((tmp_path / "run" / "checkpoint.json").read_text())
+
+
+def test_spend_checkpointed_after_stage_failure(tmp_path):
+    agent, _ = make_agent()
+    with pytest.raises(arc_runner.ArcStageFailed):
+        run(StubArc(on_stage=_spend_then((2, ExitInfo(1, False, "", "boom")))), tmp_path, agent=agent)
+    ck = _ck(tmp_path)
+    assert ck["completed"] == [1] and ck["spent_usd"] == pytest.approx(agent.tracker.run) and ck["spent_usd"] > 0
+
+
+def test_spend_checkpointed_after_leak_risk(tmp_path):
+    agent, _ = make_agent()
+    stub = StubArc(extra_candidate={"id": "seminal-x", "title": "T"})
+    orig = stub.__call__
+
+    def launch(cmd, workdir, **kw):
+        if "LITERATURE_COLLECT" in cmd:
+            assert shim_post(kw["shim_port"])[0] == 200
+        return orig(cmd, workdir, **kw)
+    with pytest.raises(LeakRisk):
+        run_phase1("A", "graph neural nets", 0, tmp_path / "run", cfg=cfg(), agent=agent, launch=launch,
+                   kill=stub.kill, poll_s=0.01, docker=FakeDocker())
+    ck = _ck(tmp_path)
+    assert ck["completed"] == [1, 2, 3] and ck["spent_usd"] > 0
+
+
+def test_resume_counts_prior_spend_toward_per_run_cap(tmp_path):
+    from navigator.llm import BudgetExceeded
+
+    def crash(wd):
+        raise RuntimeError("host crashed")
+    agent, _ = make_agent()
+    with pytest.raises(RuntimeError):
+        run(StubArc(on_stage=_spend_then((3, crash))), tmp_path, agent=agent)
+    spent = _ck(tmp_path)["spent_usd"]
+    assert spent > 0
+    fresh, _ = make_agent(budgets=Budgets(per_run_usd=spent * 0.9, per_round_usd=1.0, total_usd=1.0))
+    stub = StubArc()
+    with pytest.raises(BudgetExceeded):
+        run(stub, tmp_path, agent=fresh)
+    assert stub.calls == []
+
+
+def test_startup_removes_stale_nav_containers(tmp_path):
+    order = []
+    d = FakeDocker(ps={"label=nav-run": "stale1\nstale2\n"}, log=order)
+    stub = StubArc(on_stage=lambda s, *a: order.append(("launch", s)) and None)
+    run(stub, tmp_path, docker=d)
+    first_launch = order.index(("launch", 1))
+    rm = [i for i, e in enumerate(order) if e[0] == "docker" and e[1] == ["rm", "-f", "stale1", "stale2"]]
+    assert rm and rm[0] < first_launch
+
+
+def test_refuses_when_shim_port_in_use(tmp_path):
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen()
+    try:
+        d, stub = FakeDocker(ps={"label=nav-run": "other\n"}), StubArc()
+        with pytest.raises(arc_runner.ShimPortInUse):
+            run(stub, tmp_path, docker=d, cfg=CFG.model_copy(update={"shim": ShimConfig(port=s.getsockname()[1])}))
+        assert stub.calls == [] and d.removed() == []  # another runner may own those containers
+    finally:
+        s.close()
+
+
+def test_cleanup_kills_own_containers_on_exception(tmp_path):
+    def crash(stage, *a):
+        if stage == 2:
+            raise RuntimeError("boom")
+    stub = StubArc(on_stage=crash)
+    d = FakeDocker()
+    with pytest.raises(RuntimeError):
+        run(stub, tmp_path, docker=d)
+    label = stub.run_label
+    assert label and ["ps", "-aq", "--filter", f"label=nav-run={label}"] in d.calls
+    d2 = FakeDocker(ps={f"label=nav-run={label}": "own1\n"})
+    arc_runner.cleanup_run(label, d2)
+    assert d2.removed() == [["own1"]]
+
+
+def test_B_and_C_refuse_empty_dev_seed(tmp_path, monkeypatch):
+    empty = tmp_path / "empty_seed"
+    empty.mkdir()
+    (empty / "README.md").write_text("doc")
+    monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", empty)
+    for system in ("B", "C"):
+        stub = StubArc()
+        with pytest.raises(arc_runner.EmptyLessonsStore):
+            run(stub, tmp_path / system, system=system)
+        assert stub.calls == []
+
+
+def test_allow_empty_lessons_flag_permits_dry_run(tmp_path, monkeypatch):
+    empty = tmp_path / "empty_seed"
+    empty.mkdir()
+    monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", empty)
+    r = run(StubArc(), tmp_path, system="B", allow_empty_lessons=True)
+    assert len(r.gaps) == 3
+
+
+def test_A_unaffected_by_empty_dev_seed(tmp_path, monkeypatch):
+    empty = tmp_path / "empty_seed"
+    empty.mkdir()
+    monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", empty)
+    assert len(run(StubArc(), tmp_path, system="A").gaps) == 3
+
+
+def test_finished_run_dir_refuses_other_identity(tmp_path):
+    run(StubArc(), tmp_path, system="A")
+    with pytest.raises(ValueError, match="checkpoint"):
+        run(StubArc(), tmp_path, system="B")

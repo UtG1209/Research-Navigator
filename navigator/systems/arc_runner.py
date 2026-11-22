@@ -27,7 +27,8 @@ from pathlib import Path
 import yaml
 
 from navigator.config.loader import Config, load_config
-from navigator.isolation.container import ExitInfo, kill_arc, run_in_container
+from navigator.isolation import snapshot as _snapshot
+from navigator.isolation.container import LABEL, ExitInfo, _docker, kill_arc, run_in_container
 from navigator.isolation.snapshot import build_arc_config, snapshot_for
 from navigator.llm import BudgetExceeded
 from navigator.llm_shim import LLMShim
@@ -37,12 +38,18 @@ from navigator.types import Gap, Paper, Phase1Result
 
 STAGE_NAMES = {1: "TOPIC_INIT", 2: "PROBLEM_DECOMPOSE", 3: "SEARCH_STRATEGY", 4: "LITERATURE_COLLECT",
                5: "LITERATURE_SCREEN", 6: "KNOWLEDGE_EXTRACT", 7: "SYNTHESIS", 8: "HYPOTHESIS_GEN"}
-# ARC prompt keys for stages 1-8; ARC silently drops unknown keys, so we refuse them (docs/arc-hooks.md 4)
-OVERRIDE_KEYS = frozenset({"topic_init", "problem_decompose", "search_strategy", "literature_collect",
-                           "literature_screen", "knowledge_extract", "synthesis", "hypothesis_gen"})
+# ARC prompt keys for stages 1-8 that ARC actually renders; unknown keys are silently dropped by ARC, so we refuse
+# them (docs/arc-hooks.md 4). Excluded although ARC knows them: hypothesis_gen (stage 8 never calls
+# for_stage("hypothesis_gen"); it uses the hypothesis_synthesize sub-prompt) and literature_collect (only its
+# LLM-invented-papers fallback renders it, and that path fails LeakRisk).
+OVERRIDE_KEYS = frozenset({"topic_init", "problem_decompose", "search_strategy", "literature_screen",
+                           "knowledge_extract", "synthesis"})
 OVERRIDES_DIR = ROOT / "navigator/loop/overrides"
 BASE_PROMPTS = Path(__file__).resolve().parent / "prompts" / "base.yaml"
 MAX_GAPS = 10
+# ARC's canned stage-8 text when every perspective (or the debate) fails: vendor
+# researchclaw/pipeline/_helpers.py:1591-1604 (_default_hypotheses), used at stage_impls/_synthesis.py:176,188,195.
+ARC_DEFAULT_HYPOTHESES = re.compile(r"\A# Hypotheses\s+## H1\s+Increasing protocol control for ")
 REPAIR_SYSTEM = (  # frozen: one reformatting retry when stage 8 output does not parse (never invents gaps)
     "Reformat the research gaps stated in the text below into a JSON array, most important first: "
     '[{"rank": 1, "text": "..."}, ...]. At most 10 items. Use only gaps the text states; do not add, merge or '
@@ -59,12 +66,40 @@ class ArcStageFailed(RuntimeError):
     pass
 
 
+class ShimPortInUse(RuntimeError):
+    """The shim port is bound: another runner (or an orphan) is alive. Refuse rather than share its LLM traffic."""
+
+
+class EmptyLessonsStore(RuntimeError):
+    """B or C asked to run while navigator/lessons/dev_seed/ holds no lessons, so B would equal A."""
+
+
 class GapParseError(ValueError):
     pass
 
 
-def docker_launch(cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s) -> ExitInfo:
-    return run_in_container(cmd, workdir, {}, timeout_s, tag=tag, proxy_log_dir=proxy_log_dir, shim_port=shim_port)
+def docker_launch(cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s, run_label) -> ExitInfo:
+    return run_in_container(cmd, workdir, {}, timeout_s, tag=tag, proxy_log_dir=proxy_log_dir, shim_port=shim_port,
+                            label=run_label)
+
+
+def _ids(docker, flt: str) -> list[str]:
+    return (docker("ps", "-aq", "--filter", flt).stdout or "").split()
+
+
+def sweep_stale(docker=_docker) -> None:
+    """Remove every container and network an earlier (killed) runner left behind. Call only while holding the
+    shim port, so no live runner can own them."""
+    if ids := _ids(docker, f"label={LABEL}"):
+        docker("rm", "-f", *ids)
+    if nets := (docker("network", "ls", "-q", "--filter", f"label={LABEL}").stdout or "").split():
+        docker("network", "rm", *nets)
+
+
+def cleanup_run(run_label: str, docker=_docker) -> None:
+    """Kill this run's containers (run_in_container normally removes them; this covers an aborted launch)."""
+    if ids := _ids(docker, f"label={LABEL}={run_label}"):
+        docker("rm", "-f", *ids)
 
 
 # ---------------- gaps ----------------
@@ -120,11 +155,14 @@ def retrieved_from_log(log: Path) -> list[Paper]:
     return list(out.values())
 
 
-def check_no_leak(snap: Path, log: Path) -> None:
+def check_no_leak(snap: Path, log: Path, required: bool = False) -> None:
     """Every stage-04 candidate must be a paper the proxy returned (same id and title). Catches ARC's seminal
-    injection, its LLM-invented candidates and its placeholder papers, whatever route they take."""
+    injection, its LLM-invented candidates and its placeholder papers, whatever route they take.
+    required: stage 4 has run, so a missing candidates file cannot be verified and fails closed."""
     f = snap / "stage-04" / "candidates.jsonl"
     if not f.exists():
+        if required:
+            raise LeakRisk("stage-04/candidates.jsonl missing after stage 4: cannot verify where papers came from")
         return
     seen = {p["id"]: p["title"] for e in _log_entries(log) for p in e["papers"]}
     for ln in f.read_text().splitlines():
@@ -197,44 +235,67 @@ def arc_cmd(topic: str, stage: int) -> list[str]:
 
 # ---------------- run ----------------
 
+def _check_lessons(system: str, allow_empty: bool) -> None:
+    if system != "A" and not allow_empty and not list(_snapshot.DEV_SEED.glob("*.jsonl")):
+        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons file; {system} would equal A "
+                                "(pass allow_empty_lessons=True only for a dry run)")
+
+
 def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config | None = None,
                agent: Agent | None = None, launch=docker_launch, kill=kill_arc, sleep=time.sleep,
-               poll_s: float = 1.0, stage_timeout_s: int = 3600, max_pauses: int = 20) -> Phase1Result:
+               poll_s: float = 1.0, stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker,
+               allow_empty_lessons: bool = False) -> Phase1Result:
+    """seed only names the run (snapshot dir); it is not passed to ARC or the LLM, so replicates differ by
+    sampling noise alone, the same for every system."""
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
-    if (done := run_dir / "result.json").exists():
+    done = run_dir / "result.json"
+    if done.exists():
+        _open_checkpoint(system, topic, seed, run_dir)  # identity check before returning a finished result
         return Phase1Result.model_validate_json(done.read_text())
+    _check_lessons(system, allow_empty_lessons)
     with _RUN_LOCK:
-        ck = _open_checkpoint(system, topic, seed, run_dir)
-        snap, log = run_dir / ck["snapshot"], run_dir / "proxy" / "proxy.jsonl"
-        log.parent.mkdir(exist_ok=True)
-        tracer = Tracer(run_dir)  # trims a fragment left by a crash mid-write (6a fix)
-        agent.tracker.new_run()
-        agent.tracker.run = ck["spent_usd"]  # per-run cap counts spend from before a resume
-        shim = LLMShim(agent.llm, {cfg.agent.model}, cfg.shim.host, cfg.shim.port, max_wait_s=cfg.shim.max_wait_s)
-        shim.start()
+        try:  # binding the port first: if another runner is alive we must not touch its containers
+            shim = LLMShim(agent.llm, {cfg.agent.model}, cfg.shim.host, cfg.shim.port, max_wait_s=cfg.shim.max_wait_s)
+        except OSError as e:
+            raise ShimPortInUse(f"shim port {cfg.shim.host}:{cfg.shim.port} is in use: {e}") from e
+        shim.start()  # started before any raise: LLMShim.stop() blocks forever on a server that never served
+        run_label = f"nav-{uuid.uuid4().hex[:12]}"
         try:
+            sweep_stale(docker)
+            ck = _open_checkpoint(system, topic, seed, run_dir)
+            snap, log = run_dir / ck["snapshot"], run_dir / "proxy" / "proxy.jsonl"
+            log.parent.mkdir(exist_ok=True)
+            tracer = Tracer(run_dir)  # trims a fragment left by a crash mid-write (6a fix)
+            agent.tracker.new_run()
+            agent.tracker.run = ck["spent_usd"]  # per-run cap counts spend from before a resume
+
+            def save_spend():
+                ck["spent_usd"] = agent.tracker.run
+                _save(run_dir, ck)
             for stage in STAGE_NAMES:
                 if stage in ck["completed"]:
                     continue
                 agent.tracker.check(f"arc stage {stage}")
                 try:
                     _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s,
-                               stage_timeout_s, max_pauses)
-                except BudgetExceeded:
-                    ck["spent_usd"] = agent.tracker.run
-                    _save(run_dir, ck)  # partial state: completed stages and the spend so far
-                    raise
-                check_no_leak(snap, log)
-                ck["completed"].append(stage)
-                ck["spent_usd"] = agent.tracker.run
-                _save(run_dir, ck)
-            result = _finish(snap, log, agent, tracer)
+                               stage_timeout_s, max_pauses, run_label, save_spend)
+                    check_no_leak(snap, log, required=stage >= 4)
+                    ck["completed"].append(stage)
+                finally:
+                    save_spend()  # every outcome: success, failure, LeakRisk, budget stop, interrupt
+            try:
+                result = _finish(snap, log, agent, tracer)
+            finally:
+                save_spend()
         finally:
             shim.stop()
-        done.write_text(result.model_dump_json())
+            cleanup_run(run_label, docker)
+        tmp = run_dir / "result.json.tmp"
+        tmp.write_text(result.model_dump_json())
+        os.replace(tmp, done)
         return result
 
 
@@ -259,22 +320,26 @@ def _launch_watched(launch, kill, shim, poll_s, **kw) -> tuple[ExitInfo, str | N
 
 
 def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s, timeout_s,
-               max_pauses) -> None:
+               max_pauses, run_label, save_spend) -> None:
     cmd = arc_cmd(topic, stage)
+    d = snap / f"stage-{stage:02d}"
     for attempt in itertools.count():
         _reset_lessons(snap, run_dir)
+        shutil.rmtree(d, ignore_errors=True)  # a relaunch never inherits files from a killed or degraded attempt
         n0 = len(_log_entries(log))
         shim.retry_after = None
         old, agent.llm.on_call = agent.llm.on_call, tracer.llm_hook(stage)
         try:
             info, why = _launch_watched(launch, kill, shim, poll_s, cmd=cmd, workdir=snap, proxy_log_dir=log.parent,
-                                        shim_port=shim._server.server_address[1], timeout_s=timeout_s)
+                                        shim_port=shim._server.server_address[1], timeout_s=timeout_s,
+                                        run_label=run_label)
         finally:
             agent.llm.on_call = old
+            save_spend()
         if shim.budget_hit.is_set():
             agent.tracker.check(f"arc stage {stage}")  # raises with the scope that was hit
             raise BudgetExceeded(f"budget stop during arc stage {stage}")
-        if shim.retry_after is not None and (why == "pause" or info.returncode):
+        if shim.retry_after is not None:  # any 503 in this attempt: degraded even if ARC exited 0, so relaunch
             if attempt >= max_pauses:
                 raise ArcStageFailed(f"stage {stage}: still rate limited after {max_pauses} pauses")
             sleep(shim.retry_after)
@@ -284,7 +349,6 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
         raise ArcStageFailed(f"stage {stage} exited {info.returncode}: {info.stderr[-2000:]}")
     calls = [{"kind": "search", "query": e["q"], "n": len(e["papers"]), "ids": [p["id"] for p in e["papers"]],
               "cost_usd": 0.0} for e in _log_entries(log)[n0:]]
-    d = snap / f"stage-{stage:02d}"
     files = sorted(p.name for p in d.iterdir()) if d.is_dir() else []
     tracer.record(stage, {"topic": topic, "cmd": cmd},
                   {"files": files, "returncode": info.returncode, "relaunches": attempt}, calls, 0.0)
@@ -292,20 +356,28 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
 
 def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer) -> Phase1Result:
     f = snap / "stage-08" / "hypotheses.md"
-    text = f.read_text() if f.exists() else ""
+    retrieved = retrieved_from_log(log)
+    if not f.exists():  # nothing to parse or repair: no paid call
+        return Phase1Result(gaps=[], retrieved=retrieved, parse_ok=False, status="missing")
+    text = f.read_text()
+    if ARC_DEFAULT_HYPOTHESES.match(text):  # ARC's template, not model output: repairing it would invent gaps
+        tracer.record(8, {"step": "gap_parse"}, {"status": "fallback_used", "n_gaps": 0}, [], 0.0)
+        return Phase1Result(gaps=[], retrieved=retrieved, parse_ok=False, status="fallback_used")
     try:
         gaps, dropped = parse_gaps(text)
-        ok = True
+        return Phase1Result(gaps=gaps, retrieved=retrieved, n_dropped=dropped)
     except GapParseError:
-        old, agent.llm.on_call = agent.llm.on_call, tracer.llm_hook(8)
-        try:
-            fixed = agent.llm.complete(REPAIR_SYSTEM, text, tag="gap-repair", use_cache=False).text
-        finally:
-            agent.llm.on_call = old
-        try:
-            gaps, dropped = parse_gaps(fixed)
-            ok = True
-        except GapParseError:
-            gaps, dropped, ok = [], 0, False  # record zero gaps; never invent
-        tracer.record(8, {"step": "gap_repair"}, {"parse_ok": ok, "n_gaps": len(gaps)}, [], 0.0)
-    return Phase1Result(gaps=gaps, retrieved=retrieved_from_log(log), n_dropped=dropped, parse_ok=ok)
+        pass
+    old, agent.llm.on_call = agent.llm.on_call, tracer.llm_hook(8)
+    try:
+        fixed = agent.llm.complete(REPAIR_SYSTEM, text, tag="gap-repair", use_cache=False).text
+    finally:
+        agent.llm.on_call = old
+    try:
+        gaps, dropped = parse_gaps(fixed)
+        status = "repaired"
+    except GapParseError:
+        gaps, dropped, status = [], 0, "parse_failed"  # record zero gaps; never invent
+    tracer.record(8, {"step": "gap_repair"}, {"status": status, "n_gaps": len(gaps)}, [], 0.0)
+    return Phase1Result(gaps=gaps, retrieved=retrieved, n_dropped=dropped, parse_ok=status == "repaired",
+                        status=status)

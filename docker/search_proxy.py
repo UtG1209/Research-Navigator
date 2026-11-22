@@ -1,5 +1,6 @@
 """Egress proxy: the only container with outside access (rule 1).
 
+- GET /healthz               readiness only (no upstream, no log)
 - GET /search?q=..&limit=..  served here through PastSearch (date filter applied here, not by the agent).
 - GET|POST /llm/v1/*         forwarded to the host LLM shim at NAVIGATOR_SHIM_URL + /v1/* (Authorization dropped).
 - everything else            403, including every CONNECT: the ARC side holds no LLM keys and has no LLM route.
@@ -67,6 +68,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path == "/healthz":  # readiness probe: no upstream call, no log line, so it never reaches `retrieved`
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         host = (self.headers.get("Host") or "").split(":")[0]
         if not is_allowed(host, u.path):
             return self._deny("denied")
