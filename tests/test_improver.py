@@ -215,13 +215,11 @@ def test_improver_cannot_read_overfit_log(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(builtins, "open", guard(real_open))
     monkeypatch.setattr(io, "open", guard(real_io_open))
     (repo / "runs/overfit.jsonl").chmod(0)
-    from navigator.loop.allowlist import DEFAULT_ALLOWLIST, apply_diff, unlock_copy
+    from navigator.loop.allowlist import DEFAULT_ALLOWLIST, apply_diff, cleanup_copy
     llm, _ = fake_llm()
     p = propose_change(view(), llm, round_index=1, repo_root=repo)
-    try:
-        apply_diff(p.diff, repo, DEFAULT_ALLOWLIST, dest=tmp_path / "copy")
-    finally:
-        unlock_copy(tmp_path / "copy")
+    apply_diff(p.diff, repo, DEFAULT_ALLOWLIST, dest=tmp_path / "improver-copy")
+    cleanup_copy(tmp_path / "improver-copy")
     (repo / "runs/overfit.jsonl").chmod(0o644)
 
 

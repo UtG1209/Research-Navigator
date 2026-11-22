@@ -17,6 +17,8 @@ from navigator.loop.allowlist import (
     check_diff,
     check_yaml_keys,
     lock_protected,
+    NotAnImproverCopy,
+    _unlock_tree,
     cleanup_copy,
     unlock_copy,
     verify_unchanged_outside_allowlist,
@@ -39,7 +41,7 @@ def repo(tmp_path):
         (r / p).parent.mkdir(parents=True, exist_ok=True)
         (r / p).write_text(text)
     yield r
-    unlock_copy(tmp_path)
+    _unlock_tree(tmp_path)  # test teardown only: the fixture tree is ours
 
 
 def mod(path, old="Be specific.", new="Be specific and concrete.", a=None, b=None):
@@ -269,7 +271,7 @@ def test_protected_files_not_writable_after_lock(repo):
     (repo / OV).write_text("ok\n")
     (repo / "navigator/loop/overrides/synthesis.md").write_text("ok\n")
     (repo / "navigator/config/C.yaml").write_text(C_YAML)
-    unlock_copy(repo)
+    _unlock_tree(repo)
     (repo / "navigator/scoring/judge.py").write_text("x")
 
 
@@ -311,7 +313,7 @@ def _tree(root: Path) -> dict:
 
 def test_apply_diff_happens_in_copy_original_untouched(repo, tmp_path):
     before = _tree(repo)
-    dest = tmp_path / "copy"
+    dest = tmp_path / "improver-copy"
     out = apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=dest)
     assert out == [dest / OV]
     assert (dest / OV).read_text() == "Be specific and concrete.\n"
@@ -321,8 +323,8 @@ def test_apply_diff_happens_in_copy_original_untouched(repo, tmp_path):
     # config edit: allowed key goes through, the edit lands in the copy only
     new = C_YAML.replace("daily_paper_count: 10", "daily_paper_count: 20")
     d = yaml_line_diff("  daily_paper_count: 10", "  daily_paper_count: 20")
-    apply_diff(d, repo, DEFAULT_ALLOWLIST, dest=tmp_path / "copy2")
-    assert (tmp_path / "copy2/navigator/config/C.yaml").read_text() == new
+    apply_diff(d, repo, DEFAULT_ALLOWLIST, dest=tmp_path / "improver-copy2")
+    assert (tmp_path / "improver-copy2/navigator/config/C.yaml").read_text() == new
     assert _tree(repo) == before
 
 
@@ -332,7 +334,7 @@ def test_apply_diff_failure_leaves_original_untouched(repo, tmp_path):
     llm_key = yaml_line_diff("  primary_model: openai/gpt-oss-120b", "  primary_model: other")
     for d, exc in [(bad_context, RuntimeError), (mod("navigator/scoring/judge.py", old="J = 1"), DisallowedChange),
                    (llm_key, DisallowedChange)]:
-        dest = tmp_path / "copy"
+        dest = tmp_path / "improver-copy"
         with pytest.raises(exc):
             apply_diff(d, repo, DEFAULT_ALLOWLIST, dest=dest)
         assert not dest.exists()
@@ -390,7 +392,7 @@ def test_manifest_detects_new_empty_directory(repo):
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
 def test_unlock_copy_allows_writes(repo, tmp_path):
-    dest = tmp_path / "copy"
+    dest = tmp_path / "improver-copy"
     apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=dest)
     with pytest.raises(PermissionError):  # apply leaves the copy locked
         (dest / "navigator/scoring/judge.py").write_text("x")
@@ -400,8 +402,127 @@ def test_unlock_copy_allows_writes(repo, tmp_path):
 
 
 def test_cleanup_copy_removes_locked_tree(repo, tmp_path):
-    dest = tmp_path / "copy"
+    dest = tmp_path / "improver-copy"
     apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=dest)
     cleanup_copy(dest)
     assert not dest.exists()
-    cleanup_copy(dest)  # a missing copy is fine
+
+
+def copy_of(repo, tmp_path, name="improver-copy"):
+    dest = tmp_path / name
+    apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=dest)
+    return dest
+
+
+def modes(root: Path) -> dict:
+    return {p.relative_to(root).as_posix(): p.lstat().st_mode for p in root.rglob("*")}
+
+
+def test_cleanup_copy_refuses_repo_root(repo, tmp_path):
+    copy_of(repo, tmp_path)
+    before = _tree(repo)
+    for f in (cleanup_copy, unlock_copy):
+        with pytest.raises(NotAnImproverCopy):
+            f(repo)
+    assert _tree(repo) == before
+
+
+def test_cleanup_copy_refuses_parent_of_repo_root(repo, tmp_path):
+    dest = copy_of(repo, tmp_path)
+    with pytest.raises(NotAnImproverCopy):
+        cleanup_copy(tmp_path)
+    assert repo.exists() and dest.exists()
+
+
+def test_cleanup_copy_refuses_path_inside_repo(repo, tmp_path):
+    copy_of(repo, tmp_path)
+    inside = repo / "improver-x"
+    inside.mkdir()
+    (inside / ".improver-copy").write_text("token")
+    with pytest.raises(NotAnImproverCopy):
+        cleanup_copy(inside)
+    with pytest.raises(NotAnImproverCopy):
+        cleanup_copy(repo / "navigator")
+    assert inside.exists() and (repo / "navigator/scoring/judge.py").exists()
+
+
+def test_cleanup_copy_refuses_arbitrary_temp_dir_without_marker(tmp_path):
+    d = tmp_path / "improver-foo"
+    (d / "sub").mkdir(parents=True)
+    with pytest.raises(NotAnImproverCopy):
+        cleanup_copy(d)
+    assert (d / "sub").exists()
+
+
+def test_cleanup_copy_refuses_dir_with_marker_but_not_registered(tmp_path):
+    d = tmp_path / "improver-foo"
+    d.mkdir()
+    (d / ".improver-copy").write_text("anything")
+    with pytest.raises(NotAnImproverCopy, match="registered"):
+        cleanup_copy(d)
+    assert d.exists()
+
+
+def test_cleanup_copy_refuses_wrong_marker_token(repo, tmp_path):
+    dest = copy_of(repo, tmp_path)
+    marker = dest / ".improver-copy"
+    marker.chmod(0o644)
+    marker.write_text("wrong")
+    with pytest.raises(NotAnImproverCopy, match="marker"):
+        cleanup_copy(dest)
+    assert (dest / OV).exists()
+
+
+def test_cleanup_copy_refuses_symlink_to_copy(repo, tmp_path):
+    dest = copy_of(repo, tmp_path)
+    link = tmp_path / "improver-link"
+    link.symlink_to(dest)
+    with pytest.raises(NotAnImproverCopy, match="symlink"):
+        cleanup_copy(link)
+    linked_parent = tmp_path / "improver-dirlink"
+    linked_parent.symlink_to(tmp_path)
+    with pytest.raises(NotAnImproverCopy, match="symlink"):
+        cleanup_copy(linked_parent / "improver-copy")
+    assert (dest / OV).exists()
+
+
+def test_cleanup_copy_refuses_non_improver_prefix(tmp_path):
+    d = tmp_path / "plaincopy"
+    d.mkdir()
+    (d / ".improver-copy").write_text("token")
+    with pytest.raises(NotAnImproverCopy, match="improver-"):
+        cleanup_copy(d)
+    assert d.exists()
+
+
+def test_unlock_copy_refuses_repo_root_and_does_not_chmod_it(repo, tmp_path):
+    copy_of(repo, tmp_path)
+    lock_protected(repo)  # a locked tree: an unlock would visibly change modes
+    before = modes(repo)
+    with pytest.raises(NotAnImproverCopy):
+        unlock_copy(repo)
+    with pytest.raises(NotAnImproverCopy):
+        unlock_copy(repo / "navigator")
+    assert modes(repo) == before
+
+
+def test_cleanup_copy_removes_registered_copy_and_second_call_refuses(repo, tmp_path):
+    dest = copy_of(repo, tmp_path)
+    cleanup_copy(dest)
+    assert not dest.exists() and repo.exists()
+    with pytest.raises(NotAnImproverCopy):
+        cleanup_copy(dest)
+    default = apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST)[0].parents[3]  # default dest: a fresh temp dir
+    assert default.name.startswith("improver-")
+    cleanup_copy(default)
+    assert not default.exists()
+
+
+def test_apply_diff_dest_outside_temp_refused(repo, tmp_path):
+    before = _tree(repo)
+    for dest in [repo / "improver-x", Path("/nonexistent-root-dir/improver-x"), tmp_path / "copy",
+                 tmp_path]:
+        with pytest.raises(NotAnImproverCopy):
+            apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=dest)
+    assert not (repo / "improver-x").exists() and not (tmp_path / "copy").exists()
+    assert _tree(repo) == before

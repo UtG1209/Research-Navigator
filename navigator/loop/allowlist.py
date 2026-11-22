@@ -10,6 +10,7 @@ and the manifest are the real enforcement.
 import hashlib
 import math
 import os
+import secrets
 import re
 import shutil
 import stat
@@ -31,12 +32,13 @@ DEFAULT_ALLOWLIST = [f"navigator/loop/overrides/{k}.md" for k in OVERRIDE_KEYS] 
 CONFIG_BOUNDS = {
     # int: researchclaw/config.py:143 (int field), :963 (int(...) at load). Default 10 in our C.yaml and in
     # config.researchclaw.example.yaml:9. Read on stages 1-8 only as the "Daily paper target" text of the stage 1
-    # prompt (pipeline/stage_impls/_topic.py:84) and the placeholder fallback size (_literature.py:581, a path
-    # arc_runner refuses). Bounds [default/2, default*2].
+    # prompt (researchclaw/pipeline/stage_impls/_topic.py:84) and the placeholder fallback size
+    # (researchclaw/pipeline/stage_impls/_literature.py:581, a path arc_runner refuses). Bounds [default/2, default*2].
     "research.daily_paper_count": (int, 5, 20),
     # float: config.py:144 (float field), :964 (float(...) at load). Default 4.0 (example yaml :10). Rendered as
-    # "Threshold" text into the stage 1 (_topic.py:83) and stage 5 screening prompts (_literature.py:760,
-    # prompts.default.yaml:184); ARC's quality scale is the 1-10 rubric (prompts.default.yaml:316,341).
+    # "Threshold" text into the stage 1 (researchclaw/pipeline/stage_impls/_topic.py:83) and stage 5 screening
+    # prompts (researchclaw/pipeline/stage_impls/_literature.py:760, top-level prompts.default.yaml:184); ARC's
+    # quality scale is the 1-10 rubric (top-level prompts.default.yaml:316,341).
     # Bounds [default/2, default*2], inside 1-10.
     "research.quality_threshold": (float, 2.0, 8.0),
 }
@@ -55,7 +57,11 @@ MAX_DIFF_BYTES = 20 * 1024
 # out Unicode lookalikes and NFKC tricks.
 _PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*")
 _HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: .*)?")
-_COPY_SKIP_TOP = {".git", ".venv", "runs", "cache", ".pytest_cache", ".superpowers"}
+COPY_MARKER, COPY_PREFIX = ".improver-copy", "improver-"
+_COPY_SKIP_TOP = {".git", ".venv", "runs", "cache", ".pytest_cache", ".superpowers", COPY_MARKER}
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# Copies made by apply_diff in this process: resolved copy path -> (marker token, resolved source repo).
+_COPIES: dict[Path, tuple[str, Path]] = {}
 _MANIFEST_SKIP_TOP = {".git", "runs"}  # runs/ holds the overfit log, which nothing here may open
 
 
@@ -84,6 +90,10 @@ class ProtectedFileChanged(RuntimeError):
 
 
 class ApplyFailed(RuntimeError):
+    pass
+
+
+class NotAnImproverCopy(ValueError):
     pass
 
 
@@ -330,24 +340,87 @@ def lock_protected(workdir: Path, allowed: list[str] = DEFAULT_ALLOWLIST) -> Non
         root.chmod(root.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
 
 
-def unlock_copy(workdir: Path) -> None:
-    """Undo lock_protected (u+w) on a copy. Task 16 order: verify_unchanged_outside_allowlist on the locked copy
-    first, then unlock_copy, then take a fresh build_manifest (modes are part of it, so the locked baseline no
-    longer matches), run the dev evaluation, verify against that fresh manifest, and finally cleanup_copy.
-    Missing paths are ignored."""
-    root = Path(workdir)
-    if not root.exists() or root.is_symlink():
-        return
+def _unlock_tree(root: Path) -> None:
+    """u+w on root and everything below it, never through symlinks. Unchecked: only for trees we made."""
     root.chmod(root.stat().st_mode | stat.S_IWUSR)
     for _, p, _ in _walk(root):
         if not p.is_symlink():
             p.chmod(p.stat().st_mode | stat.S_IWUSR)
 
 
+def _temp_root() -> Path:
+    return Path(os.path.realpath(tempfile.gettempdir()))
+
+
+def _check_location(path: Path, *repos: Path) -> Path:
+    """The resolved path if it may hold an improver copy: given as a path under the temp dir with no symlink
+    below it, basename starting with improver-, and not equal to, above or inside any of repos."""
+    path = Path(os.path.abspath(path))
+    tmp = _temp_root()
+    for prefix in (Path(os.path.abspath(tempfile.gettempdir())), tmp):  # the temp dir itself may be behind a link
+        if path.is_relative_to(prefix) and path != prefix:
+            below = path.relative_to(prefix)
+            break
+    else:
+        raise NotAnImproverCopy(f"{path} is not under the temp dir {tmp}")
+    cur = tmp
+    for part in below.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise NotAnImproverCopy(f"symlink on the path of {path}: {cur}")
+    if not path.name.startswith(COPY_PREFIX):
+        raise NotAnImproverCopy(f"{path}: an improver copy's name starts with {COPY_PREFIX!r}")
+    real = tmp / below
+    for r in {REPO_ROOT, *repos}:
+        r = Path(os.path.realpath(r))
+        if real == r or r.is_relative_to(real) or real.is_relative_to(r):
+            raise NotAnImproverCopy(f"{real} is, contains or lies inside the repository {r}")
+    return real
+
+
+def _check_copy(path: Path) -> Path:
+    """The resolved copy if path is a live, registered apply_diff copy with its marker token; else raises."""
+    if Path(path).is_symlink():
+        raise NotAnImproverCopy(f"{path} is a symlink")
+    real = _check_location(path)
+    entry = _COPIES.get(real)
+    if entry is None:
+        raise NotAnImproverCopy(f"{real} is not a registered improver copy (or was already cleaned up)")
+    token, src = entry
+    _check_location(real, src)
+    marker = real / COPY_MARKER
+    if marker.is_symlink() or not marker.is_file() or marker.read_text() != token:
+        raise NotAnImproverCopy(f"{real}: copy marker missing or wrong")
+    return real
+
+
+def unlock_copy(workdir: Path) -> None:
+    """Undo lock_protected (u+w) on an apply_diff copy; anything else raises NotAnImproverCopy (see _check_copy).
+    Task 16 order: verify_unchanged_outside_allowlist on the locked copy first, then unlock_copy, then a fresh
+    build_manifest (modes are part of it, so the locked baseline no longer matches), the dev evaluation, verify
+    against that fresh manifest, and finally cleanup_copy."""
+    _unlock_tree(_check_copy(workdir))
+
+
+def _rmtree(real: Path) -> None:
+    def retry(func, p, _exc):  # unlock and retry once; a second failure propagates
+        os.chmod(os.path.dirname(p), stat.S_IRWXU)
+        if not os.path.islink(p) and os.path.exists(p):
+            os.chmod(p, stat.S_IRWXU)
+        func(p)
+    shutil.rmtree(real, onexc=retry)  # rmtree never follows symlinks
+
+
 def cleanup_copy(workdir: Path) -> None:
-    """unlock_copy, then delete the copy. A missing copy is fine."""
-    unlock_copy(workdir)
-    shutil.rmtree(workdir, ignore_errors=True)
+    """Delete an apply_diff copy (same checks as unlock_copy) and forget it, so a second call raises. Refuses if
+    any symlink in the copy points outside it."""
+    real = _check_copy(workdir)
+    for _, p, _ in _walk(real):
+        if p.is_symlink() and not Path(os.path.realpath(p)).is_relative_to(real):
+            raise NotAnImproverCopy(f"{p} points outside the copy; not deleting")
+    _unlock_tree(real)
+    _rmtree(real)
+    del _COPIES[real]
 
 
 def build_manifest(repo_root: Path, allowed: list[str] = DEFAULT_ALLOWLIST) -> dict[str, str]:
@@ -384,17 +457,24 @@ def _git_apply(diff: str, cwd: Path, *args: str) -> None:
 
 def apply_diff(diff: str, workdir: Path, allowed: list[str] = DEFAULT_ALLOWLIST, *, dest: Path | None = None,
                max_bytes: int = MAX_DIFF_BYTES) -> list[Path]:
-    """Apply diff to a COPY of workdir at dest (default: a new temp dir), never to workdir itself. Returns the
+    """Apply diff to a COPY of workdir at dest (default: a new temp dir; a given dest must be a new path under the
+    temp dir named improver-*, outside the repo), never to workdir itself. The copy is registered with a marker
+    token so only unlock_copy/cleanup_copy on it are accepted. Returns the
     changed paths inside the copy, which stays LOCKED (see unlock_copy for the Task 16 order). On any failure the
     copy is removed and the exception re-raised."""
     src = Path(workdir).resolve()
     changed = check_diff(diff, allowed, repo_root=src, max_bytes=max_bytes)
-    made_tmp = dest is None
-    dest = Path(tempfile.mkdtemp(prefix="improver-")) / "repo" if made_tmp else Path(dest)
-    if dest.exists() or dest.is_symlink():
-        raise FileExistsError(dest)
+    if dest is None:
+        dest = Path(tempfile.mkdtemp(prefix=COPY_PREFIX))
+    else:
+        _check_location(dest, src)  # before anything is created
+        Path(dest).mkdir()  # FileExistsError for an existing path
+    dest = _check_location(dest, src)
+    token = secrets.token_hex(16)
+    (dest / COPY_MARKER).write_text(token)
+    _COPIES[dest] = (token, src)
     try:
-        shutil.copytree(src, dest, symlinks=True, ignore=lambda d, names: [
+        shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True, ignore=lambda d, names: [
             n for n in names if (Path(d) == src and n in _COPY_SKIP_TOP) or n == "__pycache__" or n.startswith(".env")])
         check_diff(diff, allowed, repo_root=dest, max_bytes=max_bytes)  # the copy too: symlinks, case
         lock_protected(dest, allowed)
@@ -412,6 +492,9 @@ def apply_diff(diff: str, workdir: Path, allowed: list[str] = DEFAULT_ALLOWLIST,
                 check_yaml_keys((src / rel).read_text(), p.read_text() if p.exists() else "", ALLOWED_CONFIG_KEYS)
             out.append(p)
         return out
-    except BaseException:
-        cleanup_copy(dest.parent if made_tmp else dest)
+    except BaseException as e:
+        try:
+            cleanup_copy(dest)
+        except Exception as ce:  # keep the original error; say the copy is left behind
+            e.add_note(f"improver copy {dest} was not removed: {ce}")
         raise
