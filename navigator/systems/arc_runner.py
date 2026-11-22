@@ -287,7 +287,7 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
                 finally:
                     save_spend()  # every outcome: success, failure, LeakRisk, budget stop, interrupt
             try:
-                result = _finish(snap, log, agent, tracer)
+                result = _finish(snap, log, agent, tracer, topic)
             finally:
                 save_spend()
         finally:
@@ -357,14 +357,14 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
     tracer.record(stage, {"topic": topic, "cmd": cmd}, out, calls, 0.0)
 
 
-def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer) -> Phase1Result:
+def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer, topic: str) -> Phase1Result:
     f = snap / "stage-08" / "hypotheses.md"
     retrieved = retrieved_from_log(log)
     if not f.exists():  # nothing to parse or repair: no paid call
         return Phase1Result(gaps=[], retrieved=retrieved, parse_ok=False, status="missing")
     text = f.read_text()
     if ARC_DEFAULT_HYPOTHESES.match(text):  # ARC's template, not model output: repairing it would invent gaps
-        tracer.record(8, {"step": "gap_parse"}, {"status": "fallback_used", "n_gaps": 0}, [], 0.0)
+        tracer.record(8, {"topic": topic, "step": "gap_parse"}, {"status": "fallback_used", "n_gaps": 0}, [], 0.0)
         return Phase1Result(gaps=[], retrieved=retrieved, parse_ok=False, status="fallback_used")
     try:
         gaps, dropped = parse_gaps(text)
@@ -381,6 +381,6 @@ def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer) -> Phase1Result
         status = "repaired"
     except GapParseError:
         gaps, dropped, status = [], 0, "parse_failed"  # record zero gaps; never invent
-    tracer.record(8, {"step": "gap_repair"}, {"status": status, "n_gaps": len(gaps)}, [], 0.0)
+    tracer.record(8, {"topic": topic, "step": "gap_repair"}, {"status": status, "n_gaps": len(gaps)}, [], 0.0)
     return Phase1Result(gaps=gaps, retrieved=retrieved, n_dropped=dropped, parse_ok=status == "repaired",
                         status=status)

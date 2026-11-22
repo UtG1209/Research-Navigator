@@ -11,7 +11,8 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel
 
-from navigator.loop.evals import EvalInputMissing
+from navigator.loop.evals import EvalInputMissing, TopicMismatch, check_ids, check_run_topic
+from navigator.loop.trace import load_trace
 from navigator.topics.loader import load_split
 from navigator.types import StageScores
 
@@ -39,24 +40,30 @@ class SuiteResult(BaseModel):
     passed: bool
     failed: list[str]  # case ids
     n_cases: int
-    details: dict[str, str] = {}  # case id -> run_fn detail, or the exception type name only
+    # case id -> run_fn detail or the exception type name. SCORING-SIDE ONLY: never shown to the improver
+    # (a replay may use the judge); improver_view takes no SuiteResult.
+    details_scoring_side: dict[str, str] = {}
 
 
-def add_failures(scores: StageScores, run_dir: Path, suite_dir: Path, *, missed_key_papers: list[str],
+def add_failures(scores: StageScores, run_dir: Path, suite_dir: Path, *, missed_keys: list[str],
                  false_gaps: list[tuple[int, str, str | None]], topic_id: str,
                  generic_gaps: list[str] | None = None) -> list[RegressionCase]:
     """One case per failed check, deduplicated by (topic_id, check, target); returns only the new cases.
-    generic_gaps: texts of gaps flagged not specific (gap_specific cases). Dev topics only."""
+    generic_gaps: texts of gaps flagged not specific (gap_specific cases). Dev topics only, and the run's
+    checkpoint and every trace record must name topic_id (TopicMismatch otherwise)."""
     if topic_id not in load_split().dev:
         raise ValueError(f"regression cases come from dev topics only, not {topic_id!r}")
-    if (missed_key_papers and scores.screening_recall >= 1) or (false_gaps and scores.false_gap_rate == 0):
+    check_ids(missed_keys)
+    if (missed_keys and scores.screening_recall >= 1) or (false_gaps and scores.false_gap_rate == 0):
         raise ValueError("failures passed do not agree with the stage scores")
     run_dir, suite_dir = Path(run_dir), Path(suite_dir)
     ck = run_dir / "checkpoint.json"
     if not ck.exists():
-        raise EvalInputMissing(f"{ck} missing: cannot find the ARC snapshot to copy stage inputs from")
-    snap = run_dir / json.loads(ck.read_text())["snapshot"]
-    wanted = ([("key_paper_kept", k) for k in missed_key_papers] + [("gap_not_already_addressed", t)
+        raise TopicMismatch(f"{ck} missing: the run's topic cannot be verified")
+    ck = json.loads(ck.read_text())
+    check_run_topic(topic_id, load_trace(run_dir), ck.get("topic"))
+    snap = run_dir / ck["snapshot"]
+    wanted = ([("key_paper_kept", k) for k in missed_keys] + [("gap_not_already_addressed", t)
               for _, t, _ in false_gaps] + [("gap_specific", t) for t in generic_gaps or []])
     new = []
     for check, target in wanted:
@@ -83,7 +90,12 @@ def run_suite(suite_dir: Path, run_fn: Callable[[RegressionCase], CaseOutcome]) 
     files = sorted((Path(suite_dir) / "cases").glob("*.json"))
     failed, details = [], {}
     for f in files:
-        case = RegressionCase.model_validate_json(f.read_text())
+        try:
+            case = RegressionCase.model_validate_json(f.read_text())
+        except (OSError, ValueError) as e:  # a corrupt case fails, named by its file; the suite goes on
+            failed.append(f.stem)
+            details[f.stem] = type(e).__name__
+            continue
         try:
             out = run_fn(case)
         except Exception as e:  # type only: the message may carry text the improver must not see
@@ -93,4 +105,4 @@ def run_suite(suite_dir: Path, run_fn: Callable[[RegressionCase], CaseOutcome]) 
         if not out.passed:
             failed.append(case.case_id)
             details[case.case_id] = out.detail
-    return SuiteResult(passed=not failed, failed=failed, n_cases=len(files), details=details)
+    return SuiteResult(passed=not failed, failed=failed, n_cases=len(files), details_scoring_side=details)

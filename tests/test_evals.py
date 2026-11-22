@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from navigator.loop.evals import EvalInputMissing, ViewLeak, eval_run, improver_view, missed_key_papers
+from navigator.loop.evals import EvalInputMissing, TopicMismatch, ViewLeak, eval_run, improver_view, missed_key_papers
+from navigator.loop.regress import SuiteResult
 from navigator.loop.trace import StageTrace
 from navigator.topics.loader import KEY_PAPERS_PATH, KeyPapersNotReviewed, load_key_papers, load_split
 from navigator.types import Gap, StageScores
@@ -13,8 +14,8 @@ from navigator.types import Gap, StageScores
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def st(stage, outputs=None, calls=(), cost=0.0):
-    return StageTrace(stage=stage, inputs={}, outputs=outputs or {"files": []}, tool_calls=list(calls), cost_usd=cost)
+def st(stage, outputs=None, calls=(), cost=0.0, topic="ML01"):
+    return StageTrace(stage=stage, inputs={"topic": topic}, outputs=outputs or {"files": []}, tool_calls=list(calls), cost_usd=cost)
 
 
 SHORTLIST = [
@@ -26,11 +27,11 @@ SHORTLIST = [
 ]
 
 
-def trace(shortlist=SHORTLIST):
-    return [st(4, calls=[{"kind": "search", "cost_usd": 0.0}]),
+def trace(shortlist=SHORTLIST, topic="ML01"):
+    return [st(4, calls=[{"kind": "search", "cost_usd": 0.0}], topic=topic),
             st(5, {"files": ["shortlist.jsonl"], "shortlist": shortlist},
-               calls=[{"kind": "llm", "cost_usd": 0.0123}], cost=0.0123),
-            st(8, calls=[{"kind": "llm", "cost_usd": 0.02}], cost=0.02)]
+               calls=[{"kind": "llm", "cost_usd": 0.0123}], cost=0.0123, topic=topic),
+            st(8, calls=[{"kind": "llm", "cost_usd": 0.02}], cost=0.02, topic=topic)]
 
 
 GAPS = [Gap(text="gap one", rank=1), Gap(text="gap two", rank=2)]
@@ -70,8 +71,8 @@ def scores(**kw):
 
 
 def view(**kw):
-    return improver_view(kw.pop("s", scores()), trace(), topic_id=kw.pop("topic_id", "ML01"),
-                         missed_key_papers=kw.pop("missed", ["arxiv:9999.00001"]),
+    return improver_view(kw.pop("s", scores()), kw.pop("trace", trace()), topic_id=kw.pop("topic_id", "ML01"),
+                         missed_keys=kw.pop("missed", ["arxiv:9999.00001"]),
                          false_gaps=kw.pop("false_gaps", [(1, "gap one", None)]), **kw)
 
 
@@ -91,7 +92,7 @@ def test_improver_view_refuses_test_and_dry_topics():
     sp = load_split()
     for t in [sp.test[0], sp.dry[0], "NOPE"]:
         with pytest.raises(ViewLeak):
-            view(topic_id=t)
+            view(topic_id=t, trace=trace(topic=t))
 
 
 def test_improver_view_includes_missed_key_papers_and_false_gaps():
@@ -135,4 +136,83 @@ def test_key_papers_not_reviewed_raises(tmp_path):
 
 def test_key_papers_proposed_allowed_with_flag():
     keys = load_key_papers("ML01", allow_proposed=True)
-    assert len(keys) == 10 and all(re.match(r"(doi|arxiv):", k) for k in keys)
+    assert len(keys) == 10 and all(re.match(r"(doi|arxiv):", k["key"]) and k["title"] for k in keys)
+
+
+# ---- review fixes I1, I2, I3, M1, M2, M7 ----
+
+def test_improver_view_refuses_trace_from_other_topic():
+    with pytest.raises(TopicMismatch):
+        view(trace=trace(topic="ML04"))
+    assert "ML01" in view(trace=trace(topic="Dropout regularization for neural networks"))  # area resolves to id
+    for bad in [trace()[:2] + [st(8, topic=None)], [], trace(topic="not a topic")]:
+        with pytest.raises(TopicMismatch):
+            view(trace=bad)
+
+
+def test_topic_mismatch_with_test_topic_run_data_refused():
+    with pytest.raises(TopicMismatch):
+        view(trace=trace(topic=load_split().test[0]))
+
+
+def kp(**kw):
+    return {"key": kw.get("key", "doi:10.1/journal"), "doi": kw.get("doi"), "arxiv_id": kw.get("arxiv_id"),
+            "title": kw.get("title", "Unrelated Title")}
+
+
+def test_key_paper_kept_when_only_arxiv_id_matches():
+    k = kp(doi="10.1/journal", arxiv_id="1409.2329v3")
+    assert missed_key_papers(trace(), [k]) == []
+
+
+def test_key_paper_kept_when_only_doi_matches():
+    k = kp(key="arxiv:0000.00000", doi="https://doi.org/10.5555/X1", arxiv_id="0000.00000")
+    assert missed_key_papers(trace(), [k]) == []
+
+
+def test_key_paper_kept_by_normalised_title_fallback():
+    k = kp(doi="10.1/none", title="batch   normalization!")
+    assert missed_key_papers(trace(), [k]) == []
+
+
+def test_key_paper_missing_when_no_key_matches():
+    k = kp(doi="10.1/none", arxiv_id="0000.00000")
+    assert missed_key_papers(trace(), [k]) == ["doi:10.1/journal"]
+    assert eval_run(trace(), GAPS, [k, "arxiv:1409.2329"], [False, False]).screening_recall == 0.5
+
+
+def test_view_refuses_score_like_text_in_gap_text():
+    for text in ["gap scored 9", "gap score USD 9.50", "see doi:0.87"]:
+        with pytest.raises(ViewLeak):
+            view(false_gaps=[(1, text, None)])
+
+
+def test_view_refuses_decimal_in_title_but_allows_version_like_ids_in_missed_keys():
+    with pytest.raises(ViewLeak):
+        view(false_gaps=[(1, "gap", "Title 0.87")])
+    v = view(missed=["arxiv:1502.03167v2", "doi:10.1145/3065386"])
+    assert "arxiv:1502.03167v2" in v and "doi:10.1145/3065386" in v
+
+
+def test_missed_keys_must_be_ids():
+    for bad in ["doi:0.87", "score 9", "Batch Normalization", "arxiv:", "doi:10.1/x judge"]:
+        with pytest.raises(ValueError):
+            view(missed=[bad])
+
+
+def test_generated_cost_lines_still_allowed():
+    v = view(missed=[], false_gaps=[])
+    assert "stage 5: tool calls 1, cost USD 0.0123" in v and "stage 8: tool calls 1, cost USD 0.0200" in v
+
+
+def test_false_gaps_printed_in_rank_order():
+    v = view(false_gaps=[(3, "gap c", None), (1, "gap a", None), (2, "gap b", None)])  # caller order: confidence
+    assert v.index("gap 1: gap a") < v.index("gap 2: gap b") < v.index("gap 3: gap c")
+
+
+def test_improver_view_refuses_suite_result():
+    sr = SuiteResult(passed=False, failed=["x"], n_cases=1, details_scoring_side={"x": "judge said 9.5"})
+    with pytest.raises(TypeError):
+        improver_view(sr, trace(), topic_id="ML01")
+    with pytest.raises(TypeError):
+        improver_view(scores(), trace(), topic_id="ML01", suite=sr)

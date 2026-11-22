@@ -62,10 +62,11 @@ def assert_topics_frozen() -> None:
         raise TopicsChanged(f"{TOPICS_PATH} differs from the sha256 in {TOPICS_LOCK_PATH}")
 
 
-def load_key_papers(topic_id: str, allow_proposed: bool = False, path: Path = KEY_PAPERS_PATH) -> list[str]:
-    """Identity keys (doi:... or arxiv:...) of a dev topic's landmark pre-T papers.
+def load_key_papers(topic_id: str, allow_proposed: bool = False, path: Path = KEY_PAPERS_PATH) -> list[dict]:
+    """Entries (key, doi, arxiv_id, title, ...) of a dev topic's landmark pre-T papers; a paper counts as kept
+    if any of its ids matches (navigator.loop.evals.missed_key_papers).
     Refuses an unreviewed (script-proposed) list unless allow_proposed (tests, dev dry runs)."""
     d = json.loads(path.read_text())
     if d.get("status") != "reviewed" and not allow_proposed:
         raise KeyPapersNotReviewed(f"{path} has status {d.get('status')!r}; the team must review it first")
-    return [p["key"] for p in d["topics"][topic_id]["papers"]]
+    return d["topics"][topic_id]["papers"]

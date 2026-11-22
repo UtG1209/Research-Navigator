@@ -182,6 +182,7 @@ def test_gap_parser_retries_once_then_zero_gaps(tmp_path):
     assert r.gaps == [] and r.parse_ok is False
     assert len(t.calls) == 1  # exactly one repair call, never a second
     assert "some prose gap" in t.calls[0][1]
+    assert all(x.inputs["topic"] == "graph neural nets" for x in load_trace(tmp_path / "run"))  # repair record too
 
 
 def test_gap_parser_repair_success_is_used(tmp_path):
@@ -253,6 +254,7 @@ def test_stage_traces_written(tmp_path):
     assert [c["kind"] for c in tr[2].tool_calls] == ["llm"] and tr[2].cost_usd > 0
     assert tr[4].tool_calls[0]["kind"] == "search" and tr[4].tool_calls[0]["ids"] == ["p1", "p2", "p3"]
     assert "candidates.jsonl" in tr[4].outputs["files"]
+    assert all(x.inputs["topic"] == "graph neural nets" for x in load_trace(tmp_path / "run"))  # evals check it
     assert tr[5].outputs["shortlist"] == [{"paper_id": "p2", "title": "T2", "doi": "10.1/x", "arxiv_id": None}]
     assert len(t.calls) == 1
 
@@ -530,6 +532,7 @@ def test_arc_default_hypotheses_yield_zero_gaps_and_no_repair_call(tmp_path):
     r = run(StubArc(hyps=default), tmp_path, agent=agent)
     assert r.gaps == [] and r.status == "fallback_used" and r.parse_ok is False
     assert t.calls == []
+    assert all(x.inputs["topic"] == "graph neural nets" for x in load_trace(tmp_path / "run"))
 
 
 def test_missing_hypotheses_file_makes_no_repair_call(tmp_path):
