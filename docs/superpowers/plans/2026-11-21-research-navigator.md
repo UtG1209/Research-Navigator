@@ -98,6 +98,10 @@
 
 - [ ] **Step 1:** Tests `test_snapshot_A_has_no_lessons`, `test_snapshot_B_copies_dev_seed_not_other_runs`, `test_two_snapshots_do_not_share_files`, `test_condition_A_config_equals_ARC_defaults_except_llm_and_search` (diff against ARC's example config), `test_container_blocks_arbitrary_host` (integration, skipped without Docker, real in CI/local). **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS. **Step 5:** Commit `feat: run isolation`.
 
+### Task 6a (inserted by controller ruling, 2026-11-21): LLM shim, free-tier limiter, tracer resume fix
+
+Split from Task 6 because Task 6 absorbed deferrals from Tasks 3 and 5 and decision D21. Brief: see the SDD workspace task-6a-brief.md; summary: host-side OpenAI-compatible shim that enforces the model id and holds the keys (the ARC container has no LLM keys and no route to LLM hosts), a sliding-window token and request rate limiter for free tiers, and a Tracer fix so a resumed run never glues onto a truncated line. Task 6 below becomes Task 6b and depends on 6a.
+
 ### Task 6: ARC runner for stages 1-8
 
 **Files:** Create `navigator/systems/arc_runner.py`, `navigator/config/{A,B,C}.yaml`, `patches/arc-date-filter.patch` (if needed per Task 1); Test `tests/test_arc_runner.py`
