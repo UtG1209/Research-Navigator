@@ -57,3 +57,145 @@ class ExperimentDeps(Protocol):
 
 def _sha(p: Path) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+class RealExperimentDeps:
+    """Real wiring. Heavy imports happen in build and in the methods, so tests of the runner never load them.
+    run_phase1 / run_S are injectable for tests (default: the real runner and S)."""
+
+    def __init__(self, cfg: Config, runs_dir: Path, *, agent, judge_llm: LLM, past_search, future_pool,
+                 embedder=None, run_phase1=None, run_S=None):
+        self.cfg, self.runs_dir, self.out = cfg, Path(runs_dir), Path(runs_dir) / "test_eval"
+        self.agent, self.judge_llm, self.past, self.future, self.embedder = (agent, judge_llm, past_search,
+                                                                             future_pool, embedder)
+        self.spend = agent.tracker
+        if run_phase1 is None:
+            from navigator.systems.arc_runner import run_phase1
+        if run_S is None:
+            from navigator.systems.single_prompt import run_S
+        self._run_phase1, self._run_S = run_phase1, run_S
+
+    @classmethod
+    def build(cls, cfg: Config, runs_dir: Path) -> "RealExperimentDeps":
+        from navigator.scoring.future_pool import FuturePool
+        from navigator.search.cache import SearchCache
+        from navigator.search.sources import ArxivSource, OpenAlexSource, SemanticScholarSource
+        from navigator.search.timesplit import PastSearch
+        from navigator.systems.factory import ROOT, get_agent
+        agent = get_agent(cfg)
+        # the judge shares the agent's SpendTracker, so the caps cover every USD the experiment spends
+        judge = LLM(cfg.judge, tracker=agent.tracker, cache_dir=ROOT / "cache" / "llm")
+        sources = [ArxivSource(), OpenAlexSource(), SemanticScholarSource()]
+        cache = SearchCache(ROOT / "cache" / "search.sqlite")
+        return cls(cfg, runs_dir, agent=agent, judge_llm=judge, past_search=PastSearch(sources, cfg.T, cache),
+                   future_pool=FuturePool(sources, cfg.T, cfg.scoring_date, cache))
+
+    # ---- protocol and preconditions ----
+
+    def protocol(self) -> dict:
+        from navigator.config.loader import scientific_config_hash
+        from navigator.isolation import snapshot
+        from navigator.scoring.freeze import JUDGE_PY
+        from navigator.scoring.judge import PROMPT_PATH
+        from navigator.systems.arc_runner import BASE_PROMPTS
+        from navigator.systems.factory import ROOT
+        lessons = hashlib.sha256()
+        for f in sorted(snapshot.DEV_SEED.glob("*.jsonl")):
+            lessons.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
+        return {"base_yaml_scientific_sha256": scientific_config_hash((ROOT / "navigator/config/base.yaml").read_text()),
+                "a_yaml_sha256": _sha(ROOT / "navigator/config/A.yaml"),
+                "b_yaml_sha256": _sha(ROOT / "navigator/config/B.yaml"),
+                "judge_prompt_sha256": _sha(PROMPT_PATH), "judge_py_sha256": _sha(JUDGE_PY),
+                "s_prompt_sha256": _sha(ROOT / "navigator/systems/prompts/single_prompt.txt"),
+                "arc_base_prompts_sha256": _sha(BASE_PROMPTS), "lessons_sha256": lessons.hexdigest()}
+
+    def judge_frozen(self) -> None:
+        from navigator.scoring.freeze import assert_frozen_matches, load_frozen
+        from navigator.scoring.judge import PROMPT_PATH
+        rec = load_frozen()
+        assert_frozen_matches(PROMPT_PATH, rec["mode"], threshold=rec["threshold"], model=self.judge_llm.spec.model,
+                              provider=self.judge_llm.spec.provider)
+
+    def guards(self) -> None:
+        from navigator.guards import require_guards
+        require_guards(self.past, self.agent.llm, self.cfg)
+
+    # ---- systems ----
+
+    def arc_dir(self, system: str, topic_id: str, seed: int) -> Path:
+        return self.out / "arc" / system / topic_id / f"seed{seed}"
+
+    def phase1_kwargs(self, system: str, state: FrozenState) -> dict:
+        """run_phase1 keyword arguments. A and B: identical (B's lessons come from its snapshot). C: B's plus the
+        frozen state's override files and C.yaml, read as data from the loop's states dir."""
+        kw = {"cfg": self.cfg, "agent": self.agent, "allow_empty_lessons": False}
+        if system == "C":
+            kw.update(overrides_dir=state.overrides_dir, config_path=state.config_path,
+                      states_dir=self.runs_dir / "states")
+        return kw
+
+    def _a_result(self, topic_id: str, seed: int):
+        from navigator.types import Phase1Result
+        f = self.arc_dir("A", topic_id, seed) / "result.json"
+        if not f.exists():
+            raise MissingInput(f"{f} missing: A must finish (topic, seed) before S or the pool use it")
+        return Phase1Result.model_validate_json(f.read_text())
+
+    def run_system(self, system: str, topic_id: str, area: str, seed: int, state: FrozenState) -> SystemOutput:
+        if system == "S":
+            return self._run_s(topic_id, area, seed)
+        if system not in ("A", "B", "C"):
+            raise ValueError(f"unknown system {system!r}")
+        from navigator.loop.trace import load_trace
+        rd = self.arc_dir(system, topic_id, seed)
+        res = self._run_phase1(system, area, seed, rd, **self.phase1_kwargs(system, state))
+        tokens = sum(c.get("input_tokens", 0) + c.get("output_tokens", 0) for st in load_trace(rd)
+                     for c in st.tool_calls if c.get("kind") == "llm")
+        return SystemOutput(gaps=res.gaps, retrieved_ids=[p.id for p in res.retrieved], n_dropped=res.n_dropped,
+                            parse_ok=res.parse_ok, status=res.status, tokens=tokens)
+
+    def _run_s(self, topic_id: str, area: str, seed: int) -> SystemOutput:
+        from navigator.systems.arc_runner import GapParseError
+        papers = self._a_result(topic_id, seed).retrieved  # A's retrieved papers, same topic and seed
+        llm, tok = self.agent.llm, [0]
+        old = llm.on_call
+
+        def count(tag, comp, cached):
+            tok[0] += 0 if cached else comp.input_tokens + comp.output_tokens
+            if old:
+                old(tag, comp, cached)
+        llm.on_call = count
+        try:
+            gaps, ok, status = self._run_S(area, papers, llm, cfg=self.cfg, seed=seed), True, "ok"
+        except GapParseError:
+            gaps, ok, status = [], False, "parse_failed"  # record zero gaps; never invent
+        finally:
+            llm.on_call = old
+        return SystemOutput(gaps=gaps, retrieved_ids=[p.id for p in papers], n_dropped=None, parse_ok=ok,
+                            status=status, tokens=tok[0])
+
+    # ---- scoring side ----
+
+    def build_pool(self, topic_id: str) -> list[Paper]:
+        """FuturePool.build over the topic area plus the 10 most frequent key terms of A's pre-T retrieved papers,
+        all seeds (seed order, first copy of an id kept); window T..scoring_date, cap 500 (FuturePool)."""
+        from navigator.search.timesplit import key_terms
+        from navigator.topics.loader import topic_area
+        papers: dict[str, Paper] = {}
+        for k in range(self.cfg.seeds):
+            for p in self._a_result(topic_id, k).retrieved:
+                papers.setdefault(p.id, p)
+        return self.future.build(topic_area(topic_id), key_terms(list(papers.values())))
+
+    def score(self, topic_id: str, gaps: list[Gap], pools: dict[str, list[Paper]]) -> Scores:
+        """score_system, false_gap_rate and specificity, all with the FROZEN judge contract, threshold and mode
+        (require_frozen=True, no threshold or mode passed). Specificity compares against the other test topics."""
+        from navigator.scoring import metrics
+        sc = metrics.score_system({topic_id: gaps}, {topic_id: pools[topic_id]}, self.judge_llm,
+                                  embedder=self.embedder, require_frozen=True)[topic_id]
+        if sc.excluded:
+            return sc
+        fg = metrics.false_gap_rate(gaps, self.past, self.judge_llm, embedder=self.embedder, require_frozen=True)
+        sp = metrics.specificity(gaps, {t: p for t, p in pools.items() if t != topic_id}, self.judge_llm,
+                                 own_topic=topic_id, embedder=self.embedder, require_frozen=True)
+        return sc.model_copy(update={"false_gap_rate": fg, "specificity": sp})

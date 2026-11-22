@@ -110,7 +110,9 @@ def env(tmp_path, monkeypatch):
     ov.mkdir()
     (ov / "synthesis.md").write_text("Prefer specific gaps.\n")
     cp = tmp_path / "C.yaml"
-    cp.write_text((ROOT / "navigator/config/C.yaml").read_text())
+    # the frozen C.yaml differs from B.yaml in one allowlisted value, so the C-vs-B diff test has something to find
+    cp.write_text((ROOT / "navigator/config/C.yaml").read_text().replace("quality_threshold: 4.0",
+                                                                         "quality_threshold: 4.5"))
     write_state(runs, 0, ov, cp, {"mean_match": 5.0}, SPLIT.dev)
     write_frozen_round(runs, load_states(runs), {})
     fj = tmp_path / "frozen.json"
@@ -277,3 +279,334 @@ def test_refuses_systems_without_a_and_wrong_seeds(env):
         run(FakeDeps(), env, systems=("S", "B"))
     with pytest.raises(ValueError):
         run(FakeDeps(), env, seeds=2)
+
+
+# ---------------- the runner (core, FakeDeps) ----------------
+
+N_UNITS = 4 * 10 * 3  # systems x test topics x seeds
+
+
+def _units(calls):
+    return [c for c in calls if c[0] == "run"]
+
+
+def test_full_run_writes_every_unit_and_done(env):
+    deps = FakeDeps()
+    res = run(deps, env)
+    out = env / "test_eval"
+    assert res.done is not None and res.stop_reason is None and res.units_run == N_UNITS
+    assert len(_units(deps.calls)) == N_UNITS
+    for sub in ("gaps", "scores"):
+        assert len(list((out / sub).rglob("seed*.json"))) == N_UNITS, sub
+    assert len(list((out / "pools").glob("*.json"))) == 10 and len(list((out / "nulls").glob("*.json"))) == 10
+    done = json.loads((out / "DONE.json").read_text())
+    assert done["protocol_hash"] and done["counts"]["gap_units"] == N_UNITS and done["excluded_topics"] == []
+    assert done["started"] and done["finished"] and done["pool_sizes"] == {t: 25 for t in SPLIT.test}
+    with pytest.raises(ex.TestEvalAlreadyRun):
+        run(FakeDeps(), env)
+
+
+def test_incomplete_run_resumes_without_respending_finished_units(env):
+    deps = FakeDeps(fail_on_call=7)
+    with pytest.raises(RuntimeError, match="crash"):
+        run(deps, env)
+    first = _units(deps.calls)
+    assert len(first) == 7 and not (env / "test_eval" / "DONE.json").exists()
+    deps2 = FakeDeps()
+    deps2.retrieved = dict(deps.retrieved)  # A's retrieved papers live on disk in the real deps
+    res = run(deps2, env)
+    second = _units(deps2.calls)
+    assert not set(first) & set(second), "a finished unit was run again"
+    assert len(first) + len(second) == N_UNITS and res.done is not None
+
+
+def test_a_runs_before_s_and_s_reads_a_retrieved_same_seed(env):
+    deps = FakeDeps()
+    run(deps, env)
+    seq = _units(deps.calls)
+    for t in SPLIT.test:
+        for k in range(3):
+            assert seq.index(("run", "A", t, k)) < seq.index(("run", "S", t, k))
+            a = json.loads((env / f"test_eval/gaps/A/{t}/seed{k}.json").read_text())
+            s = json.loads((env / f"test_eval/gaps/S/{t}/seed{k}.json").read_text())
+            assert s["retrieved_ids"] == a["retrieved_ids"] and a["retrieved_ids"][0].endswith(f"-{k}-0")
+    assert [c for c in deps.calls if c[0] == "pool"] == [("pool", t) for t in SPLIT.test]
+    first_score = next(i for i, c in enumerate(deps.calls) if c[0] == "score")
+    assert first_score > max(i for i, c in enumerate(deps.calls) if c[0] in ("run", "pool"))
+
+
+def test_experiment_agent_receives_area_only(env):
+    deps = FakeDeps()
+    run(deps, env)
+    assert {a for _, a in deps.areas} == {topic_area(t) for t in SPLIT.test}
+    assert all(area == topic_area(t) and area != t for t, area in deps.areas)
+
+
+def test_pool_under_20_topic_excluded_no_judge_calls(env):
+    small = SPLIT.test[3]
+    deps = FakeDeps(pool_sizes={small: 19})
+    res = run(deps, env)
+    assert not [c for c in deps.calls if c[0] == "score" and c[1] == small], "an excluded topic got judge calls"
+    assert deps.judge_transport.calls == len([c for c in deps.calls if c[0] == "score"])
+    sc = json.loads((env / f"test_eval/scores/C/{small}/seed0.json").read_text())["scores"]
+    assert sc["excluded"] is True and sc["mean_match"] is None and "19" in sc["excluded_reason"]
+    assert json.loads((env / f"test_eval/nulls/{small}.json").read_text())["restate_topic"]["excluded"] is True
+    assert res.done["excluded_topics"] == [small] and res.done["pool_sizes"][small] == 19
+
+
+def test_nulls_scored_per_topic(env):
+    deps = FakeDeps()
+    run(deps, env)
+    topics = list(SPLIT.test)
+    for i, t in enumerate(topics):
+        rec = json.loads((env / f"test_eval/nulls/{t}.json").read_text())
+        other = topics[(i + 1) % len(topics)]
+        assert rec["other_topic_source"] == {"topic": other, "system": "A", "seed": 0}
+        assert rec["other_topic"]["mean_match"] == 5.0 and rec["restate_topic"]["n_gaps"] == 1
+    # every topic: 12 system units plus the two null lists, all scored against the topic's own pool
+    per_topic = [c for c in deps.calls if c[0] == "score" and c[1] == topics[0]]
+    assert len(per_topic) == 4 * 3 + 2 and per_topic[-1] == ("score", topics[0], 1)
+
+
+def test_budget_stop_resumable_never_writes_done(env):
+    deps = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=5, total_usd=5), unit_cost=1.0)
+    res = run(deps, env)
+    out = env / "test_eval"
+    assert res.stop_reason == "budget" and res.stop_scope == "total" and res.done is None
+    assert not (out / "DONE.json").exists() and len(_units(deps.calls)) == 5
+    assert json.loads((out / "spend.json").read_text())["total_usd"] == 5
+    deps2 = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=500, total_usd=500), unit_cost=1.0)
+    deps2.retrieved = dict(deps.retrieved)
+    res2 = run(deps2, env)
+    assert res2.done is not None and len(_units(deps2.calls)) == N_UNITS - 5
+    assert deps2.spend.total == pytest.approx(N_UNITS + deps2.judge_llm.spent)  # the restored total carried across invocations
+
+
+def test_unit_files_have_provenance_and_no_keys(env, monkeypatch):
+    for k in ("GROQ_API_KEY", "ANTHROPIC_API_KEY", "SEMANTIC_SCHOLAR_API_KEY"):
+        monkeypatch.setenv(k, f"sk-{k}-SECRETVALUE")
+    run(FakeDeps(), env)
+    out = env / "test_eval"
+    for f in [*(out / "gaps").rglob("*.json"), *(out / "scores").rglob("*.json"), *(out / "nulls").glob("*.json")]:
+        rec = json.loads(f.read_text())
+        prov = rec["provenance"]
+        for k in ("agent_model", "judge_model", "prompts", "protocol_hash", "started", "ended", "tokens",
+                  "cost_usd"):
+            assert k in prov, (f, k)
+        assert prov["agent_model"] == f"{CFG.agent.provider}/{CFG.agent.model}"
+        assert prov["judge_model"] == f"{CFG.judge.provider}/{CFG.judge.model}"
+        assert prov["prompts"] == {"judge_prompt_sha256": "j"}
+        if "seed" in rec:
+            assert {rec["system"], rec["topic"], rec["seed"]} and prov["system"] == rec["system"]
+    for f in out.rglob("*"):
+        if f.is_file():
+            text = f.read_text()
+            assert "SECRETVALUE" not in text and "api_key" not in text.lower(), f
+
+
+def test_all_unit_writes_atomic(env, monkeypatch):
+    from navigator.loop import state
+    written = []
+    real = state.atomic_write_text
+
+    def spy(path, text):
+        written.append(Path(path))
+        real(path, text)
+    monkeypatch.setattr(state, "atomic_write_text", spy)
+    monkeypatch.setattr(ex, "atomic_write_text", spy)
+    run(FakeDeps(), env)
+    out = env / "test_eval"
+    files = {f for f in out.rglob("*") if f.is_file()}
+    assert files - set(written) == {out / "DONE.json"}  # DONE.json: exclusive link, never a replace
+    assert not [f for f in files if f.name.endswith(".tmp")]
+
+
+# ---------------- the real wiring (RealExperimentDeps with fake runners) ----------------
+
+class FakeRunners:
+    def __init__(self):
+        self.phase1, self.s = [], []
+
+    def run_phase1(self, system, topic, seed, run_dir, **kw):
+        from navigator.loop.trace import StageTrace
+        from navigator.types import Phase1Result
+        self.phase1.append((system, topic, seed, Path(run_dir), kw))
+        res = Phase1Result(gaps=[Gap(text=f"{system} gap", rank=1)], n_dropped=1,
+                           retrieved=[Paper(id=f"{system}-{seed}-{i}", title=f"deep nets {i}", abstract="graph nets",
+                                            published="2024-01-01", source="arxiv") for i in range(2)])
+        Path(run_dir).mkdir(parents=True, exist_ok=True)
+        (Path(run_dir) / "result.json").write_text(res.model_dump_json())
+        rec = StageTrace(stage=1, inputs={}, outputs={}, cost_usd=0.0,
+                         tool_calls=[{"kind": "llm", "input_tokens": 5, "output_tokens": 7, "cost_usd": 0.0}])
+        (Path(run_dir) / "trace.jsonl").write_text(rec.model_dump_json() + "\n")
+        return res
+
+    def run_S(self, topic, papers, llm, *, cfg=None, seed=None, **kw):
+        self.s.append((topic, [p.id for p in papers], llm, cfg, seed))
+        return [Gap(text="s gap", rank=1)]
+
+
+class FakePool:
+    def __init__(self):
+        self.calls = []
+
+    def build(self, topic, key_terms):
+        self.calls.append((topic, key_terms))
+        return []
+
+
+@pytest.fixture
+def real(env):
+    from navigator.experiment_deps import RealExperimentDeps
+    from navigator.systems.factory import Agent
+    tr = SpendTracker(CFG.budgets)
+    agent = Agent(LLM(CFG.agent, tracker=tr, transport=JudgeTransport()), None, tr)
+    judge = LLM(CFG.judge, tracker=tr, transport=JudgeTransport())
+    fr = FakeRunners()
+    deps = RealExperimentDeps(CFG, env, agent=agent, judge_llm=judge, past_search=object(), future_pool=FakePool(),
+                              run_phase1=fr.run_phase1, run_S=fr.run_S)
+    return deps, fr, ex.load_frozen_state(env)
+
+
+def test_real_s_reads_a_retrieved_same_seed_and_refuses_before_a(real):
+    deps, fr, state = real
+    t = SPLIT.test[0]
+    with pytest.raises(ex.MissingInput):
+        deps.run_system("S", t, topic_area(t), 1, state)
+    deps.run_system("A", t, topic_area(t), 0, state)
+    deps.run_system("A", t, topic_area(t), 1, state)
+    out = deps.run_system("S", t, topic_area(t), 1, state)
+    assert fr.s[-1][1] == ["A-1-0", "A-1-1"] and out.retrieved_ids == ["A-1-0", "A-1-1"]
+    assert fr.s[-1][4] == 1 and out.n_dropped is None
+
+
+def test_real_agent_receives_area_only(real):
+    deps, fr, state = real
+    t = SPLIT.test[0]
+    for s in ("A", "S", "B", "C"):
+        deps.run_system(s, t, topic_area(t), 0, state)
+    assert [c[1] for c in fr.phase1] == [topic_area(t)] * 3 and fr.s[0][0] == topic_area(t)
+    for c in fr.phase1:
+        assert t not in json.dumps({k: str(v) for k, v in c[4].items() if k not in ("config_path", "states_dir",
+                                                                                     "overrides_dir")})
+    assert fr.phase1[0][3] == deps.out / "arc" / "A" / t / "seed0"
+
+
+def test_systems_use_same_agent_model_and_budget(real):
+    deps, fr, state = real
+    t = SPLIT.test[0]
+    for s in ("A", "S", "B", "C"):
+        deps.run_system(s, t, topic_area(t), 0, state)
+    agents = {id(c[4]["agent"]) for c in fr.phase1}
+    cfgs = [c[4]["cfg"] for c in fr.phase1] + [fr.s[0][3]]
+    assert agents == {id(deps.agent)} and fr.s[0][2] is deps.agent.llm
+    assert all(c is deps.cfg for c in cfgs) and all(c[4]["allow_empty_lessons"] is False for c in fr.phase1)
+    assert deps.judge_llm.tracker is deps.agent.tracker is deps.spend  # one tracker: one per-run and total cap
+
+
+def _flat(d, pre=""):
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict) and v:
+            out.update(_flat(v, f"{pre}{k}."))
+        else:
+            out[f"{pre}{k}"] = v
+    return out
+
+
+def _effective(deps, system, state, tmp):
+    import yaml
+    from navigator.systems.arc_runner import prepare_arc_config
+    kw = deps.phase1_kwargs(system, state)
+    snap = _snapshot.snapshot_for(system, "graph learning", 0, tmp / system)
+    prepare_arc_config(system, snap, kw.get("overrides_dir"), kw.get("config_path"))
+    cfg = _flat(yaml.safe_load((snap / "arc_config.yaml").read_text()))
+    evo = {p.name: p.read_text().count("\n") for p in (snap / "evolution").glob("*")}
+    extra = {p.name: p.read_text() for p in (snap / "prompts" / "extra").glob("*")} if (snap / "prompts/extra").exists() else {}
+    return kw, cfg, evo, extra
+
+
+def test_b_differs_from_a_only_by_lessons(real, tmp_path):
+    deps, _, state = real
+    kwa, a, evo_a, ex_a = _effective(deps, "A", state, tmp_path)
+    kwb, b, evo_b, ex_b = _effective(deps, "B", state, tmp_path)
+    assert kwa == kwb and a == b and ex_a == ex_b == {}
+    assert evo_a == {} and evo_b == {"lessons.jsonl": 1}
+
+
+def test_c_differs_from_b_only_by_frozen_state_files(real, tmp_path):
+    deps, _, state = real
+    kwb, b, evo_b, _ = _effective(deps, "B", state, tmp_path)
+    kwc, c, evo_c, extra = _effective(deps, "C", state, tmp_path)
+    assert {k for k in kwb.keys() | kwc.keys() if kwb.get(k) != kwc.get(k)} == {"overrides_dir", "config_path",
+                                                                                "states_dir"}
+    assert kwc["overrides_dir"] == state.overrides_dir and kwc["config_path"] == state.config_path
+    # B has no extra prompts (a leaf {}); C has exactly the frozen state's override file
+    assert {k for k in b.keys() | c.keys() if b.get(k) != c.get(k)} == {
+        "research.quality_threshold", "prompts.extra_prompts", "prompts.extra_prompts.synthesis"}
+    assert b["prompts.extra_prompts"] == {} and "prompts.extra_prompts" not in c
+    assert c["prompts.extra_prompts.synthesis"] == "/work/prompts/extra/synthesis.md"
+    assert c["research.quality_threshold"] == 4.5 and b["research.quality_threshold"] == 4.0
+    assert extra == {"synthesis.md": "Prefer specific gaps.\n"} and evo_c == evo_b
+
+
+def test_real_pool_uses_a_retrieved_key_terms_all_seeds(real):
+    deps, fr, state = real
+    t = SPLIT.test[0]
+    with pytest.raises(ex.MissingInput):
+        deps.build_pool(t)
+    for k in range(3):
+        deps.run_system("A", t, topic_area(t), k, state)
+    deps.build_pool(t)
+    topic, terms = deps.future.calls[-1]
+    assert topic == topic_area(t) and "graph" in terms and "deep" in terms
+
+
+def test_real_tokens_from_arc_trace(real):
+    deps, _, state = real
+    t = SPLIT.test[0]
+    assert deps.run_system("B", t, topic_area(t), 0, state).tokens == 12
+
+
+def test_scoring_uses_frozen_threshold_and_mode(real, monkeypatch):
+    from navigator.scoring import metrics
+    deps, _, _ = real
+    seen = []
+
+    def rec(name, value):
+        def fn(*a, **kw):
+            seen.append((name, kw))
+            return value(*a) if callable(value) else value
+        return fn
+    t = SPLIT.test[0]
+    monkeypatch.setattr(metrics, "score_system", rec("score_system", lambda g, p, llm: {t: Scores(n_gaps=1, n_failed=0,
+                                                                                                 mean_match=3.0)}))
+    monkeypatch.setattr(metrics, "false_gap_rate", rec("false_gap_rate", 0.25))
+    monkeypatch.setattr(metrics, "specificity", rec("specificity", 0.75))
+    pools = {t: [], SPLIT.test[1]: []}
+    sc = deps.score(t, [Gap(text="g", rank=1)], pools)
+    assert sc.mean_match == 3.0 and sc.false_gap_rate == 0.25 and sc.specificity == 0.75
+    assert [n for n, _ in seen] == ["score_system", "false_gap_rate", "specificity"]
+    for _, kw in seen:
+        assert kw["require_frozen"] is True and kw.get("threshold") is None and kw.get("mode") is None
+    assert seen[2][1]["own_topic"] == t
+
+
+def test_scoring_refuses_without_frozen_judge(real):
+    deps, _, _ = real
+    freeze.FROZEN_PATH.unlink()
+    t = SPLIT.test[0]
+    pool = [Paper(id=f"p{i}", title="t", abstract="a", published="2025-09-01", source="arxiv") for i in range(25)]
+    with pytest.raises(freeze.JudgeNotFrozen):
+        deps.score(t, [Gap(text="a real gap", rank=1)], {t: pool})
+    assert deps.judge_llm.spent == 0
+
+
+def test_real_protocol_hashes_the_inputs(real):
+    deps, _, _ = real
+    p1 = deps.protocol()
+    for k in ("base_yaml_scientific_sha256", "a_yaml_sha256", "b_yaml_sha256", "judge_prompt_sha256",
+              "judge_py_sha256", "s_prompt_sha256", "arc_base_prompts_sha256", "lessons_sha256"):
+        assert len(p1[k]) == 64, k
+    (_snapshot.DEV_SEED / "more.jsonl").write_text("{}\n")
+    assert deps.protocol()["lessons_sha256"] != p1["lessons_sha256"]
