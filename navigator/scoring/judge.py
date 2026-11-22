@@ -65,9 +65,15 @@ def clean(text: str) -> str:
     return text.replace("<", " ").replace(">", " ").strip()
 
 
+def clip_gap(text: str) -> str:
+    """The gap text the judge sees, before cleaning: stripped, first GAP_CHARS characters."""
+    return text.strip()[:GAP_CHARS]
+
+
 def has_content(text: str) -> bool:
-    """False for a gap that is blank or only tags (e.g. "<gap></gap>"). Decides sending only; never builds prompt text."""
-    prev = None
+    """False for a gap that is blank or only tags (e.g. "<gap></gap>") within the clipped text the judge sees.
+    Decides sending only; never builds prompt text. Clipping first bounds the quadratic loop to GAP_CHARS."""
+    text, prev = clip_gap(text), None
     while prev != text:  # repeat so nested tricks like "<<a>b>" are removed too
         prev, text = text, re.sub(r"<[^<>]*>", "", text)
     return bool(clean(text))
@@ -76,10 +82,10 @@ def has_content(text: str) -> bool:
 def render(gap: Gap, candidates: list[Paper]) -> tuple[str, str]:
     """(system, user) for candidates in the given order, labelled c1..cN."""
     _guard("judge render")
-    g = clean(gap.text)
-    if len(g) > GAP_CHARS:
-        log.warning("judge: gap text clipped from %d to %d chars", len(g), GAP_CHARS)
-        g = g[:GAP_CHARS]
+    t = gap.text.strip()
+    if len(t) > GAP_CHARS:
+        log.warning("judge: gap text clipped from %d to %d chars", len(t), GAP_CHARS)
+    g = clean(clip_gap(gap.text))
     blocks = [f'<paper id="c{i}">\n<title>{clean(p.title)}</title>\n'
               f"<abstract>{clean(p.abstract)[:ABSTRACT_CHARS]}</abstract>\n</paper>"
               for i, p in enumerate(candidates, 1)]
@@ -126,15 +132,25 @@ def _call(gap: Gap, cands: list[Paper], llm, mode: str) -> dict[str, int] | None
     return None
 
 
+def empty_gap_result(gap: Gap, mode: str) -> JudgeResult:
+    log.warning("judge: gap text is empty after cleaning, not sent (rank %s)", gap.rank)
+    return JudgeResult(scores={}, best=None, ok=False, prompt_version=PROMPT_VERSION, mode=mode)
+
+
 def judge_gap(gap: Gap, candidates: list[Paper], llm, mode: Literal["array", "pair"] = "array") -> JudgeResult:
+    _guard("judge_gap")
+    if not has_content(gap.text):
+        return empty_gap_result(gap, mode)
+    return judge_checked(gap, candidates, llm, mode)
+
+
+def judge_checked(gap: Gap, candidates: list[Paper], llm, mode: str = "array") -> JudgeResult:
+    """judge_gap for a gap whose has_content was already checked by the caller (computed once per gap)."""
     _guard("judge_gap")
     if mode not in _MAX_TOKENS:
         raise ValueError(f"unknown judge mode {mode!r}")
     if len({p.id for p in candidates}) != len(candidates):
         raise ValueError("duplicate candidate ids")
-    if not has_content(gap.text):
-        log.warning("judge: gap text is empty after cleaning, not sent (rank %s)", gap.rank)
-        return JudgeResult(scores={}, best=None, ok=False, prompt_version=PROMPT_VERSION, mode=mode)
     if not candidates:
         return JudgeResult(scores={}, best=None, ok=True, prompt_version=PROMPT_VERSION, mode=mode)
     scores: dict[str, int] = {}

@@ -15,7 +15,7 @@ Definitions (decisions.md D35):
   Stops at the first hit per gap. Gaps where no comparison was ok are left out of the denominator.
 - Any rate with an empty denominator is None (never NaN).
 """
-from navigator.scoring.judge import has_content, judge_gap
+from navigator.scoring.judge import empty_gap_result, has_content, judge_checked
 from navigator.scoring.matcher import top_k_similar
 from navigator.search.sources import ForbiddenInAgent, in_agent
 from navigator.types import Gap, Paper, Scores
@@ -31,8 +31,10 @@ def _guard(name: str) -> None:
 
 
 def _best(gap, pool, llm, embedder, mode="array"):
-    # a gap empty after cleaning skips the matcher; judge_gap then returns ok=False with no call
-    return judge_gap(gap, top_k_similar(gap, pool, K, embedder=embedder) if has_content(gap.text) else [], llm, mode)
+    # has_content once per gap; an empty gap skips the matcher and the judge (ok=False, no call)
+    if not has_content(gap.text):
+        return empty_gap_result(gap, mode)
+    return judge_checked(gap, top_k_similar(gap, pool, K, embedder=embedder), llm, mode)
 
 
 def _rate(flags: list[bool]) -> float | None:

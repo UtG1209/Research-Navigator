@@ -261,3 +261,19 @@ def test_gap_empty_after_cleaning_not_sent_no_llm_call(text, caplog):
         r = judge_gap(Gap(text=text, rank=1), CANDS, fake)
     assert not r.ok and r.best is None and r.scores == {} and fake.calls == []
     assert "empty" in caplog.text
+
+
+def test_has_content_bounded_time_on_100k_nested_input():
+    s = "<" * 100000 + ">" * 100000
+    t0 = __import__("time").perf_counter()
+    assert judge.has_content(s) is False
+    assert __import__("time").perf_counter() - t0 < 1.0
+
+
+def test_clip_applied_before_has_content():
+    tags_then_text = "<b>" * 200 + " real gap text"  # 600 chars of tags, content only after the clip
+    assert len(tags_then_text.strip()) > judge.GAP_CHARS
+    assert judge.has_content(tags_then_text) is False
+    fake = FakeJudge(by_title(SC))
+    assert not judge_gap(Gap(text=tags_then_text, rank=1), CANDS, fake).ok and fake.calls == []
+    assert judge.has_content("<b>" * 10 + " real gap text") is True

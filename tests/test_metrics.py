@@ -197,3 +197,19 @@ def test_gap_empty_after_cleaning_counted_failed_in_score_system():
     s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, expected_gaps=2)["t"]
     assert s.n_gaps == 2 and s.n_failed == 1 and s.mean_match == 8.0 and len(fake.calls) == 1
     assert s.mean_match_penalized == pytest.approx((8 + 1) / 2)
+
+
+def test_has_content_computed_once_per_gap(monkeypatch):
+    from navigator.scoring import judge, metrics
+    calls = []
+    real = judge.has_content
+
+    def counting(text):
+        calls.append(text)
+        return real(text)
+    monkeypatch.setattr(judge, "has_content", counting)
+    monkeypatch.setattr(metrics, "has_content", counting)
+    gaps = [Gap(text="g8", rank=1), Gap(text="g5", rank=2), Gap(text="<></>", rank=3)]
+    fake = gap_score_judge(lambda g, t: int(g[1:]))
+    score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)
+    assert sorted(calls) == sorted(g.text for g in gaps) and len(fake.calls) == 2
