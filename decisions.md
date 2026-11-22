@@ -244,3 +244,9 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - Why: titles are the shortest official per-topic text; the topic sentences and syntheses name methods, datasets and metrics. The ARC repo had all 25 topics, so no Hugging Face fetch.
 - Alternatives: rewrite titles into shorter areas (more invented text, harder to audit); plain shuffle (can leave a subarea out of test).
 - Known limit: titles still name methods (for example "PC vs GES vs NOTEARS-linear"); they are ARC-Bench's own titles and not a later-paper hint, but the team may want shorter areas.
+
+## D41. Area names rewritten as short generic subject areas; topics.json locked (Task 12b fix)
+- Date: 2026-11-22. Decided by: controller ruling, wording by assistant call (team may revise the wording BEFORE topics.lock is committed to the final branch; after that a change needs a new decision).
+- Decision: replaces D40's "manifest title as area". Each area is 3 to 8 words, names the subject only: no comparison framing, no method or dataset lists, no "synthetic". Old title -> new area table in docs/topics.md. topics.lock holds the sha256 of topics.json (assert_topics_frozen). Split, seed and split.lock unchanged.
+- Why: titles carried the method list and the comparison, which is the benchmark's design written after T and could hint at what later mattered.
+- Test heuristic limits: banned-word regex, 3-8 words, no comma/slash/paren/plus/"and"/"or"; cannot judge by meaning whether a single phrase still hints at a method.

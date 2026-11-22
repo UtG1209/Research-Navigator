@@ -89,3 +89,33 @@ def test_no_area_name_matches_a_known_later_title():
     for t in load_topics():
         a = norm(t.area)
         assert not any(ti in a or a in ti for ti in titles), t.area
+
+
+def test_area_names_have_no_comparison_framing():
+    banned = r"\bvs\.?\b|\bversus\b|compar|benchmark|evaluat|effect of|impact of|synthetic|trade-?off|robustness"
+    for t in load_topics():
+        assert not re.search(banned, t.area, re.I), t.area
+
+
+def test_area_names_3_to_8_words():
+    for t in load_topics():
+        assert 3 <= len(t.area.split()) <= 8, t.area
+
+
+def test_no_area_lists_multiple_methods():
+    # Heuristic: no comma, slash, parenthesis, " and ", " or " or "+" at all. Misses a single method name
+    # that is itself a comparison-free list-like phrase, and anything a human would only spot by meaning.
+    for t in load_topics():
+        assert not re.search(r"[,/()+]|\band\b|\bor\b", t.area, re.I), t.area
+
+
+def test_topics_lock_detects_change(tmp_path, monkeypatch):
+    assert loader.assert_topics_frozen() is None
+    for n in ("topics.json", "topics.lock"):
+        shutil.copy(TOPICS / n, tmp_path / n)
+    monkeypatch.setattr(loader, "TOPICS_PATH", tmp_path / "topics.json")
+    monkeypatch.setattr(loader, "TOPICS_LOCK_PATH", tmp_path / "topics.lock")
+    loader.assert_topics_frozen()
+    (tmp_path / "topics.json").write_text((tmp_path / "topics.json").read_text().replace("Learning", "Lerning", 1))
+    with pytest.raises(loader.TopicsChanged):
+        loader.assert_topics_frozen()

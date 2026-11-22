@@ -9,9 +9,14 @@ HERE = Path(__file__).parent
 TOPICS_PATH = HERE / "topics.json"
 SPLIT_PATH = HERE / "split.json"
 LOCK_PATH = HERE / "split.lock"
+TOPICS_LOCK_PATH = HERE / "topics.lock"
 
 
 class SplitChanged(Exception):
+    pass
+
+
+class TopicsChanged(Exception):
     pass
 
 
@@ -45,3 +50,8 @@ def topic_area(topic_id: str) -> str:
 def assert_split_frozen() -> None:
     if hashlib.sha256(SPLIT_PATH.read_bytes()).hexdigest() != LOCK_PATH.read_text().strip():
         raise SplitChanged(f"{SPLIT_PATH} differs from the sha256 in {LOCK_PATH}")
+
+
+def assert_topics_frozen() -> None:
+    if hashlib.sha256(TOPICS_PATH.read_bytes()).hexdigest() != TOPICS_LOCK_PATH.read_text().strip():
+        raise TopicsChanged(f"{TOPICS_PATH} differs from the sha256 in {TOPICS_LOCK_PATH}")

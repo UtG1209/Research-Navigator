@@ -21,12 +21,43 @@ GROUPS = {
 }
 
 
+# Short generic subject areas (3-8 words), hand-written from the manifest titles: no methods list, no comparison.
+AREAS = {
+    "ML01": "Dropout regularization for neural networks",
+    "ML02": "Ensemble methods for regression",
+    "ML03": "Gradient-free numerical optimization",
+    "ML04": "Feature scaling for nearest-neighbour classification",
+    "ML05": "Dimensionality reduction for clustering",
+    "ML06": "Learning-rate schedules for logistic regression",
+    "ML07": "Text feature extraction for classification",
+    "ML08": "Class imbalance in classification",
+    "ML09": "Hyperparameter optimization for random forests",
+    "ML10": "Cross-validation for small-sample model selection",
+    "ML11": "Unsupervised outlier detection",
+    "ML12": "Unsupervised clustering algorithms",
+    "ML13": "Kernel selection for Gaussian process regression",
+    "ML14": "Conformal prediction intervals for regression",
+    "ML15": "Feature selection for classification",
+    "ML16": "Multi-armed bandit algorithms",
+    "ML17": "Topic modelling for text corpora",
+    "ML18": "Probability calibration for classifiers",
+    "ML19": "Semi-supervised learning on tabular data",
+    "ML20": "Classical time series forecasting",
+    "ML21": "Causal structure learning from data",
+    "ML22": "Active learning for classification",
+    "ML23": "Learning to rank for retrieval",
+    "ML24": "Online learning under concept drift",
+    "ML25": "Reservoir computing for chaotic time series",
+}
+
+
+def read_titles() -> dict[str, str]:
+    return {p.stem: re.search(r'^title: "(.*)"$', p.read_text(), re.M).group(1) for p in sorted(RAW.glob("ML*.yaml"))}
+
+
 def read_topics() -> list[dict]:
-    out = []
-    for p in sorted(RAW.glob("ML*.yaml")):
-        title = re.search(r'^title: "(.*)"$', p.read_text(), re.M).group(1)
-        out.append({"id": p.stem, "area": title})
-    return out
+    assert sorted(read_titles()) == sorted(AREAS)  # the raw manifests still define the 25 ids
+    return [{"id": i, "area": AREAS[i]} for i in sorted(AREAS)]
 
 
 def make_split(topics: list[dict], seed: int) -> dict[str, list[str]]:
@@ -43,15 +74,22 @@ def make_split(topics: list[dict], seed: int) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in split.items()}
 
 
+def _write_lock(name: str) -> None:
+    (OUT / f"{name}.lock").write_text(hashlib.sha256((OUT / f"{name}.json").read_bytes()).hexdigest() + "\n")
+
+
 def main() -> None:
+    topics = read_topics()
+    if (OUT / "topics.lock").exists():
+        print("topics.lock exists: topics.json is frozen, left alone")
+    else:
+        (OUT / "topics.json").write_text(json.dumps(topics, indent=2) + "\n")
+        _write_lock("topics")
     if (OUT / "split.json").exists():
         sys.exit("split.json exists: the split is built once and frozen; refusing to overwrite")
-    topics = read_topics()
-    assert len(topics) == 25
-    (OUT / "topics.json").write_text(json.dumps(topics, indent=2) + "\n")
     split = {"seed": SEED, "method": "per-group seeded shuffle, dealt dev,test,dev,test,dry", **make_split(topics, SEED)}
     (OUT / "split.json").write_text(json.dumps(split, indent=2) + "\n")
-    (OUT / "split.lock").write_text(hashlib.sha256((OUT / "split.json").read_bytes()).hexdigest() + "\n")
+    _write_lock("split")
 
 
 if __name__ == "__main__":

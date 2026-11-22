@@ -1,102 +1,102 @@
 [
   {
     "id": "ML01",
-    "area": "Dropout regularization strategies on shallow tabular MLPs"
+    "area": "Dropout regularization for neural networks"
   },
   {
     "id": "ML02",
-    "area": "Bagging vs boosting vs stacking for noisy non-linear regression"
+    "area": "Ensemble methods for regression"
   },
   {
     "id": "ML03",
-    "area": "CPU comparison of Nelder-Mead, Powell, and CMA-ES on non-convex functions"
+    "area": "Gradient-free numerical optimization"
   },
   {
     "id": "ML04",
-    "area": "Effect of standard, min-max, and robust scaling on KNN classification"
+    "area": "Feature scaling for nearest-neighbour classification"
   },
   {
     "id": "ML05",
-    "area": "Dimensionality reduction methods for preserving cluster structure in synthetic high-dimensional data"
+    "area": "Dimensionality reduction for clustering"
   },
   {
     "id": "ML06",
-    "area": "Adaptive learning-rate schedules for logistic-regression convergence on binary classification"
+    "area": "Learning-rate schedules for logistic regression"
   },
   {
     "id": "ML07",
-    "area": "Text feature extraction trade-offs: TF-IDF vs count vs hashing with NB/SVM"
+    "area": "Text feature extraction for classification"
   },
   {
     "id": "ML08",
-    "area": "Impact of imbalance-handling strategies on sklearn binary classifiers"
+    "area": "Class imbalance in classification"
   },
   {
     "id": "ML09",
-    "area": "Bayesian optimization vs grid vs random search for random-forest tuning"
+    "area": "Hyperparameter optimization for random forests"
   },
   {
     "id": "ML10",
-    "area": "Cross-validation strategy reliability for small-sample model selection"
+    "area": "Cross-validation for small-sample model selection"
   },
   {
     "id": "ML11",
-    "area": "Benchmarking classical unsupervised outlier detectors under controlled anomaly injection"
+    "area": "Unsupervised outlier detection"
   },
   {
     "id": "ML12",
-    "area": "Comparing clustering algorithms on synthetic non-convex and anisotropic shapes"
+    "area": "Unsupervised clustering algorithms"
   },
   {
     "id": "ML13",
-    "area": "Evaluating kernel choices for Gaussian Process regression on synthetic 1-D and 5-D functions"
+    "area": "Kernel selection for Gaussian process regression"
   },
   {
     "id": "ML14",
-    "area": "Comparing split-conformal, Mondrian conformal, and CQR-style intervals on heteroscedastic regression"
+    "area": "Conformal prediction intervals for regression"
   },
   {
     "id": "ML15",
-    "area": "Filter-based vs embedded L1 feature selection with injected noise features"
+    "area": "Feature selection for classification"
   },
   {
     "id": "ML16",
-    "area": "Bandit algorithm robustness under stationary and drifting reward regimes"
+    "area": "Multi-armed bandit algorithms"
   },
   {
     "id": "ML17",
-    "area": "Topic-model comparison on small 20newsgroups subsets: LDA vs NMF vs LSA"
+    "area": "Topic modelling for text corpora"
   },
   {
     "id": "ML18",
-    "area": "Post-hoc calibration methods for sklearn classifiers on tabular benchmarks"
+    "area": "Probability calibration for classifiers"
   },
   {
     "id": "ML19",
-    "area": "Comparing graph- and pseudo-label-based semi-supervised learning on small tabular datasets"
+    "area": "Semi-supervised learning on tabular data"
   },
   {
     "id": "ML20",
-    "area": "Classical forecaster robustness on synthetic seasonal time series"
+    "area": "Classical time series forecasting"
   },
   {
     "id": "ML21",
-    "area": "PC vs GES vs NOTEARS-linear for recovering small Gaussian linear-SEM DAGs"
+    "area": "Causal structure learning from data"
   },
   {
     "id": "ML22",
-    "area": "Active learning query strategies for logistic regression on small tabular pools"
+    "area": "Active learning for classification"
   },
   {
     "id": "ML23",
-    "area": "Pointwise vs pairwise vs listwise learning-to-rank on synthetic query-document benchmarks"
+    "area": "Learning to rank for retrieval"
   },
   {
     "id": "ML24",
-    "area": "Online binary classification under concept drift: SGD, PA, NB, and FTRL"
+    "area": "Online learning under concept drift"
   },
   {
     "id": "ML25",
-    "area": "Reservoir computing vs MLP vs GP for short-horizon Lorenz-63 forecasting"
+    "area": "Reservoir computing for chaotic time series"
   }
 ]
