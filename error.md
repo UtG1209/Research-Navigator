@@ -1,0 +1,44 @@
+# Errors and fixes
+
+Log every error that took more than a few minutes or that could recur. Newest at the bottom. Never delete an entry.
+
+Entry format:
+
+```
+## E<n>. <short title>
+- Date:
+- Where: (file, command, task)
+- Symptom: (exact message if short)
+- Cause:
+- Fix:
+- Prevention:
+```
+
+## E1. Proposal artifact links not readable
+- Date: 2026-11-21
+- Where: reading the two claude.ai artifact links with the artifacts tool
+- Symptom: `not found`
+- Cause: the artifacts are private to another account or not shared with this session.
+- Fix: used the exported PDFs and the pasted talking points instead.
+- Prevention: export proposals to PDF or paste the text into the repo.
+
+## E2. pdftotext could not open the proposal PDF
+- Date: 2026-11-21
+- Where: `pdftotext` on the Downloads PDF
+- Symptom: `Couldn't open file`
+- Cause: the filename contains `&` and an em dash; the path I typed used the wrong characters.
+- Fix: listed the directory, then used the exact filename.
+- Prevention: `ls` the directory and copy the real filename before reading.
+
+## E3. GitHub MCP server failed to connect
+- Date: 2026-11-21
+- Where: session start, `plugin:github:github`
+- Symptom: `400: Authorization header is badly formatted`
+- Cause: the MCP connection has a malformed auth header.
+- Fix: used the `gh` CLI via Bash instead.
+- Prevention: re-authenticate the GitHub MCP plugin if it is needed.
+
+## Known risks (not errors yet)
+- Groq free-tier rate limits may cause 429s during ARC runs. Mitigation: backoff and per-stage resume (Tasks 2, 6).
+- ARC internals are unverified. Task 1 is a go/no-go gate.
+- LLM cache can make noise repeats identical (measured noise of zero). Mitigation: `use_cache=False` and distinct seeds (Task 14).

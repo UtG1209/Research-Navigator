@@ -1,0 +1,65 @@
+# Decisions
+
+Format: ID, date, decision, why, alternatives considered, decided by. "Assistant call" means proposed by the assistant and not yet confirmed by the team. Add new entries at the bottom. Never delete an entry; mark it superseded and link the replacement.
+
+## D1. Build on AutoResearchClaw, pinned as a submodule
+- Date: 2026-11-21. Decided by: team (Utkarsh).
+- Why: the proposal says condition A is stock ARC; a pinned copy keeps A credible and avoids weeks of rebuilding a pipeline.
+- Alternatives: fork and edit ARC (A stops being stock); write our own pipeline (contradicts the proposal, costs weeks).
+
+## D2. Full system, both phases, built from the start
+- Date: 2026-11-21. Decided by: team (Utkarsh).
+- Why: phase 1 (stages 1-8, gap-finding) and phase 2 (stages 1-23, integrity check) share interfaces; designing phase 2 in now avoids rework.
+
+## D3. Agent LLM on Groq (open-source), judge on Claude
+- Date: 2026-11-21. Decided by: team (Utkarsh), limited by available credits.
+- Why: open-source models have old training cutoffs, which the study needs; Claude credits are scarce so they go to the judge only; different providers satisfy the proposal's rule.
+- Status: exact model ids, cutoffs, limits and prices to be verified (Task 1 Step 6, Task 2 Step 1).
+
+## D4. Execution mode: subagent-driven, always
+- Date: 2026-11-21. Decided by: team (Utkarsh).
+- Why: tasks depend on each other's interfaces and a leak or an improver loophole would quietly invalidate the study.
+
+## D5. Working rules: no Claude attribution in commits or docs, no emojis
+- Date: 2026-11-21. Decided by: team (Utkarsh).
+
+## D6. Default T = 2025-08-01, configurable
+- Date: 2026-11-21. Decided by: assistant call.
+- Why: at least 12 months before the scoring date; leaves a long post-T window. To be revisited after the first dry run.
+
+## D7. One judge call scores all 20 candidates (array mode), validated against per-pair scores
+- Date: 2026-11-21. Decided by: assistant call.
+- Why: cuts judge cost about 20 times, which matters with limited credits. Risk: candidates anchor each other. Mitigation: shuffled order, and Task 12 compares array vs per-pair scores on the labeled set; switch to per-pair if they differ materially.
+
+## D8. Matcher is SPECTER2; no web UI; CLI and files only
+- Date: 2026-11-21. Decided by: assistant call.
+
+## D9. Noise rule: gain must exceed 2 times the standard error of the dev mean (at least 3 uncached repeats)
+- Date: 2026-11-21. Decided by: assistant call after cold review. Supersedes the first draft "max absolute per-topic difference of two repeats".
+- Why: the first rule mixed units (per-topic max vs mean gain), came from n=2, and a cached repeat would measure zero noise.
+
+## D10. 3 seeds per topic; H1 is the only confirmatory test
+- Date: 2026-11-21. Decided by: assistant call after cold review.
+- Why: with a single seed, topic variance and run variance are confounded; three hypotheses on 10 topics need a stated primary.
+
+## D11. Improver sees stage-level failures only, never judge scores; C evaluated at one frozen round chosen by dev score
+- Date: 2026-11-21. Decided by: assistant call after cold review.
+- Why: otherwise the improver can learn which gap text the judge likes, and picking a round by test score is test-set tuning.
+
+## D12. Per-run isolation of lessons and caches; container with no network except the search proxy
+- Date: 2026-11-21. Decided by: assistant call after cold review.
+- Why: ARC's persistent lessons could carry information from dev to test topics, and ARC may have fetchers that bypass `PastSearch`.
+
+## D13. Task 1 is a go/no-go gate on ARC feasibility
+- Date: 2026-11-21. Decided by: assistant call after cold review.
+- Why: the whole plan assumes ARC accepts a date-filtered search and can stop after stage 8; none of this is verified yet.
+
+## D14. Stale agent model is not treated as a leak
+- Date: 2026-11-21. Decided by: assistant call (disagreed with one cold-review point).
+- Why: a model with an older cutoff that only reads pre-T papers is weaker, not contaminated. It lowers all hit rates, which the null baselines calibrate. A pre-T control was added to the quiz guard.
+
+## Open
+- USD budget caps (per run, per round, total).
+- Semantic Scholar API key.
+- Shaurya's progress on search layer and runner.
+- Final T, after the dry run.
