@@ -53,3 +53,5 @@ judge_validation:  # pre-registered judge freeze rules (navigator/labeling/agree
   min_human_kappa: 0.6
   min_positives: 10
   min_judge_spearman: 0.5
+loop:  # keep/drop gate (navigator/loop/gate.py, decisions.md D47); values below 2.0 are rejected
+  gate_k: 2.0

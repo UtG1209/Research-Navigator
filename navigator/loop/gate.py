@@ -1,0 +1,230 @@
+"""Keep/drop gate (spec section 7 rev 2, decisions.md D47). Pure decision logic plus the decision log.
+
+A change is kept only if ALL FOUR hold:
+1. gain = after.mean_match - before.mean_match is STRICTLY greater than k * SE(mean_match);
+2. false_gap_rate does not rise, and specificity does not fall, by more than k * that metric's own SE;
+3. the regression suite passed and ran every case on disk (an empty suite fails unless allow_empty_suite);
+4. a human approved. A veto always wins. The human is asked only once checks 1-3 pass (needs_human).
+A metric that is None (not computed) fails its check closed. An SE that is missing, <= 0, NaN or infinite
+raises InvalidNoise; a noise file from another protocol raises NoiseProtocolMismatch (load_gate_noise).
+
+k = 2.0 is the spec's rule and the floor (config loop.gate_k may only be stricter). Statistical caveat,
+recorded but not acted on: 2 x the SE of ONE mean is about 1.4 sigma of a before/after difference of two
+independent means (sqrt(2) x SE), roughly an 8% one-sided chance per attempt of keeping a change that
+does nothing, compounding over up to 5 rounds. With only 3 repeats the sd estimate has about 50% relative
+error. Use more noise repeats if the budget allows.
+
+Reasons come from a fixed vocabulary with no numbers, so they can be fed to the improver as prior_rejected;
+numbers live in Decision.gain, .margin and .details_scoring_side, which are scoring-side only. Decisions take
+Scores only, and Scores carry no topic: Task 16b must pass dev-topic Scores only. This module never imports
+the judge, scoring or the systems.
+"""
+import hashlib
+import json
+import math
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal, Protocol, TextIO
+
+from navigator.loop.noise import InvalidNoise, NoiseResult, load_noise
+from navigator.loop.regress import SuiteResult
+from navigator.types import Decision, Scores
+
+__all__ = ["InvalidNoise", "decide", "improver_safe_reasons", "load_gate_noise", "log_decision", "count_vetoes",
+           "human_summary", "HumanApprover", "StdinApprover", "ScriptedApprover"]
+
+K_FLOOR = 2.0
+SECONDARY = ("false_gap_rate", "specificity")
+METRICS = ("mean_match", *SECONDARY)
+REQUIRED_META = ("agent_model", "seeds_per_evaluation", "topics", "config_hash", "judge_prompt_sha256")
+
+MAIN_GAIN_TOO_SMALL = "main score did not rise beyond noise"
+FALSE_GAP_WORSE = "false-gap rate got worse beyond noise"
+SPECIFICITY_WORSE = "specificity got worse beyond noise"
+SUITE_FAILED = "regression tests failed"
+SUITE_INCOMPLETE = "regression suite did not run every case"
+SUITE_EMPTY = "regression suite is empty after round one"
+NO_CASES_YET = "no regression cases yet"
+AWAITING_HUMAN = "awaiting human decision"
+VETOED = "human vetoed"
+KEPT = "all checks passed and human approved"
+_NOT_COMPUTED = {m: f"metric not computed: {m.replace('_', ' ')}" for m in METRICS}
+VOCABULARY = frozenset({MAIN_GAIN_TOO_SMALL, FALSE_GAP_WORSE, SPECIFICITY_WORSE, SUITE_FAILED, SUITE_INCOMPLETE,
+                        SUITE_EMPTY, NO_CASES_YET, AWAITING_HUMAN, VETOED, KEPT, *_NOT_COMPUTED.values()})
+_WORSE = {"false_gap_rate": FALSE_GAP_WORSE, "specificity": SPECIFICITY_WORSE}
+_SIGN = {"false_gap_rate": 1.0, "specificity": -1.0}  # +1: a rise is worse; -1: a fall is worse
+
+
+def not_computed(metric: str) -> str:
+    return _NOT_COMPUTED[metric]
+
+
+def check_k(k: float) -> float:
+    if not (math.isfinite(k) and k >= K_FLOOR):
+        raise ValueError(f"gate k {k} < {K_FLOOR} (or non-finite) weakens the keep/drop gate")
+    return k
+
+
+def load_gate_noise(path: Path, expected_meta: dict) -> NoiseResult:
+    """Loads a noise file for the gate: protocol must match (NoiseProtocolMismatch) and every SE be valid."""
+    missing = [k for k in REQUIRED_META if k not in expected_meta]
+    if missing:
+        raise ValueError(f"expected_meta lacks {missing}: the gate cannot verify the noise protocol")
+    res = load_noise(Path(path), expected_meta)
+    res.check_valid(METRICS)
+    return res
+
+
+def decide(before: Scores, after: Scores, noise: NoiseResult, suite: SuiteResult,
+           human: Literal["approve", "veto"] | None, *, k: float = 2.0, expected_cases: int,
+           allow_empty_suite: bool = False) -> Decision:
+    """expected_cases: number of case files the caller found in the suite dir. allow_empty_suite: round 1 only."""
+    if not (isinstance(before, Scores) and isinstance(after, Scores)):
+        raise TypeError("decide takes Scores objects only")
+    if human not in ("approve", "veto", None):
+        raise ValueError("human must be 'approve', 'veto' or None")
+    check_k(k)
+    noise.check_valid(METRICS)
+    se = noise.se_by_metric
+    checks, reasons, details = {}, [], {"k": k, "se_by_metric": dict(se)}
+
+    gain = margin = None
+    if before.mean_match is None or after.mean_match is None:
+        checks["main_gain"] = False
+        reasons.append(_NOT_COMPUTED["mean_match"])
+    else:
+        gain, margin = after.mean_match - before.mean_match, k * se["mean_match"]
+        checks["main_gain"] = gain > margin
+        if not checks["main_gain"]:
+            reasons.append(MAIN_GAIN_TOO_SMALL)
+    details.update(gain=gain, margin=margin)
+
+    for m in SECONDARY:
+        b, a = getattr(before, m), getattr(after, m)
+        if b is None or a is None:
+            checks[m] = False
+            reasons.append(_NOT_COMPUTED[m])
+            continue
+        worsening = _SIGN[m] * (a - b)
+        details[f"{m}_worsening"], details[f"{m}_margin"] = worsening, k * se[m]
+        checks[m] = not worsening > k * se[m]
+        if not checks[m]:
+            reasons.append(_WORSE[m])
+
+    consistent = suite.passed == (not suite.failed)
+    if not suite.passed or not consistent:
+        checks["regression"] = False
+        reasons.append(SUITE_FAILED)
+    elif suite.n_cases != expected_cases:
+        checks["regression"] = False
+        reasons.append(SUITE_INCOMPLETE)
+    elif suite.n_cases == 0 and not allow_empty_suite:
+        checks["regression"] = False
+        reasons.append(SUITE_EMPTY)
+    else:
+        checks["regression"] = True
+        if suite.n_cases == 0:
+            reasons.append(NO_CASES_YET)
+
+    checks["human"] = human == "approve"
+    metric_ok = all(v for c, v in checks.items() if c != "human")
+    needs_human = metric_ok and human is None
+    if human == "veto":
+        reasons.append(VETOED)
+    elif needs_human:
+        reasons.append(AWAITING_HUMAN)
+    keep = metric_ok and human == "approve"
+    if keep:
+        reasons.append(KEPT)
+    return Decision(keep=keep, reasons=reasons, checks=checks, needs_human=needs_human, gain=gain, margin=margin,
+                    details_scoring_side=details)
+
+
+def improver_safe_reasons(decision: Decision) -> list[str]:
+    return [r for r in decision.reasons if r in VOCABULARY]
+
+
+def log_decision(path: Path, round_index: int, decision: Decision, human: str | None, change_summary: str) -> None:
+    """Appends one line per final decision to runs/vetoes.jsonl. change_summary (the diff) is stored only as
+    its sha256; no scores, SEs or checks are written (those go to the scoring-side runs/rounds.jsonl, 16b)."""
+    if decision.needs_human:
+        raise ValueError("decision awaits the human: ask first, then log the final decision")
+    if human not in ("approve", "veto", None) or (human == "veto") != (VETOED in decision.reasons) \
+            or (decision.keep and human != "approve"):
+        raise ValueError("human choice does not agree with the decision")
+    outcome = "kept" if decision.keep else "vetoed" if human == "veto" else "dropped"
+    row = {"round": int(round_index), "outcome": outcome, "keep": decision.keep,
+           "reasons": improver_safe_reasons(decision), "human": human,
+           "diff_sha256": hashlib.sha256(change_summary.encode()).hexdigest(),
+           "timestamp": datetime.now(timezone.utc).isoformat()}
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(row) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def count_vetoes(path: Path) -> int:
+    path = Path(path)
+    if not path.exists():
+        return 0
+    return sum(json.loads(line)["human"] == "veto" for line in path.read_text().splitlines() if line.strip())
+
+
+_CHECK_LABELS = {"main_gain": "main score rose beyond noise", "false_gap_rate": "false-gap rate not worse",
+                 "specificity": "specificity not worse", "regression": "regression tests passed"}
+
+
+def human_summary(diff: str, rationale: str, checks: dict[str, bool]) -> str:
+    """What the human sees: line counts, rationale, pass/fail per check, the diff. No scores or SEs."""
+    if any(not isinstance(v, bool) for v in checks.values()):
+        raise TypeError("checks must be booleans")
+    lines = diff.splitlines()
+    added = sum(1 for x in lines if x.startswith("+") and not x.startswith("+++"))
+    removed = sum(1 for x in lines if x.startswith("-") and not x.startswith("---"))
+    counts = f"{added} line{'s' * (added != 1)} added, {removed} line{'s' * (removed != 1)} removed"
+    shown = [f"  {_CHECK_LABELS[c]}: {'passed' if v else 'FAILED'}" for c, v in checks.items() if c in _CHECK_LABELS]
+    return "\n".join(["Proposed change (dev topics only): " + counts, "", "Rationale:", rationale, "",
+                      "Checks:", *shown, "", "Diff:", diff])
+
+
+class HumanApprover(Protocol):
+    def ask(self, summary: str) -> Literal["approve", "veto"]: ...
+
+
+class StdinApprover:
+    """Prompts until the answer is exactly approve or veto (case-insensitive, surrounding spaces ignored);
+    end of input means veto."""
+
+    def __init__(self, stdin: TextIO | None = None, stdout: TextIO | None = None):
+        self.stdin, self.stdout = stdin or sys.stdin, stdout or sys.stdout
+
+    def ask(self, summary: str) -> Literal["approve", "veto"]:
+        self.stdout.write(summary + "\n")
+        while True:
+            self.stdout.write("Type approve or veto: ")
+            self.stdout.flush()
+            line = self.stdin.readline()
+            if not line:
+                return "veto"
+            word = line.strip().lower()
+            if word in ("approve", "veto"):
+                return word  # type: ignore[return-value]
+
+
+class ScriptedApprover:
+    """Test fake: returns the scripted answers in order and records every summary it was shown."""
+
+    def __init__(self, answers: list[str]):
+        if any(a not in ("approve", "veto") for a in answers):
+            raise ValueError("scripted answers must be approve or veto")
+        self.answers, self.asked = list(answers), []
+
+    def ask(self, summary: str) -> Literal["approve", "veto"]:
+        if not self.answers:
+            raise RuntimeError("ScriptedApprover ran out of answers")
+        self.asked.append(summary)
+        return self.answers.pop(0)  # type: ignore[return-value]

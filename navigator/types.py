@@ -42,7 +42,13 @@ class Scores(BaseModel):
 
 class Decision(BaseModel):
     keep: bool
-    reasons: list[str]
+    reasons: list[str]  # fixed vocabulary (navigator/loop/gate.py), no numbers; improver-visible via improver_safe_reasons
+    checks: dict[str, bool] = {}
+    needs_human: bool = False  # checks 1-3 passed and no human answer yet: the caller must ask
+    # numeric gate details: SCORING-SIDE ONLY, never shown to the improver
+    gain: float | None = None
+    margin: float | None = None
+    details_scoring_side: dict = {}
 
 
 class Phase1Result(BaseModel):

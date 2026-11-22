@@ -1,3 +1,4 @@
+import math
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -87,6 +88,17 @@ class JudgeValidationConfig(BaseModel):
         return self
 
 
+class LoopConfig(BaseModel):
+    # keep/drop gate (spec section 7, decisions.md D47): k=2 is the spec's floor; only stricter values allowed
+    gate_k: float = 2.0
+
+    @model_validator(mode="after")
+    def _weak(self) -> "LoopConfig":
+        if not (math.isfinite(self.gate_k) and self.gate_k >= 2.0):
+            raise ValueError(f"gate_k {self.gate_k} < 2.0 (or non-finite) weakens the keep/drop gate")
+        return self
+
+
 class Config(BaseModel):
     T: date
     scoring_date: date
@@ -98,6 +110,7 @@ class Config(BaseModel):
     shim: ShimConfig = ShimConfig()
     guards: GuardsConfig = GuardsConfig()
     judge_validation: JudgeValidationConfig = JudgeValidationConfig()
+    loop: LoopConfig = LoopConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "Config":
