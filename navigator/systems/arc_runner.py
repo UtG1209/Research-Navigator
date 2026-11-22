@@ -245,16 +245,18 @@ def arc_cmd(topic: str, stage: int) -> list[str]:
 
 # ---------------- run ----------------
 
-def _check_config_path(config_path: Path | None) -> None:
-    """config_path must be the real C.yaml, a loop state snapshot (states/round-<n>/C.yaml) or the C.yaml of a
-    registered improver copy; anything else raises ValueError (it is merged into ARC's config)."""
+def _check_config_path(config_path: Path | None, states_dir: Path | None = None) -> None:
+    """config_path must be the real C.yaml, <states_dir>/round-<n>/C.yaml of the CALLER's loop (states_dir given,
+    compared after resolving, never by name alone) or the C.yaml of a registered improver copy; anything else raises
+    ValueError (it is merged into ARC's config)."""
     if config_path is None:
         return
     from navigator.loop.allowlist import _COPIES, C_CONFIG
     p = Path(os.path.realpath(config_path))
-    ok = (p == Path(os.path.realpath(ROOT / C_CONFIG))
-          or (p.name == "C.yaml" and p.parent.name.startswith("round-") and p.parent.parent.name == "states")
-          or any(p == c / C_CONFIG for c in _COPIES))
+    sd = Path(os.path.realpath(states_dir)) if states_dir is not None else None
+    in_states = (sd is not None and p.is_relative_to(sd) and p.name == "C.yaml" and p.parent.parent == sd
+                 and re.fullmatch(r"round-\d+", p.parent.name) is not None)
+    ok = p == Path(os.path.realpath(ROOT / C_CONFIG)) or in_states or any(p == c / C_CONFIG for c in _COPIES)
     if not ok:
         raise ValueError(f"config_path {config_path} is not the real C.yaml, a loop state or an improver copy")
 
@@ -269,12 +271,12 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
                agent: Agent | None = None, launch=docker_launch, kill=kill_arc, sleep=time.sleep,
                poll_s: float = 1.0, stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker,
                allow_empty_lessons: bool = False, overrides_dir: Path | None = None,
-               config_path: Path | None = None) -> Phase1Result:
+               config_path: Path | None = None, states_dir: Path | None = None) -> Phase1Result:
     """seed only names the run (snapshot dir); it is not passed to ARC or the LLM, so replicates differ by
     sampling noise alone, the same for every system. overrides_dir / config_path (default OVERRIDES_DIR and
     navigator/config/<system>.yaml) are read as data when the run is first prepared; a resumed run keeps the
     config its checkpoint was made with."""
-    _check_config_path(config_path)
+    _check_config_path(config_path, states_dir)
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
     run_dir = Path(run_dir)
@@ -347,7 +349,8 @@ def replay_stage(case: RegressionCase, overrides_dir: Path, config_path: Path, r
                  check_gaps: Callable[[RegressionCase, list[Gap]], CaseOutcome] | None = None,
                  key_papers: list[dict] | None = None, cfg: Config | None = None, agent: Agent | None = None,
                  launch=docker_launch, kill=kill_arc, sleep=time.sleep, poll_s: float = 1.0,
-                 stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker) -> CaseOutcome:
+                 stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker,
+                 states_dir: Path | None = None) -> CaseOutcome:
     """Re-run ONE stage (case.stage) of system C from the case's snapshotted stage input, with the given overrides
     and C.yaml (data only), and evaluate the case's check. key_paper_kept: the target (matched on every id of its
     key_papers entry when given) must be in the replayed stage-5 shortlist. Stage-8 checks: check_gaps (scoring
@@ -356,7 +359,7 @@ def replay_stage(case: RegressionCase, overrides_dir: Path, config_path: Path, r
     passed the proxy check in its original run; nothing else may add candidates)."""
     if case.stage == 8 and check_gaps is None:
         raise ValueError("stage-8 replays need check_gaps (the scoring-side check)")
-    _check_config_path(config_path)
+    _check_config_path(config_path, states_dir)
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
     run_dir, done = Path(run_dir), Path(run_dir) / "outcome.json"

@@ -58,3 +58,37 @@ def test_loop_case_caps_defaults_and_validation():
                 {"max_suite_cases": 201}, {"max_new_cases_per_round": 10, "max_suite_cases": 5}):
         with pytest.raises(ValueError):
             LoopConfig(**bad)
+
+
+# ---- Task 16b re-review N-1: budgets are operational, not protocol ----
+
+def _hash_with(**edits):
+    import yaml as _y
+    from navigator.config.loader import scientific_config_hash
+    d = _y.safe_load(BASE.read_text())
+    for path, v in edits.items():
+        cur = d
+        *head, leaf = path.split("__")
+        for k in head:
+            cur = cur[k]
+        cur[leaf] = v
+    return scientific_config_hash(_y.safe_dump(d))
+
+
+def test_budget_change_does_not_change_protocol_hash():
+    from navigator.config.loader import OPERATIONAL_KEYS, scientific_config_hash
+    base = scientific_config_hash(BASE.read_text())
+    assert _hash_with() == base
+    for e in ({"budgets__per_run_usd": 5.0}, {"budgets__total_usd": 999.0}, {"shim__port": 9999},
+              {"agent__tpm": 1}, {"judge__rpm": 3}):
+        assert _hash_with(**e) == base, e
+    assert "budgets" in OPERATIONAL_KEYS
+
+
+def test_scientific_config_change_does_change_protocol_hash():
+    from navigator.config.loader import scientific_config_hash
+    base = scientific_config_hash(BASE.read_text())
+    for e in ({"T": "2025-09-01"}, {"seeds": 4}, {"agent__model": "x"}, {"judge__model": "y"},
+              {"loop__gate_k": 3.0}, {"loop__max_suite_cases": 30}, {"guards__min_pre_correct": 6},
+              {"scoring_date": "2026-12-01"}, {"container__memory": "8g"}):
+        assert _hash_with(**e) != base, e

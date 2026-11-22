@@ -100,10 +100,12 @@ class LoopDeps(Protocol):
 
 
 def noise_meta(cfg: Config, dev_topics: list[str], base_config: Path, judge_prompt: Path) -> dict:
-    """The noise protocol the gate requires (gate.REQUIRED_META). config_hash is the sha256 of base.yaml (the
-    protocol config), not of C.yaml: noise is measured once on the unchanged agent and stays valid as C changes."""
+    """The noise protocol the gate requires (gate.REQUIRED_META). config_hash is scientific_config_hash(base.yaml):
+    budgets and other operational keys excluded (D53), and not C.yaml: noise is measured once on the unchanged agent
+    and stays valid as C changes."""
+    from navigator.config.loader import scientific_config_hash
     return {"agent_model": cfg.agent.model, "seeds_per_evaluation": cfg.seeds, "topics": sorted(dev_topics),
-            "config_hash": hashlib.sha256(Path(base_config).read_bytes()).hexdigest(),
+            "config_hash": scientific_config_hash(Path(base_config).read_text()),
             "judge_prompt_sha256": hashlib.sha256(Path(judge_prompt).read_bytes()).hexdigest(),
             "metrics": list(METRICS)}
 
@@ -156,7 +158,10 @@ class RealDeps:
         from navigator.systems.factory import ROOT
         files = {"base_yaml": ROOT / "navigator/config/base.yaml", "a_yaml": ROOT / "navigator/config/A.yaml",
                  "b_yaml": ROOT / "navigator/config/B.yaml", "judge_prompt": PROMPT_PATH, "frozen_json": FROZEN_PATH}
-        return {f"{k}_sha256": hashlib.sha256(Path(v).read_bytes()).hexdigest() for k, v in files.items()}
+        from navigator.config.loader import scientific_config_hash
+        out = {f"{k}_sha256": hashlib.sha256(Path(v).read_bytes()).hexdigest() for k, v in files.items()
+               if k != "base_yaml"}
+        return {**out, "base_yaml_scientific_sha256": scientific_config_hash(Path(files["base_yaml"]).read_text())}
 
     @classmethod
     def build(cls, cfg: Config, loop_dir: Path, *, dry_run: bool, topics: list[str],
@@ -249,7 +254,7 @@ class RealDeps:
                 rd = self.loop_dir / "evals" / tag / t / f"seed{s}"
                 res = run_phase1("C", topic_area(t), s, rd, cfg=self.cfg, agent=self.agent,
                                  overrides_dir=Path(overrides_dir), config_path=Path(config_path),
-                                 allow_empty_lessons=self.dry_run)
+                                 allow_empty_lessons=self.dry_run, states_dir=self.loop_dir / "states")
                 self.spend.new_run()  # scoring spend is not charged to the ARC run's per-run cap
                 sc = score_system({t: res.gaps}, {t: self._pool(t)}, self.judge, embedder=self.embedder)[t]
                 ff, sf = self._false_flags(res.gaps), self._specific(res.gaps, t)
@@ -292,4 +297,5 @@ class RealDeps:
         self._check_topics([case.topic_id])  # before any spend
         return replay_stage(case, Path(overrides_dir), Path(config_path), self.loop_dir / "replays" / tag / case.case_id,
                             suite_dir=self.loop_dir / "suite", check_gaps=self._check_gaps,
-                            key_papers=self._key_papers(case.topic_id) or [], cfg=self.cfg, agent=self.agent)
+                            key_papers=self._key_papers(case.topic_id) or [], cfg=self.cfg, agent=self.agent,
+                            states_dir=self.loop_dir / "states")

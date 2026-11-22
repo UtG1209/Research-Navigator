@@ -129,5 +129,31 @@ class Config(BaseModel):
         return self
 
 
+# Purely operational settings of base.yaml: they change how much may be spent, how fast calls go or where the host
+# shim listens, never what a run produces, so they are left out of the protocol and noise config hash (decisions.md
+# D53). Raising a spend cap after a budget stop must not invalidate the noise file or the loop's protocol.json.
+# Everything else (models, T, scoring date, seeds, guards, judge validation, loop section, container limits) counts.
+OPERATIONAL_KEYS = ("budgets", "shim", "agent.tpm", "agent.tpd", "agent.rpm", "judge.tpm", "judge.tpd", "judge.rpm")
+
+
+def strip_operational(d: dict) -> dict:
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in d.items()}
+    for key in OPERATIONAL_KEYS:
+        head, _, leaf = key.partition(".")
+        if not leaf:
+            out.pop(head, None)
+        elif isinstance(out.get(head), dict):
+            out[head].pop(leaf, None)
+    return out
+
+
+def scientific_config_hash(text: str) -> str:
+    """sha256 of base.yaml's canonical form (parsed, OPERATIONAL_KEYS removed, sorted JSON)."""
+    import hashlib
+    import json
+    d = strip_operational(yaml.safe_load(text))
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def load_config(path: str | Path) -> Config:
     return Config(**yaml.safe_load(Path(path).read_text()))

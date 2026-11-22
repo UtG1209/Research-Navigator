@@ -717,7 +717,7 @@ def test_run_phase1_overrides_dir_and_config_path_honoured(tmp_path):
     ov.mkdir(parents=True)
     (ov / "topic_init.md").write_text("copy text")
     (ov / "README.md").write_text("not a stage key")
-    run(StubArc(), tmp_path, system="C", overrides_dir=ov, config_path=_c_yaml(tmp_path))
+    run(StubArc(), tmp_path, system="C", overrides_dir=ov, config_path=_c_yaml(tmp_path), states_dir=tmp_path / "states")
     snap, c = _snap_cfg(tmp_path)
     assert c["prompts"]["extra_prompts"] == {"topic_init": "/work/prompts/extra/topic_init.md"}
     assert (snap / "prompts/extra/topic_init.md").read_text() == "copy text"
@@ -753,6 +753,7 @@ def replay(stub, tmp_path, case, name="replay", **kw):
     ov.mkdir(parents=True, exist_ok=True)
     (ov / "literature_screen.md").write_text("keep landmark papers")
     return arc_runner.replay_stage(case, ov, _c_yaml(tmp_path), tmp_path / name, suite_dir=tmp_path / "suite",
+                                   states_dir=tmp_path / "states",
                                    cfg=cfg(), agent=kw.pop("agent", make_agent()[0]), launch=stub, kill=stub.kill,
                                    poll_s=0.01, docker=FakeDocker(), **kw)
 
@@ -814,3 +815,17 @@ def test_config_path_outside_allowed_dirs_refused(tmp_path):
         with pytest.raises(ValueError, match="config_path"):
             run(StubArc(), tmp_path, system="C", config_path=p)
     assert not (tmp_path / "run").exists() or not list((tmp_path / "run").glob("*__seed*"))
+
+
+def test_config_path_elsewhere_with_matching_name_refused(tmp_path):
+    p = tmp_path / "elsewhere" / "states" / "round-1" / "C.yaml"
+    p.parent.mkdir(parents=True)
+    p.write_text((ROOT / "navigator/config/C.yaml").read_text())
+    for kw in ({}, {"states_dir": tmp_path / "runs" / "states"}):  # a matching name is not enough
+        with pytest.raises(ValueError, match="config_path"):
+            run(StubArc(), tmp_path, system="C", config_path=p, **kw)
+    with pytest.raises(ValueError, match="config_path"):  # inside states_dir but not a round-<n>/C.yaml
+        q = tmp_path / "runs" / "states" / "C.yaml"
+        q.parent.mkdir(parents=True)
+        q.write_text(p.read_text())
+        run(StubArc(), tmp_path, system="C", config_path=q, states_dir=tmp_path / "runs" / "states")

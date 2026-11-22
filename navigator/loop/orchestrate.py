@@ -140,7 +140,8 @@ def _protocol(deps: LoopDeps, out: Path, repo_root: Path, topics: list[str], see
     c0 = c0 if c0.exists() else repo_root / C_CONFIG
     cfg = deps.cfg
     proto = {**deps.protocol(), "c_yaml_initial_sha256": hashlib.sha256(c0.read_bytes()).hexdigest(),
-             "agent": cfg.agent.model_dump(mode="json"), "judge": cfg.judge.model_dump(mode="json"),
+             "agent": cfg.agent.model_dump(mode="json", exclude={"tpm", "tpd", "rpm"}),  # rate limits: operational
+             "judge": cfg.judge.model_dump(mode="json", exclude={"tpm", "tpd", "rpm"}),
              "seeds_per_evaluation": len(seeds), "topics": list(topics), "metrics": list(METRICS),
              "gate_k": cfg.loop.gate_k, "max_new_cases_per_round": cfg.loop.max_new_cases_per_round,
              "max_suite_cases": cfg.loop.max_suite_cases, "rounds_cap": MAX_ROUNDS}

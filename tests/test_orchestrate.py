@@ -830,3 +830,89 @@ def test_copy_changed_rechecks_yaml_bounds(tmp_path, repo):
     with pytest.raises(allowlist.DisallowedChange, match="bounds"):
         orchestrate._copy_changed([copy / "navigator/config/C.yaml"], copy, repo)
     assert (repo / "navigator/config/C.yaml").read_text() == text
+
+
+# ================= Task 16b re-review =================
+
+def test_noise_config_hash_ignores_budgets(tmp_path):
+    import yaml as _y
+    from navigator.loop.deps import noise_meta
+    base = ROOT / "navigator/config/base.yaml"
+    d = _y.safe_load(base.read_text())
+    d["budgets"]["per_run_usd"] = 7.0
+    d["budgets"]["total_usd"] = 700.0
+    other = tmp_path / "base.yaml"
+    other.write_text(_y.safe_dump(d))
+    judge = ROOT / "navigator/scoring/judge_prompt.txt"
+    assert noise_meta(CFG, SPLIT.dev, base, judge) == noise_meta(CFG, SPLIT.dev, other, judge)
+    d["seeds"] = 5
+    other.write_text(_y.safe_dump(d))
+    assert noise_meta(CFG, SPLIT.dev, base, judge)["config_hash"] != noise_meta(CFG, SPLIT.dev, other, judge)["config_hash"]
+
+
+def test_real_deps_protocol_ignores_rate_limits_in_model_specs(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    go(d, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    proto = json.loads((tmp_path / "runs/protocol.json").read_text())
+    assert not {"tpm", "tpd", "rpm"} & set(proto["agent"]) and proto["agent"]["model"] == CFG.agent.model
+
+
+class PerRunCapDeps(FakeDeps):
+    """The copy evaluation's ARC run already spent `spent` USD (its checkpoint): like run_phase1 on resume, it
+    raises per_run EVERY time that spend reaches the cap, not just once."""
+
+    def __init__(self, *a, spent=1.0, **k):
+        super().__init__(*a, **k)
+        self.spent = spent
+
+    def evaluate(self, overrides_dir, config_path, topics, seeds, tag):
+        if "improver-" in str(config_path) and self.spent >= self.spend.budgets.per_run_usd:
+            raise BudgetExceeded(f"per_run cap hit: spent {self.spent:.4f} of {self.spend.budgets.per_run_usd} USD")
+        return super().evaluate(overrides_dir, config_path, topics, seeds, tag)
+
+
+def _cli_env(monkeypatch, tmp_path, repo, approver_answers):
+    made = []
+
+    def make(cfg, loop_dir, dry_run, topics):
+        d = PerRunCapDeps(tmp_path, budgets=cfg.budgets)
+        made.append(d)
+        return d
+    monkeypatch.setattr(cli, "_make_deps", make)
+    monkeypatch.setattr(cli, "REPO_ROOT", repo)
+    monkeypatch.setattr(cli, "_approver", lambda: ScriptedApprover(list(approver_answers)))
+    return made
+
+
+def test_per_run_stop_then_cap_raise_then_resume_completes(tmp_path, repo, monkeypatch, capsys):
+    made = _cli_env(monkeypatch, tmp_path, repo, ["approve"])
+    base = ["--run", "--confirm-live", "--rounds", "1", "--runs-dir", str(tmp_path / "runs"), "--total-cap", "100"]
+    assert cli.main(base) == 3
+    assert "per_run" in capsys.readouterr().err
+    assert cli.main(base) == 3  # same cap: the resumed run trips again
+    assert cli.main(base + ["--per-run-cap", "2"]) == 0  # raised for this invocation only: completes
+    assert (tmp_path / "runs/frozen_round.json").exists() and (repo / OVR).exists()
+    assert [d.spend.budgets.per_run_usd for d in made] == [CFG.budgets.per_run_usd] * 2 + [2.0]
+
+
+def test_cli_cap_overrides_apply_for_this_invocation_only(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "_start", lambda *a, **k: seen.append(k["budgets"]) or 0)
+    before = (ROOT / "navigator/config/base.yaml").read_bytes()
+    assert cli.main(["--run", "--confirm-live", "--total-cap", "100", "--per-run-cap", "5",
+                     "--per-round-cap", "40"]) == 0
+    assert cli.main(["--run", "--confirm-live", "--total-cap", "100"]) == 0
+    assert (seen[0].per_run_usd, seen[0].per_round_usd, seen[0].total_usd) == (5.0, 40.0, 100.0)
+    assert (seen[1].per_run_usd, seen[1].per_round_usd) == (CFG.budgets.per_run_usd, CFG.budgets.per_round_usd)
+    assert (ROOT / "navigator/config/base.yaml").read_bytes() == before  # no file is edited
+
+
+def test_cli_cap_overrides_validated_ordering(monkeypatch, capsys):
+    called = []
+    monkeypatch.setattr(cli, "_start", lambda *a, **k: called.append(a) or 0)
+    live = ["--run", "--confirm-live"]
+    for bad in (["--total-cap", "100", "--per-run-cap", "50", "--per-round-cap", "10"],
+                ["--total-cap", "10", "--per-run-cap", "20"], ["--total-cap", "100", "--per-run-cap", "inf"],
+                ["--total-cap", "100", "--per-round-cap", "0"], ["--total-cap", "nan"], ["--per-run-cap", "1"]):
+        assert cli.main(live + bad) == 2, bad
+    assert called == []
