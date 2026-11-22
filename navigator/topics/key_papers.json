@@ -1,0 +1,1028 @@
+{
+  "status": "proposed",
+  "reviewed_by": null,
+  "T": "2025-08-01",
+  "method": "OpenAlex works search on the area name, published before T, type article or preprint, sorted by cited_by_count, top 10 with a DOI or arXiv id; team must review",
+  "topics": {
+    "ML01": {
+      "area": "Dropout regularization for neural networks",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Dropout regularization for neural networks,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1145/3065386",
+          "openalex_id": "https://openalex.org/W2163605009",
+          "title": "ImageNet classification with deep convolutional neural networks",
+          "doi": "10.1145/3065386",
+          "arxiv_id": null,
+          "publication_date": "2017-05-24",
+          "cited_by_count": 118319
+        },
+        {
+          "key": "arxiv:1502.03167",
+          "openalex_id": "https://openalex.org/W1836465849",
+          "title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift",
+          "doi": "10.48550/arxiv.1502.03167",
+          "arxiv_id": "1502.03167",
+          "publication_date": "2015-02-11",
+          "cited_by_count": 43196
+        },
+        {
+          "key": "arxiv:2104.00298",
+          "openalex_id": "https://openalex.org/W3145444543",
+          "title": "EfficientNetV2: Smaller Models and Faster Training",
+          "doi": "10.48550/arxiv.2104.00298",
+          "arxiv_id": "2104.00298",
+          "publication_date": "2021-04-01",
+          "cited_by_count": 6508
+        },
+        {
+          "key": "arxiv:1409.2329",
+          "openalex_id": "https://openalex.org/W1591801644",
+          "title": "Recurrent Neural Network Regularization",
+          "doi": "10.48550/arxiv.1409.2329",
+          "arxiv_id": "1409.2329",
+          "publication_date": "2014-09-08",
+          "cited_by_count": 3784
+        },
+        {
+          "key": "arxiv:1511.00363",
+          "openalex_id": "https://openalex.org/W1902934009",
+          "title": "BinaryConnect: Training Deep Neural Networks with binary weights during propagations",
+          "doi": "10.48550/arxiv.1511.00363",
+          "arxiv_id": "1511.00363",
+          "publication_date": "2015-11-02",
+          "cited_by_count": 3368
+        },
+        {
+          "key": "doi:10.1109/tgrs.2016.2584107",
+          "openalex_id": "https://openalex.org/W2500751094",
+          "title": "Deep Feature Extraction and Classification of Hyperspectral Images Based on Convolutional Neural Networks",
+          "doi": "10.1109/tgrs.2016.2584107",
+          "arxiv_id": null,
+          "publication_date": "2016-07-19",
+          "cited_by_count": 3235
+        },
+        {
+          "key": "doi:10.1109/tpami.2021.3057446",
+          "openalex_id": "https://openalex.org/W3030364939",
+          "title": "A continual learning survey: Defying forgetting in classification tasks",
+          "doi": "10.1109/tpami.2021.3057446",
+          "arxiv_id": "1909.08383",
+          "publication_date": "2021-01-01",
+          "cited_by_count": 3083
+        },
+        {
+          "key": "arxiv:1706.05394",
+          "openalex_id": "https://openalex.org/W2682189153",
+          "title": "A Closer Look at Memorization in Deep Networks",
+          "doi": "10.48550/arxiv.1706.05394",
+          "arxiv_id": "1706.05394",
+          "publication_date": "2017-06-16",
+          "cited_by_count": 2501
+        },
+        {
+          "key": "arxiv:1606.04586",
+          "openalex_id": "https://openalex.org/W2963435192",
+          "title": "Regularization With Stochastic Transformations and Perturbations for Deep Semi-Supervised Learning",
+          "doi": "10.48550/arxiv.1606.04586",
+          "arxiv_id": "1606.04586",
+          "publication_date": "2016-06-14",
+          "cited_by_count": 1376
+        },
+        {
+          "key": "arxiv:1810.12890",
+          "openalex_id": "https://openalex.org/W2890166761",
+          "title": "DropBlock: A regularization method for convolutional networks",
+          "doi": "10.48550/arxiv.1810.12890",
+          "arxiv_id": "1810.12890",
+          "publication_date": "2018-10-30",
+          "cited_by_count": 1231
+        }
+      ]
+    },
+    "ML04": {
+      "area": "Feature scaling for nearest-neighbour classification",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Feature scaling for nearest-neighbour classification,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1007/s11119-016-9458-5",
+          "openalex_id": "https://openalex.org/W2412887352",
+          "title": "Machine vision for counting fruit on mango tree canopies",
+          "doi": "10.1007/s11119-016-9458-5",
+          "arxiv_id": null,
+          "publication_date": "2016-05-31",
+          "cited_by_count": 158
+        },
+        {
+          "key": "doi:10.1007/s12652-021-03685-w",
+          "openalex_id": "https://openalex.org/W4205370550",
+          "title": "Classification and yield prediction in smart agriculture system using IoT",
+          "doi": "10.1007/s12652-021-03685-w",
+          "arxiv_id": null,
+          "publication_date": "2022-01-05",
+          "cited_by_count": 148
+        },
+        {
+          "key": "doi:10.1109/tits.2020.2981941",
+          "openalex_id": "https://openalex.org/W3014841208",
+          "title": "Heart Rate Variability for Classification of Alert Versus Sleep Deprived Drivers in Real Road Driving Conditions",
+          "doi": "10.1109/tits.2020.2981941",
+          "arxiv_id": null,
+          "publication_date": "2020-04-02",
+          "cited_by_count": 134
+        },
+        {
+          "key": "doi:10.1016/j.biosystemseng.2009.07.002",
+          "openalex_id": "https://openalex.org/W2061013853",
+          "title": "Local feature-based identification and classification for orchard insects",
+          "doi": "10.1016/j.biosystemseng.2009.07.002",
+          "arxiv_id": null,
+          "publication_date": "2009-08-29",
+          "cited_by_count": 132
+        },
+        {
+          "key": "doi:10.1016/j.jag.2019.101980",
+          "openalex_id": "https://openalex.org/W2982652103",
+          "title": "Efficacy of multi-season Sentinel-2 imagery for compositional vegetation classification",
+          "doi": "10.1016/j.jag.2019.101980",
+          "arxiv_id": null,
+          "publication_date": "2019-10-28",
+          "cited_by_count": 101
+        },
+        {
+          "key": "doi:10.1093/bioinformatics/14.2.139",
+          "openalex_id": "https://openalex.org/W2109306224",
+          "title": "Feature selection for genetic sequence classification.",
+          "doi": "10.1093/bioinformatics/14.2.139",
+          "arxiv_id": null,
+          "publication_date": "1998-01-01",
+          "cited_by_count": 99
+        },
+        {
+          "key": "doi:10.1038/s41598-024-51825-x",
+          "openalex_id": "https://openalex.org/W4391006443",
+          "title": "Dataset meta-level and statistical features affect machine learning performance",
+          "doi": "10.1038/s41598-024-51825-x",
+          "arxiv_id": null,
+          "publication_date": "2024-01-19",
+          "cited_by_count": 97
+        },
+        {
+          "key": "doi:10.1016/j.sciaf.2020.e00456",
+          "openalex_id": "https://openalex.org/W3036657808",
+          "title": "Development of an ensemble approach to chronic kidney disease diagnosis",
+          "doi": "10.1016/j.sciaf.2020.e00456",
+          "arxiv_id": null,
+          "publication_date": "2020-06-17",
+          "cited_by_count": 84
+        },
+        {
+          "key": "doi:10.1007/s00521-020-05195-w",
+          "openalex_id": "https://openalex.org/W3044668093",
+          "title": "VisDroid: Android malware classification based on local and global image features, bag of visual words and machine learning techniques",
+          "doi": "10.1007/s00521-020-05195-w",
+          "arxiv_id": null,
+          "publication_date": "2020-07-20",
+          "cited_by_count": 77
+        },
+        {
+          "key": "doi:10.1016/j.medengphy.2021.03.005",
+          "openalex_id": "https://openalex.org/W3147609134",
+          "title": "Data-driven gait analysis for diagnosis and severity rating of Parkinson\u2019s disease",
+          "doi": "10.1016/j.medengphy.2021.03.005",
+          "arxiv_id": null,
+          "publication_date": "2021-03-26",
+          "cited_by_count": 76
+        }
+      ]
+    },
+    "ML06": {
+      "area": "Learning-rate schedules for logistic regression",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Learning-rate schedules for logistic regression,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1080/10494820.2020.1727529",
+          "openalex_id": "https://openalex.org/W3007158916",
+          "title": "Prediction of students\u2019 early dropout based on their interaction logs in online learning environment",
+          "doi": "10.1080/10494820.2020.1727529",
+          "arxiv_id": null,
+          "publication_date": "2020-02-19",
+          "cited_by_count": 234
+        },
+        {
+          "key": "doi:10.1097/xcs.0000000000001171",
+          "openalex_id": "https://openalex.org/W4403544260",
+          "title": "Obstetrics and Gynecology",
+          "doi": "10.1097/xcs.0000000000001171",
+          "arxiv_id": null,
+          "publication_date": "2024-10-16",
+          "cited_by_count": 109
+        },
+        {
+          "key": "doi:10.1542/peds.103.s3.1353",
+          "openalex_id": "https://openalex.org/W2099592687",
+          "title": "Instruction, Timeliness, and Medical Influences Affecting Toilet Training",
+          "doi": "10.1542/peds.103.s3.1353",
+          "arxiv_id": null,
+          "publication_date": "1999-06-01",
+          "cited_by_count": 106
+        },
+        {
+          "key": "doi:10.1371/journal.pone.0056688",
+          "openalex_id": "https://openalex.org/W2090473751",
+          "title": "Prevalence and Associated Risk Factors of Dyslexic Children in a Middle-Sized City of China: A Cross-Sectional Study",
+          "doi": "10.1371/journal.pone.0056688",
+          "arxiv_id": null,
+          "publication_date": "2013-02-15",
+          "cited_by_count": 103
+        },
+        {
+          "key": "arxiv:2310.07831",
+          "openalex_id": "https://openalex.org/W4387634869",
+          "title": "Optimal Linear Decay Learning Rate Schedules and Further Refinements",
+          "doi": "10.48550/arxiv.2310.07831",
+          "arxiv_id": "2310.07831",
+          "publication_date": "2023-10-11",
+          "cited_by_count": 81
+        },
+        {
+          "key": "doi:10.1016/j.ejcts.2006.01.015",
+          "openalex_id": "https://openalex.org/W2156001545",
+          "title": "Incidence and management of complications after neoadjuvant chemotherapy followed by extrapleural pneumonectomy for malignant pleural mesothelioma\u2606",
+          "doi": "10.1016/j.ejcts.2006.01.015",
+          "arxiv_id": null,
+          "publication_date": "2006-02-22",
+          "cited_by_count": 81
+        },
+        {
+          "key": "doi:10.1038/s41746-022-00594-w",
+          "openalex_id": "https://openalex.org/W4224211318",
+          "title": "Machine learning approaches to predicting no-shows in pediatric medical appointment",
+          "doi": "10.1038/s41746-022-00594-w",
+          "arxiv_id": null,
+          "publication_date": "2022-04-20",
+          "cited_by_count": 73
+        },
+        {
+          "key": "doi:10.1177/1932296815614866",
+          "openalex_id": "https://openalex.org/W2213780140",
+          "title": "Machine-Learning-Based Prediction of a Missed Scheduled Clinical Appointment by Patients With Diabetes",
+          "doi": "10.1177/1932296815614866",
+          "arxiv_id": null,
+          "publication_date": "2015-11-10",
+          "cited_by_count": 62
+        },
+        {
+          "key": "doi:10.1371/journal.pone.0267749",
+          "openalex_id": "https://openalex.org/W3201856297",
+          "title": "Posttraumatic stress disorder hyperarousal event detection using smartwatch physiological and activity data",
+          "doi": "10.1371/journal.pone.0267749",
+          "arxiv_id": "2109.14743",
+          "publication_date": "2022-05-18",
+          "cited_by_count": 54
+        },
+        {
+          "key": "doi:10.1016/j.jclinane.2023.111103",
+          "openalex_id": "https://openalex.org/W4323637291",
+          "title": "Development and validation of a machine learning ASA-score to identify candidates for comprehensive preoperative screening and risk stratification",
+          "doi": "10.1016/j.jclinane.2023.111103",
+          "arxiv_id": null,
+          "publication_date": "2023-03-08",
+          "cited_by_count": 49
+        }
+      ]
+    },
+    "ML14": {
+      "area": "Conformal prediction intervals for regression",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Conformal prediction intervals for regression,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1080/01621459.2017.1307116",
+          "openalex_id": "https://openalex.org/W2964060211",
+          "title": "Distribution-Free Predictive Inference for Regression",
+          "doi": "10.1080/01621459.2017.1307116",
+          "arxiv_id": "1604.04173",
+          "publication_date": "2018-06-08",
+          "cited_by_count": 2142
+        },
+        {
+          "key": "arxiv:1905.03222",
+          "openalex_id": "https://openalex.org/W2946063682",
+          "title": "Conformalized Quantile Regression",
+          "doi": "10.48550/arxiv.1905.03222",
+          "arxiv_id": "1905.03222",
+          "publication_date": "2019-05-08",
+          "cited_by_count": 885
+        },
+        {
+          "key": "doi:10.1214/20-aos1965",
+          "openalex_id": "https://openalex.org/W2943913950",
+          "title": "Predictive inference with the jackknife+",
+          "doi": "10.1214/20-aos1965",
+          "arxiv_id": "1905.02928",
+          "publication_date": "2021-01-28",
+          "cited_by_count": 754
+        },
+        {
+          "key": "doi:10.1007/s10994-014-5453-0",
+          "openalex_id": "https://openalex.org/W2163517193",
+          "title": "Regression conformal prediction with random forests",
+          "doi": "10.1007/s10994-014-5453-0",
+          "arxiv_id": null,
+          "publication_date": "2014-07-09",
+          "cited_by_count": 233
+        },
+        {
+          "key": "doi:10.1080/00031305.2019.1585288",
+          "openalex_id": "https://openalex.org/W2938336646",
+          "title": "Random Forest Prediction Intervals",
+          "doi": "10.1080/00031305.2019.1585288",
+          "arxiv_id": null,
+          "publication_date": "2019-06-04",
+          "cited_by_count": 167
+        },
+        {
+          "key": "doi:10.1002/sta4.261",
+          "openalex_id": "https://openalex.org/W3007132401",
+          "title": "A comparison of some conformal quantile regression methods",
+          "doi": "10.1002/sta4.261",
+          "arxiv_id": "1909.05433",
+          "publication_date": "2020-01-01",
+          "cited_by_count": 162
+        },
+        {
+          "key": "doi:10.1016/j.xphs.2020.09.055",
+          "openalex_id": "https://openalex.org/W3093152954",
+          "title": "Predicting With Confidence: Using Conformal Prediction in Drug Discovery",
+          "doi": "10.1016/j.xphs.2020.09.055",
+          "arxiv_id": null,
+          "publication_date": "2020-10-16",
+          "cited_by_count": 147
+        },
+        {
+          "key": "doi:10.1109/tnnls.2022.3217694",
+          "openalex_id": "https://openalex.org/W4308369811",
+          "title": "Ensemble Conformalized Quantile Regression for Probabilistic Time Series Forecasting",
+          "doi": "10.1109/tnnls.2022.3217694",
+          "arxiv_id": "2202.08756",
+          "publication_date": "2022-11-04",
+          "cited_by_count": 141
+        },
+        {
+          "key": "doi:10.1016/j.neunet.2011.05.008",
+          "openalex_id": "https://openalex.org/W2010546252",
+          "title": "Reliable prediction intervals with regression neural networks",
+          "doi": "10.1016/j.neunet.2011.05.008",
+          "arxiv_id": "2312.09606",
+          "publication_date": "2011-06-20",
+          "cited_by_count": 141
+        },
+        {
+          "key": "doi:10.1029/2005jd006154",
+          "openalex_id": "https://openalex.org/W2048512746",
+          "title": "Statistical uncertainty of eddy flux\u2013based estimates of gross ecosystem carbon exchange at Howland Forest, Maine",
+          "doi": "10.1029/2005jd006154",
+          "arxiv_id": null,
+          "publication_date": "2006-03-11",
+          "cited_by_count": 123
+        }
+      ]
+    },
+    "ML15": {
+      "area": "Feature selection for classification",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Feature selection for classification,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1109/tkde.2009.191",
+          "openalex_id": "https://openalex.org/W2165698076",
+          "title": "A Survey on Transfer Learning",
+          "doi": "10.1109/tkde.2009.191",
+          "arxiv_id": null,
+          "publication_date": "2009-10-16",
+          "cited_by_count": 27803
+        },
+        {
+          "key": "doi:10.1109/tpami.2005.159",
+          "openalex_id": "https://openalex.org/W2154053567",
+          "title": "Feature selection based on mutual information criteria of max-dependency, max-relevance, and min-redundancy",
+          "doi": "10.1109/tpami.2005.159",
+          "arxiv_id": null,
+          "publication_date": "2005-06-22",
+          "cited_by_count": 11892
+        },
+        {
+          "key": "doi:10.1023/a:1012487302797",
+          "openalex_id": "https://openalex.org/W2143426320",
+          "title": "Gene Selection for Cancer Classification using Support Vector Machines",
+          "doi": "10.1023/a:1012487302797",
+          "arxiv_id": null,
+          "publication_date": "2002-01-01",
+          "cited_by_count": 11764
+        },
+        {
+          "key": "doi:10.1016/j.patrec.2009.09.011",
+          "openalex_id": "https://openalex.org/W2011430131",
+          "title": "Data clustering: 50 years beyond K-means",
+          "doi": "10.1016/j.patrec.2009.09.011",
+          "arxiv_id": null,
+          "publication_date": "2009-09-10",
+          "cited_by_count": 11587
+        },
+        {
+          "key": "doi:10.1109/34.824819",
+          "openalex_id": "https://openalex.org/W2132549764",
+          "title": "Statistical pattern recognition: a review",
+          "doi": "10.1109/34.824819",
+          "arxiv_id": null,
+          "publication_date": "2000-01-01",
+          "cited_by_count": 7804
+        },
+        {
+          "key": "doi:10.18637/jss.v036.i11",
+          "openalex_id": "https://openalex.org/W2156665896",
+          "title": "Feature Selection with the Boruta Package",
+          "doi": "10.18637/jss.v036.i11",
+          "arxiv_id": null,
+          "publication_date": "2010-01-01",
+          "cited_by_count": 6485
+        },
+        {
+          "key": "arxiv:1502.02791",
+          "openalex_id": "https://openalex.org/W2159291411",
+          "title": "Learning Transferable Features with Deep Adaptation Networks",
+          "doi": "10.48550/arxiv.1502.02791",
+          "arxiv_id": "1502.02791",
+          "publication_date": "2015-02-10",
+          "cited_by_count": 5086
+        },
+        {
+          "key": "doi:10.1136/ard.2009.108233",
+          "openalex_id": "https://openalex.org/W2156605473",
+          "title": "The development of Assessment of SpondyloArthritis international Society classification criteria for axial spondyloarthritis (part II): validation and final selection",
+          "doi": "10.1136/ard.2009.108233",
+          "arxiv_id": null,
+          "publication_date": "2009-03-18",
+          "cited_by_count": 4180
+        },
+        {
+          "key": "doi:10.3233/ida-1997-1302",
+          "openalex_id": "https://openalex.org/W2133462743",
+          "title": "Feature Selection for Classification",
+          "doi": "10.3233/ida-1997-1302",
+          "arxiv_id": null,
+          "publication_date": "1997-01-01",
+          "cited_by_count": 4094
+        },
+        {
+          "key": "doi:10.1021/ci034160g",
+          "openalex_id": "https://openalex.org/W1988195734",
+          "title": "Random Forest: A Classification and Regression Tool for Compound Classification and QSAR Modeling",
+          "doi": "10.1021/ci034160g",
+          "arxiv_id": null,
+          "publication_date": "2003-11-01",
+          "cited_by_count": 4040
+        }
+      ]
+    },
+    "ML17": {
+      "area": "Topic modelling for text corpora",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Topic modelling for text corpora,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.5555/944919.944937",
+          "openalex_id": "https://openalex.org/W1880262756",
+          "title": "Latent dirichlet allocation",
+          "doi": "10.5555/944919.944937",
+          "arxiv_id": null,
+          "publication_date": "2003-03-01",
+          "cited_by_count": 46725
+        },
+        {
+          "key": "doi:10.1016/j.poetic.2013.08.004",
+          "openalex_id": "https://openalex.org/W2117667023",
+          "title": "Exploiting affinities between topic modeling and the sociological perspective on culture: Application to newspaper coverage of U.S. government arts funding",
+          "doi": "10.1016/j.poetic.2013.08.004",
+          "arxiv_id": null,
+          "publication_date": "2013-11-08",
+          "cited_by_count": 1432
+        },
+        {
+          "key": "arxiv:1912.02164",
+          "openalex_id": "https://openalex.org/W2993398598",
+          "title": "Plug and Play Language Models: A Simple Approach to Controlled Text Generation",
+          "doi": "10.48550/arxiv.1912.02164",
+          "arxiv_id": "1912.02164",
+          "publication_date": "2019-12-04",
+          "cited_by_count": 1038
+        },
+        {
+          "key": "doi:10.5194/soil-6-35-2020",
+          "openalex_id": "https://openalex.org/W2972050955",
+          "title": "Machine learning and soil sciences: a review aided by machine learning tools",
+          "doi": "10.5194/soil-6-35-2020",
+          "arxiv_id": null,
+          "publication_date": "2020-02-06",
+          "cited_by_count": 627
+        },
+        {
+          "key": "arxiv:1205.2662",
+          "openalex_id": "https://openalex.org/W2161353674",
+          "title": "On Smoothing and Inference for Topic Models",
+          "doi": "10.48550/arxiv.1205.2662",
+          "arxiv_id": "1205.2662",
+          "publication_date": "2012-05-09",
+          "cited_by_count": 521
+        },
+        {
+          "key": "doi:10.5555/1577069.1755845",
+          "openalex_id": "https://openalex.org/W2116137244",
+          "title": "Distributed Algorithms for Topic Models",
+          "doi": "10.5555/1577069.1755845",
+          "arxiv_id": null,
+          "publication_date": "2009-12-01",
+          "cited_by_count": 489
+        },
+        {
+          "key": "doi:10.1016/s0167-6393(00)00028-5",
+          "openalex_id": "https://openalex.org/W2426479676",
+          "title": "Prosody-based automatic segmentation of speech into sentences and topics",
+          "doi": "10.1016/s0167-6393(00)00028-5",
+          "arxiv_id": null,
+          "publication_date": "2000-09-01",
+          "cited_by_count": 485
+        },
+        {
+          "key": "doi:10.1016/s0167-6393(01)00061-9",
+          "openalex_id": "https://openalex.org/W2016243284",
+          "title": "The LIMSI Broadcast News transcription system",
+          "doi": "10.1016/s0167-6393(01)00061-9",
+          "arxiv_id": null,
+          "publication_date": "2002-05-01",
+          "cited_by_count": 449
+        },
+        {
+          "key": "arxiv:1206.3298",
+          "openalex_id": "https://openalex.org/W1915315806",
+          "title": "Continuous Time Dynamic Topic Models",
+          "doi": "10.48550/arxiv.1206.3298",
+          "arxiv_id": "1206.3298",
+          "publication_date": "2012-06-13",
+          "cited_by_count": 436
+        },
+        {
+          "key": "doi:10.1016/j.eswa.2015.02.055",
+          "openalex_id": "https://openalex.org/W1988680150",
+          "title": "An analysis of the coherence of descriptors in topic modeling",
+          "doi": "10.1016/j.eswa.2015.02.055",
+          "arxiv_id": null,
+          "publication_date": "2015-03-09",
+          "cited_by_count": 430
+        }
+      ]
+    },
+    "ML20": {
+      "area": "Classical time series forecasting",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Classical time series forecasting,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1016/j.ijforecast.2019.07.001",
+          "openalex_id": "https://openalex.org/W2607045400",
+          "title": "DeepAR: Probabilistic forecasting with autoregressive recurrent networks",
+          "doi": "10.1016/j.ijforecast.2019.07.001",
+          "arxiv_id": "1704.04110",
+          "publication_date": "2019-10-19",
+          "cited_by_count": 4022
+        },
+        {
+          "key": "doi:10.1137/1114019",
+          "openalex_id": "https://openalex.org/W2137295153",
+          "title": "Non-Parametric Estimation of a Multivariate Probability Density",
+          "doi": "10.1137/1114019",
+          "arxiv_id": null,
+          "publication_date": "1969-01-01",
+          "cited_by_count": 2246
+        },
+        {
+          "key": "arxiv:2403.07815",
+          "openalex_id": "https://openalex.org/W4392781393",
+          "title": "Chronos: Learning the Language of Time Series",
+          "doi": "10.48550/arxiv.2403.07815",
+          "arxiv_id": "2403.07815",
+          "publication_date": "2024-11-01",
+          "cited_by_count": 1952
+        },
+        {
+          "key": "doi:10.1016/j.trc.2017.10.016",
+          "openalex_id": "https://openalex.org/W2695874637",
+          "title": "Short-term forecasting of passenger demand under on-demand ride services: A spatio-temporal deep learning approach",
+          "doi": "10.1016/j.trc.2017.10.016",
+          "arxiv_id": "1706.06279",
+          "publication_date": "2017-10-24",
+          "cited_by_count": 829
+        },
+        {
+          "key": "arxiv:1801.02143",
+          "openalex_id": "https://openalex.org/W2782791108",
+          "title": "Deep Bidirectional and Unidirectional LSTM Recurrent Neural Network for Network-wide Traffic Speed Prediction",
+          "doi": "10.48550/arxiv.1801.02143",
+          "arxiv_id": "1801.02143",
+          "publication_date": "2018-01-07",
+          "cited_by_count": 751
+        },
+        {
+          "key": "arxiv:2202.01381",
+          "openalex_id": "https://openalex.org/W4221148002",
+          "title": "ETSformer: Exponential Smoothing Transformers for Time-series Forecasting",
+          "doi": "10.48550/arxiv.2202.01381",
+          "arxiv_id": "2202.01381",
+          "publication_date": "2022-02-03",
+          "cited_by_count": 668
+        },
+        {
+          "key": "doi:10.1016/j.apenergy.2018.12.042",
+          "openalex_id": "https://openalex.org/W2906033034",
+          "title": "Day-ahead building-level load forecasts using deep learning vs. traditional time-series techniques",
+          "doi": "10.1016/j.apenergy.2018.12.042",
+          "arxiv_id": null,
+          "publication_date": "2018-12-20",
+          "cited_by_count": 531
+        },
+        {
+          "key": "arxiv:2202.01575",
+          "openalex_id": "https://openalex.org/W4226362568",
+          "title": "CoST: Contrastive Learning of Disentangled Seasonal-Trend Representations for Time Series Forecasting",
+          "doi": "10.48550/arxiv.2202.01575",
+          "arxiv_id": "2202.01575",
+          "publication_date": "2022-02-03",
+          "cited_by_count": 485
+        },
+        {
+          "key": "doi:10.5547/issn0195-6574-ej-vol21-no1-1",
+          "openalex_id": "https://openalex.org/W4239149204",
+          "title": "Explaining Cointegration Analysis: Part 1",
+          "doi": "10.5547/issn0195-6574-ej-vol21-no1-1",
+          "arxiv_id": null,
+          "publication_date": "2000-01-01",
+          "cited_by_count": 473
+        },
+        {
+          "key": "doi:10.1016/j.jjimei.2022.100058",
+          "openalex_id": "https://openalex.org/W4206062825",
+          "title": "Time-series forecasting of seasonal items sales using machine learning \u2013 A comparative analysis",
+          "doi": "10.1016/j.jjimei.2022.100058",
+          "arxiv_id": null,
+          "publication_date": "2022-01-20",
+          "cited_by_count": 466
+        }
+      ]
+    },
+    "ML21": {
+      "area": "Causal structure learning from data",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Causal structure learning from data,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1111/j.1539-6053.2009.01034.x",
+          "openalex_id": "https://openalex.org/W2115123524",
+          "title": "Enrichment Effects on Adult Cognitive Development: Can the Functional Capacity of Older Adults Be Preserved and Enhanced?",
+          "doi": "10.1111/j.1539-6053.2009.01034.x",
+          "arxiv_id": null,
+          "publication_date": "2008-10-01",
+          "cited_by_count": 1798
+        },
+        {
+          "key": "arxiv:2207.01848",
+          "openalex_id": "https://openalex.org/W4302009014",
+          "title": "TabPFN: A Transformer That Solves Small Tabular Classification Problems in a Second",
+          "doi": "10.48550/arxiv.2207.01848",
+          "arxiv_id": "2207.01848",
+          "publication_date": "2022-07-05",
+          "cited_by_count": 1248
+        },
+        {
+          "key": "doi:10.1016/j.ijresmar.2020.04.005",
+          "openalex_id": "https://openalex.org/W3081095512",
+          "title": "Machine learning and AI in marketing \u2013 Connecting computing power to human insights",
+          "doi": "10.1016/j.ijresmar.2020.04.005",
+          "arxiv_id": null,
+          "publication_date": "2020-08-21",
+          "cited_by_count": 858
+        },
+        {
+          "key": "doi:10.1207/s15516709cog1401_5",
+          "openalex_id": "https://openalex.org/W2007092891",
+          "title": "First Principles Organize Attention to and Learning About Relevant Data: Number and the Animate\u2010Inanimate Distinction as Examples",
+          "doi": "10.1207/s15516709cog1401_5",
+          "arxiv_id": null,
+          "publication_date": "1990-01-01",
+          "cited_by_count": 818
+        },
+        {
+          "key": "doi:10.1023/a:1009730122752",
+          "openalex_id": "https://openalex.org/W2166103330",
+          "title": "Bayesian Networks for Data Mining",
+          "doi": "10.1023/a:1009730122752",
+          "arxiv_id": null,
+          "publication_date": "1997-03-01",
+          "cited_by_count": 802
+        },
+        {
+          "key": "arxiv:1309.6779",
+          "openalex_id": "https://openalex.org/W2132547334",
+          "title": "Causal Discovery with Continuous Additive Noise Models",
+          "doi": "10.48550/arxiv.1309.6779",
+          "arxiv_id": "1309.6779",
+          "publication_date": "2013-09-26",
+          "cited_by_count": 754
+        },
+        {
+          "key": "doi:10.18637/jss.v047.i11",
+          "openalex_id": "https://openalex.org/W2115984935",
+          "title": "Causal Inference Using Graphical Models with the R Package pcalg",
+          "doi": "10.18637/jss.v047.i11",
+          "arxiv_id": null,
+          "publication_date": "2012-01-01",
+          "cited_by_count": 735
+        },
+        {
+          "key": "doi:10.1108/13673270410567657",
+          "openalex_id": "https://openalex.org/W1989775972",
+          "title": "Managing knowledge: the link between culture and organizational learning",
+          "doi": "10.1108/13673270410567657",
+          "arxiv_id": null,
+          "publication_date": "2004-11-08",
+          "cited_by_count": 618
+        },
+        {
+          "key": "doi:10.1007/s10462-022-10351-w",
+          "openalex_id": "https://openalex.org/W3201412947",
+          "title": "A survey of Bayesian Network structure learning",
+          "doi": "10.1007/s10462-022-10351-w",
+          "arxiv_id": "2109.11415",
+          "publication_date": "2023-01-17",
+          "cited_by_count": 582
+        },
+        {
+          "key": "arxiv:1301.7374",
+          "openalex_id": "https://openalex.org/W1896341954",
+          "title": "Learning the Structure of Dynamic Probabilistic Networks",
+          "doi": "10.48550/arxiv.1301.7374",
+          "arxiv_id": "1301.7374",
+          "publication_date": "2013-01-30",
+          "cited_by_count": 575
+        }
+      ]
+    },
+    "ML23": {
+      "area": "Learning to rank for retrieval",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Learning to rank for retrieval,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1561/1500000016",
+          "openalex_id": "https://openalex.org/W2149427297",
+          "title": "Learning to Rank for Information Retrieval",
+          "doi": "10.1561/1500000016",
+          "arxiv_id": null,
+          "publication_date": "2009-06-27",
+          "cited_by_count": 2648
+        },
+        {
+          "key": "doi:10.1109/msp.2015.2398954",
+          "openalex_id": "https://openalex.org/W1898843043",
+          "title": "Euclidean Distance Matrices: Essential theory, algorithms, and applications",
+          "doi": "10.1109/msp.2015.2398954",
+          "arxiv_id": "1502.07541",
+          "publication_date": "2015-10-14",
+          "cited_by_count": 762
+        },
+        {
+          "key": "doi:10.1093/bioinformatics/btt474",
+          "openalex_id": "https://openalex.org/W2142016317",
+          "title": "DNorm: disease name normalization with pairwise learning to rank",
+          "doi": "10.1093/bioinformatics/btt474",
+          "arxiv_id": null,
+          "publication_date": "2013-08-21",
+          "cited_by_count": 581
+        },
+        {
+          "key": "doi:10.1007/s10791-009-9123-y",
+          "openalex_id": "https://openalex.org/W2007815473",
+          "title": "LETOR: A benchmark collection for research on learning to rank for information retrieval",
+          "doi": "10.1007/s10791-009-9123-y",
+          "arxiv_id": null,
+          "publication_date": "2010-01-01",
+          "cited_by_count": 556
+        },
+        {
+          "key": "doi:10.1561/1500000061",
+          "openalex_id": "https://openalex.org/W2725049817",
+          "title": "An Introduction to Neural Information Retrieval",
+          "doi": "10.1561/1500000061",
+          "arxiv_id": null,
+          "publication_date": "2018-12-23",
+          "cited_by_count": 501
+        },
+        {
+          "key": "arxiv:2502.18965",
+          "openalex_id": "https://openalex.org/W4416043540",
+          "title": "OneRec: Unifying Retrieve and Rank with Generative Recommender and Iterative Preference Alignment",
+          "doi": "10.48550/arxiv.2502.18965",
+          "arxiv_id": "2502.18965",
+          "publication_date": "2025-02-26",
+          "cited_by_count": 468
+        },
+        {
+          "key": "doi:10.1109/tcsvt.2021.3080920",
+          "openalex_id": "https://openalex.org/W3108274592",
+          "title": "A Decade Survey of Content Based Image Retrieval Using Deep Learning",
+          "doi": "10.1109/tcsvt.2021.3080920",
+          "arxiv_id": "2012.00641",
+          "publication_date": "2021-05-17",
+          "cited_by_count": 453
+        },
+        {
+          "key": "doi:10.1109/tcyb.2014.2336697",
+          "openalex_id": "https://openalex.org/W2123432324",
+          "title": "Learning to Rank Using User Clicks and Visual Features for Image Retrieval",
+          "doi": "10.1109/tcyb.2014.2336697",
+          "arxiv_id": null,
+          "publication_date": "2014-07-29",
+          "cited_by_count": 451
+        },
+        {
+          "key": "doi:10.1197/jamia.m2408",
+          "openalex_id": "https://openalex.org/W2109206523",
+          "title": "Identifying Patient Smoking Status from Medical Discharge Records",
+          "doi": "10.1197/jamia.m2408",
+          "arxiv_id": null,
+          "publication_date": "2007-10-18",
+          "cited_by_count": 421
+        },
+        {
+          "key": "doi:10.1587/transinf.e94.d.1854",
+          "openalex_id": "https://openalex.org/W2101626488",
+          "title": "A Short Introduction to Learning to Rank",
+          "doi": "10.1587/transinf.e94.d.1854",
+          "arxiv_id": null,
+          "publication_date": "2011-01-01",
+          "cited_by_count": 410
+        }
+      ]
+    },
+    "ML25": {
+      "area": "Reservoir computing for chaotic time series",
+      "query": {
+        "url": "https://api.openalex.org/works",
+        "filter": "title_and_abstract.search:Reservoir computing for chaotic time series,to_publication_date:2025-07-31,type:article|preprint",
+        "sort": "cited_by_count:desc",
+        "per_page": 50,
+        "select": "id,title,doi,publication_date,cited_by_count,type,locations"
+      },
+      "papers": [
+        {
+          "key": "doi:10.1137/1010093",
+          "openalex_id": "https://openalex.org/W2031753087",
+          "title": "Fractional Brownian Motions, Fractional Noises and Applications",
+          "doi": "10.1137/1010093",
+          "arxiv_id": null,
+          "publication_date": "1968-10-01",
+          "cited_by_count": 8802
+        },
+        {
+          "key": "doi:10.1038/ncomms2368",
+          "openalex_id": "https://openalex.org/W1965702053",
+          "title": "Parallel photonic information processing at gigabyte per second data rates using transient states",
+          "doi": "10.1038/ncomms2368",
+          "arxiv_id": null,
+          "publication_date": "2013-01-15",
+          "cited_by_count": 1082
+        },
+        {
+          "key": "doi:10.1063/1.5010300",
+          "openalex_id": "https://openalex.org/W2765128778",
+          "title": "Using machine learning to replicate chaotic attractors and calculate Lyapunov exponents from data",
+          "doi": "10.1063/1.5010300",
+          "arxiv_id": "1710.07313",
+          "publication_date": "2017-12-01",
+          "cited_by_count": 793
+        },
+        {
+          "key": "doi:10.1038/s41928-019-0313-3",
+          "openalex_id": "https://openalex.org/W2979589704",
+          "title": "Temporal data classification and forecasting using a memristor-based reservoir computing system",
+          "doi": "10.1038/s41928-019-0313-3",
+          "arxiv_id": null,
+          "publication_date": "2019-10-14",
+          "cited_by_count": 719
+        },
+        {
+          "key": "doi:10.1063/1.5039508",
+          "openalex_id": "https://openalex.org/W2808720320",
+          "title": "Attractor reconstruction by machine learning",
+          "doi": "10.1063/1.5039508",
+          "arxiv_id": "1805.03362",
+          "publication_date": "2018-06-01",
+          "cited_by_count": 460
+        },
+        {
+          "key": "doi:10.1063/1.5028373",
+          "openalex_id": "https://openalex.org/W2790586233",
+          "title": "Hybrid forecasting of chaotic processes: Using machine learning in conjunction with a knowledge-based model",
+          "doi": "10.1063/1.5028373",
+          "arxiv_id": "1803.04779",
+          "publication_date": "2018-04-01",
+          "cited_by_count": 423
+        },
+        {
+          "key": "doi:10.1038/s42005-021-00519-1",
+          "openalex_id": "https://openalex.org/W3126304295",
+          "title": "Scalable reservoir computing on coherent linear photonic processor",
+          "doi": "10.1038/s42005-021-00519-1",
+          "arxiv_id": null,
+          "publication_date": "2021-02-10",
+          "cited_by_count": 249
+        },
+        {
+          "key": "doi:10.1109/tnnls.2014.2311855",
+          "openalex_id": "https://openalex.org/W1971066582",
+          "title": "Delay-Based Reservoir Computing: Noise Effects in a Combined Analog and Digital Implementation",
+          "doi": "10.1109/tnnls.2014.2311855",
+          "arxiv_id": null,
+          "publication_date": "2014-04-03",
+          "cited_by_count": 204
+        },
+        {
+          "key": "doi:10.1063/1.5022276",
+          "openalex_id": "https://openalex.org/W2802795050",
+          "title": "Observing spatio-temporal dynamics of excitable media using reservoir computing",
+          "doi": "10.1063/1.5022276",
+          "arxiv_id": null,
+          "publication_date": "2018-04-01",
+          "cited_by_count": 180
+        },
+        {
+          "key": "doi:10.1038/s41534-023-00682-z",
+          "openalex_id": "https://openalex.org/W4321615273",
+          "title": "Time-series quantum reservoir computing with weak and projective measurements",
+          "doi": "10.1038/s41534-023-00682-z",
+          "arxiv_id": "2205.06809",
+          "publication_date": "2023-02-23",
+          "cited_by_count": 165
+        }
+      ]
+    }
+  }
+}
