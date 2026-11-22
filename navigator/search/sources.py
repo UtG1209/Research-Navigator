@@ -5,6 +5,7 @@ never trusts that and re-checks every date. All dates here are returned as raw
 strings (normalised to YYYY-MM-DD only when the API gave a full date), so a
 year-only or missing date reaches the layer and is dropped there.
 """
+import logging
 import os
 import threading
 import time
@@ -58,8 +59,18 @@ _CUTOFF: date | None = None
 
 
 def set_cutoff(T: date) -> None:
+    """Monotonic non-increasing: a later T is ignored, so agent code cannot widen the guard."""
     global _CUTOFF
+    if _CUTOFF is not None and T > _CUTOFF:
+        logging.getLogger(__name__).warning("ignored attempt to raise cutoff from %s to %s", _CUTOFF, T)
+        return
     _CUTOFF = T
+
+
+def _reset_cutoff_for_tests() -> None:
+    """TEST ONLY: the single way to raise or clear the cutoff."""
+    global _CUTOFF
+    _CUTOFF = None
 
 
 def in_agent() -> bool:

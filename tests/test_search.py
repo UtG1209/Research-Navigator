@@ -273,3 +273,39 @@ def test_cache_hit_drops_planted_out_of_window_row(tmp_path):
     cache.put("fake", "q", ps.window.key(), 20, [raw(1, "2026-01-01").model_dump(), raw(2, "2024-01-01").model_dump()])
     assert [p.id for p in ps.search("q")] == ["p2"]
     assert ps.sources[0].calls == 0
+
+
+# ---- cutoff monotonicity and fail-closed
+
+def test_set_cutoff_cannot_be_widened_by_later_pastsearch(tmp_path, monkeypatch):
+    past(FakeSource([]), tmp_path)  # registers T
+    PastSearch([FakeSource([])], T + timedelta(days=400), SearchCache(tmp_path / "x.db"))
+    monkeypatch.setenv("NAVIGATOR_AGENT", "1")
+    with pytest.raises(ForbiddenInAgent):
+        sources_mod.check_window(Window(lt=T + timedelta(days=400)))
+    sources_mod.check_window(Window(lt=T))
+
+
+def test_set_cutoff_can_be_narrowed(tmp_path, monkeypatch):
+    past(FakeSource([]), tmp_path)
+    PastSearch([FakeSource([])], date(2024, 1, 1), SearchCache(tmp_path / "x.db"))
+    monkeypatch.setenv("NAVIGATOR_AGENT", "1")
+    with pytest.raises(ForbiddenInAgent):
+        sources_mod.check_window(Window(lt=T))
+    sources_mod.check_window(Window(lt=date(2024, 1, 1)))
+
+
+def test_fail_closed_when_flag_set_and_no_cutoff_registered(monkeypatch):
+    monkeypatch.setenv("NAVIGATOR_AGENT", "1")
+    with pytest.raises(ForbiddenInAgent):
+        sources_mod.check_window(Window(lt=date(2000, 1, 1)))
+
+
+def test_cutoff_state_does_not_leak_between_tests_a(tmp_path):
+    past(FakeSource([]), tmp_path)
+    assert sources_mod._CUTOFF == T
+
+
+def test_cutoff_state_does_not_leak_between_tests_b():
+    import os
+    assert sources_mod._CUTOFF is None and "NAVIGATOR_AGENT" not in os.environ
