@@ -1,0 +1,115 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/H/bYaudKGUf4/8kOXGqLDluc9cY</id>
+  <title>arXiv Query: search_query=(abs:"mixture-of-experts" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=4</title>
+  <updated>2026-11-22T10:13:31Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22mixture-of-experts%22+AND+cat:cs.LG)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=4&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>4</opensearch:itemsPerPage>
+  <opensearch:totalResults>975</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2604.20551v1</id>
+    <title>On Bayesian Softmax-Gated Mixture-of-Experts Models</title>
+    <updated>2026-04-22T13:37:00Z</updated>
+    <link href="https://arxiv.org/abs/2604.20551v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2604.20551v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Mixture-of-experts models provide a flexible framework for learning complex probabilistic input-output relationships by combining multiple expert models through an input-dependent gating mechanism. These models have become increasingly prominent in modern machine learning, yet their theoretical properties in the Bayesian framework remain largely unexplored. In this paper, we study Bayesian mixture-of-experts models, focusing on the ubiquitous softmax-based gating mechanism. Specifically, we investigate the asymptotic behavior of the posterior distribution for three fundamental statistical tasks: density estimation, parameter estimation, and model selection. First, we establish posterior contraction rates for density estimation, both in the regimes with a fixed, known number of experts and with a random learnable number of experts. We then analyze parameter estimation and derive convergence guarantees based on tailored Voronoi-type losses, which account for the complex identifiability structure of mixture-of-experts models. Finally, we propose and analyze two complementary strategies for selecting the number of experts. Taken together, these results provide one of the first systematic theoretical analyses of Bayesian mixture-of-experts models with softmax gating, and yield several theory-grounded insights for practical model design.</summary>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-22T13:37:00Z</published>
+    <arxiv:primary_category term="stat.ML"/>
+    <author>
+      <name>Nicola Bariletto</name>
+    </author>
+    <author>
+      <name>Huy Nguyen</name>
+    </author>
+    <author>
+      <name>Nhat Ho</name>
+    </author>
+    <author>
+      <name>Alessandro Rinaldo</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2511.09567v2</id>
+    <title>Let the Experts Speak: Improving Survival Prediction &amp; Calibration via Mixture-of-Experts Heads</title>
+    <updated>2025-11-23T00:09:06Z</updated>
+    <link href="https://arxiv.org/abs/2511.09567v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2511.09567v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Deep mixture-of-experts models have attracted a lot of attention for survival analysis problems, particularly for their ability to cluster similar patients together. In practice, grouping often comes at the expense of key metrics such as calibration error and predictive accuracy. This is due to the restrictive inductive bias that mixture-of-experts imposes, that predictions for individual patients must look like predictions for the group they're assigned to. Might we be able to discover patient group structure, where it exists, while improving calibration and predictive accuracy? In this work, we introduce several discrete-time deep mixture-of-experts (MoE)-based architectures for survival analysis problems, one of which achieves all desiderata: clustering, calibration, and predictive accuracy. We show that a key differentiator between this array of MoEs is how expressive their experts are. We find that more expressive experts that tailor predictions per patient outperform experts that rely on fixed group prototypes.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-11-11T03:37:55Z</published>
+    <arxiv:comment>Accepted as a proceedings paper at the 2025 Machine Learning for Health Symposium and as a workshop paper at the Learning from Time Series for Health workshop at NeurIPS 2025</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Todd Morrill</name>
+    </author>
+    <author>
+      <name>Aahlad Puli</name>
+    </author>
+    <author>
+      <name>Murad Megjhani</name>
+    </author>
+    <author>
+      <name>Soojin Park</name>
+    </author>
+    <author>
+      <name>Richard Zemel</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.00162v1</id>
+    <title>FRAME: Learning the Adaptation Domain with a Mixture of Fractional-Fourier Experts</title>
+    <updated>2026-06-30T20:39:55Z</updated>
+    <link href="https://arxiv.org/abs/2607.00162v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.00162v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Parameter-efficient fine-tuning (PEFT) reparameterizes weight updates in a fixed basis: low-rank adapters operate in the spatial domain, while a recent line of spectral methods operates in a fixed Fourier domain. We argue that the choice of domain is itself a design degree of freedom that should be learned, and that no single basis is optimal across tasks, layers, or tokens. We introduce Fractional-Fourier Mixture of Experts, a mixture-of-experts adapter in which every expert carries a learnable fractional-Fourier order that continuously interpolates between the spatial domain (recovering vanilla LoRA) and the Fourier domain (recovering a spectral adapter). Routing tokens through experts that occupy different points on this spatial-spectral continuum lets the model place each low-rank update in the domain where it is most compact, and -- because fractional-Fourier operators of different orders are mutually incoherent -- makes the experts naturally decorrelated, which reduces interference and improves multi-task composition. The order is a single scalar per expert, trained with a separate optimizer, and the transform is computed with an $\mathcal{O}(d\log d)$ chirp--FFT surrogate, so Fractional-Fourier Mixture of Experts adds negligible cost over standard MoE-LoRA. Across commonsense, mathematical, code, and knowledge benchmarks on LLaMA-3.1-8B and Qwen2.5-7B, Fractional-Fourier Mixture of Experts improves over strong MoE-LoRA and spectral baselines -- including FlyLoRA, FourierMoE, and HMoRA -- while keeping the active-parameter budget small, and analysis shows that the learned orders specialize by task and layer in interpretable ways.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-30T20:39:55Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Tom Saliencro</name>
+    </author>
+    <author>
+      <name>Maya Lindqvist</name>
+    </author>
+    <author>
+      <name>Rohan Desai</name>
+    </author>
+    <author>
+      <name>Priya Nair</name>
+    </author>
+    <author>
+      <name>Daniel Whitmore</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.04058v1</id>
+    <title>MP-ISMoE: Mixed-Precision Interactive Side Mixture-of-Experts for Efficient Transfer Learning</title>
+    <updated>2026-04-10T08:00:28Z</updated>
+    <link href="https://arxiv.org/abs/2605.04058v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.04058v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Parameter-efficient transfer learning (PETL) has emerged as a pivotal paradigm for adapting pre-trained foundation models to downstream tasks, significantly reducing trainable parameters yet suffering from substantial memory overhead caused by gradient backpropagation during fine-tuning. While memory-efficient transfer learning (METL) circumvents this challenge by bypassing backbone gradient computation via lightweight small side networks, its stringent memory constraint severely limits learning capacity of side networks, thereby significantly compromising performance. To address these limitations, we propose a novel Mixed-Precision Interactive Side Mixture-of-Experts framework (MP-ISMoE). Specifically, we first propose a Gaussian Noise Perturbed Iterative Quantization (GNP-IQ) scheme to quantize weights into lower-bits while effectively decreasing quantization errors. By leveraging memory conserved from GNP-IQ, we subsequently employ Interactive Side Mixture-of-Experts (ISMoE) to scaling up side networks without sacrificing overall memory efficiency. Different from conventional mixture-of-experts, ISMoE learns to select optimal experts by interacting with salient features from frozen backbones, thus suppressing knowledge forgetting and boosting performance. Extensive experiments across diverse vision-language and language-only tasks demonstrate that MP-ISMoE remarkably promotes accuracy compared to state-of-the-art METL approaches, while maintaining comparable parameter and memory efficiency.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-10T08:00:28Z</published>
+    <arxiv:comment>AAAI2026 Accepted</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yutong Zhang</name>
+    </author>
+    <author>
+      <name>Zimeng Wu</name>
+    </author>
+    <author>
+      <name>Shangcai Liao</name>
+    </author>
+    <author>
+      <name>Shujiang Wu</name>
+    </author>
+    <author>
+      <name>Jiaxin Chen</name>
+    </author>
+  </entry>
+</feed>

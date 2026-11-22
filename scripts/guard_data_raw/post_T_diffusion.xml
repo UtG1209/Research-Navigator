@@ -1,0 +1,125 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/NukKweWHRgvM0UAKrZr9qdF4IQw</id>
+  <title>arXiv Query: search_query=(abs:"diffusion models" AND cat:cs.CV) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=4</title>
+  <updated>2026-11-22T10:13:21Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22diffusion+models%22+AND+cat:cs.CV)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=4&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>4</opensearch:itemsPerPage>
+  <opensearch:totalResults>3025</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2601.20857v1</id>
+    <title>FreeFix: Boosting 3D Gaussian Splatting via Fine-Tuning-Free Diffusion Models</title>
+    <updated>2026-01-28T18:56:03Z</updated>
+    <link href="https://arxiv.org/abs/2601.20857v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.20857v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Neural Radiance Fields and 3D Gaussian Splatting have advanced novel view synthesis, yet still rely on dense inputs and often degrade at extrapolated views. Recent approaches leverage generative models, such as diffusion models, to provide additional supervision, but face a trade-off between generalization and fidelity: fine-tuning diffusion models for artifact removal improves fidelity but risks overfitting, while fine-tuning-free methods preserve generalization but often yield lower fidelity. We introduce FreeFix, a fine-tuning-free approach that pushes the boundary of this trade-off by enhancing extrapolated rendering with pretrained image diffusion models. We present an interleaved 2D-3D refinement strategy, showing that image diffusion models can be leveraged for consistent refinement without relying on costly video diffusion models. Furthermore, we take a closer look at the guidance signal for 2D refinement and propose a per-pixel confidence mask to identify uncertain regions for targeted improvement. Experiments across multiple datasets show that FreeFix improves multi-frame consistency and achieves performance comparable to or surpassing fine-tuning-based methods, while retaining strong generalization ability.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-28T18:56:03Z</published>
+    <arxiv:comment>Our project page is at https://xdimlab.github.io/freefix</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Hongyu Zhou</name>
+    </author>
+    <author>
+      <name>Zisen Shao</name>
+    </author>
+    <author>
+      <name>Sheng Miao</name>
+    </author>
+    <author>
+      <name>Pan Wang</name>
+    </author>
+    <author>
+      <name>Dongfeng Bai</name>
+    </author>
+    <author>
+      <name>Bingbing Liu</name>
+    </author>
+    <author>
+      <name>Yiyi Liao</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.06751v3</id>
+    <title>OBS-Diff: Accurate Pruning For Diffusion Models in One-Shot</title>
+    <updated>2026-02-23T08:33:05Z</updated>
+    <link href="https://arxiv.org/abs/2510.06751v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.06751v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large-scale text-to-image diffusion models, while powerful, suffer from prohibitive computational cost. Existing one-shot network pruning methods can hardly be directly applied to them due to the iterative denoising nature of diffusion models. To bridge the gap, this paper presents OBS-Diff, a novel one-shot pruning framework that enables accurate and training-free compression of large-scale text-to-image diffusion models. Specifically, (i) OBS-Diff revitalizes the classic Optimal Brain Surgeon (OBS), adapting it to the complex architectures of modern diffusion models and supporting diverse pruning granularity, including unstructured, N:M semi-structured, and structured (MHA heads and FFN neurons) sparsity; (ii) To align the pruning criteria with the iterative dynamics of the diffusion process, by examining the problem from an error-accumulation perspective, we propose a novel timestep-aware Hessian construction that incorporates a logarithmic-decrease weighting scheme, assigning greater importance to earlier timesteps to mitigate potential error accumulation; (iii) Furthermore, a computationally efficient group-wise sequential pruning strategy is proposed to amortize the expensive calibration process. Extensive experiments show that OBS-Diff achieves state-of-the-art one-shot pruning for diffusion models, delivering inference acceleration with minimal degradation in visual quality.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-08T08:19:15Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Junhan Zhu</name>
+    </author>
+    <author>
+      <name>Hesong Wang</name>
+    </author>
+    <author>
+      <name>Mingluo Su</name>
+    </author>
+    <author>
+      <name>Zefang Wang</name>
+    </author>
+    <author>
+      <name>Huan Wang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2512.13991v1</id>
+    <title>Repurposing 2D Diffusion Models for 3D Shape Completion</title>
+    <updated>2025-12-16T00:59:05Z</updated>
+    <link href="https://arxiv.org/abs/2512.13991v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2512.13991v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We present a framework that adapts 2D diffusion models for 3D shape completion from incomplete point clouds. While text-to-image diffusion models have achieved remarkable success with abundant 2D data, 3D diffusion models lag due to the scarcity of high-quality 3D datasets and a persistent modality gap between 3D inputs and 2D latent spaces. To overcome these limitations, we introduce the Shape Atlas, a compact 2D representation of 3D geometry that (1) enables full utilization of the generative power of pretrained 2D diffusion models, and (2) aligns the modalities between the conditional input and output spaces, allowing more effective conditioning. This unified 2D formulation facilitates learning from limited 3D data and produces high-quality, detail-preserving shape completions. We validate the effectiveness of our results on the PCN and ShapeNet-55 datasets. Additionally, we show the downstream application of creating artist-created meshes from our completed point clouds, further demonstrating the practicality of our method.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-12-16T00:59:05Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Yao He</name>
+    </author>
+    <author>
+      <name>Youngjoong Kwon</name>
+    </author>
+    <author>
+      <name>Tiange Xiang</name>
+    </author>
+    <author>
+      <name>Wenxiao Cai</name>
+    </author>
+    <author>
+      <name>Ehsan Adeli</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.20348v1</id>
+    <title>AccuQuant: Simulating Multiple Denoising Steps for Quantizing Diffusion Models</title>
+    <updated>2025-10-23T08:48:12Z</updated>
+    <link href="https://arxiv.org/abs/2510.20348v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.20348v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We present in this paper a novel post-training quantization (PTQ) method, dubbed AccuQuant, for diffusion models. We show analytically and empirically that quantization errors for diffusion models are accumulated over denoising steps in a sampling process. To alleviate the error accumulation problem, AccuQuant minimizes the discrepancies between outputs of a full-precision diffusion model and its quantized version within a couple of denoising steps. That is, it simulates multiple denoising steps of a diffusion sampling process explicitly for quantization, accounting the accumulated errors over multiple denoising steps, which is in contrast to previous approaches to imitating a training process of diffusion models, namely, minimizing the discrepancies independently for each step. We also present an efficient implementation technique for AccuQuant, together with a novel objective, which reduces a memory complexity significantly from $\mathcal{O}(n)$ to $\mathcal{O}(1)$, where $n$ is the number of denoising steps. We demonstrate the efficacy and efficiency of AccuQuant across various tasks and diffusion models on standard benchmarks.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-23T08:48:12Z</published>
+    <arxiv:comment>Accepted to NeurIPS 2025</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Seunghoon Lee</name>
+    </author>
+    <author>
+      <name>Jeongwoo Choi</name>
+    </author>
+    <author>
+      <name>Byunggwan Son</name>
+    </author>
+    <author>
+      <name>Jaehyeon Moon</name>
+    </author>
+    <author>
+      <name>Jeimin Jeon</name>
+    </author>
+    <author>
+      <name>Bumsub Ham</name>
+    </author>
+  </entry>
+</feed>

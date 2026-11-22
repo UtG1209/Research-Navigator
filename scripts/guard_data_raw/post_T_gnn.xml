@@ -1,0 +1,102 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/29xt+tUgA7FKSK2YkH0bTDgURq4</id>
+  <title>arXiv Query: search_query=(abs:"graph neural networks" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=4</title>
+  <updated>2026-11-22T10:13:28Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22graph+neural+networks%22+AND+cat:cs.LG)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=4&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>4</opensearch:itemsPerPage>
+  <opensearch:totalResults>1521</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2606.17185v1</id>
+    <title>Finsler Geometry, Graph Neural Networks, and You</title>
+    <updated>2026-06-15T18:24:08Z</updated>
+    <link href="https://arxiv.org/abs/2606.17185v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.17185v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Graph neural network architectures based on the graph Laplacian approximate the Laplace-Beltrami operator, thus limiting their application to isotropic operators. As a nonlinear alternative to the Laplace-Beltrami operator, we consider estimates of the Finsler Laplacian on point clouds sampled from a manifold. We prove that these discrete estimates converge to the true operator on the manifold as the number of point samples grows. Moreover, we show that this operator can be expressed as a graph neural network layer, which we use to define a family of Finslerian graph neural networks constrained to express Finsler geometry. We show that Finslerian graph neural networks recover the geometry underlying nonlinear diffusion equations in practice.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.SP" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="math.DG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-15T18:24:08Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>T. Mitchell Roddenberry</name>
+    </author>
+    <author>
+      <name>Richard G. Baraniuk</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.08619v1</id>
+    <title>Enhancing Genetic Algorithms with Graph Neural Networks: A Timetabling Case Study</title>
+    <updated>2026-02-09T13:10:16Z</updated>
+    <link href="https://arxiv.org/abs/2602.08619v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.08619v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper investigates the impact of hybridizing a multi-modal Genetic Algorithm with a Graph Neural Network for timetabling optimization. The Graph Neural Network is designed to encapsulate general domain knowledge to improve schedule quality, while the Genetic Algorithm explores different regions of the search space and integrates the deep learning model as an enhancement operator to guide the solution search towards optimality. Initially, both components of the hybrid technique were designed, developed, and optimized independently to solve the tackled task. Multiple experiments were conducted on Staff Rostering, a well-known timetabling problem, to compare the proposed hybridization with the standalone optimized versions of the Genetic Algorithm and Graph Neural Network. The experimental results demonstrate that the proposed hybridization brings statistically significant improvements in both the time efficiency and solution quality metrics, compared to the standalone methods. To the best of our knowledge, this work proposes the first hybridization of a Genetic Algorithm with a Graph Neural Network for solving timetabling problems.</summary>
+    <category term="cs.NE" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-09T13:10:16Z</published>
+    <arxiv:comment>Paper accepted to the International Conference on Applications of Evolutionary Computation (EvoApplications) 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.NE"/>
+    <author>
+      <name>Laura-Maria Cornei</name>
+    </author>
+    <author>
+      <name>Mihaela-Elena Breabăn</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.11617v1</id>
+    <title>Lecture Notes on Verifying Graph Neural Networks</title>
+    <updated>2025-10-13T16:57:20Z</updated>
+    <link href="https://arxiv.org/abs/2510.11617v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.11617v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In these lecture notes, we first recall the connection between graph neural networks, Weisfeiler-Lehman tests and logics such as first-order logic and graded modal logic. We then present a modal logic in which counting modalities appear in linear inequalities in order to solve verification tasks on graph neural networks. We describe an algorithm for the satisfiability problem of that logic. It is inspired from the tableau method of vanilla modal logic, extended with reasoning in quantifier-free fragment Boolean algebra with Presburger arithmetic.</summary>
+    <category term="cs.LO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-13T16:57:20Z</published>
+    <arxiv:primary_category term="cs.LO"/>
+    <author>
+      <name>François Schwarzentruber</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.04594v1</id>
+    <title>HeterSEED: Semantics-Structure Decoupling for Heterogeneous Graph Learning under Heterophily</title>
+    <updated>2026-05-06T07:42:22Z</updated>
+    <link href="https://arxiv.org/abs/2605.04594v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.04594v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Many real-world heterogeneous graphs exhibit pronounced heterophily, where connected nodes often have dissimilar labels or play different semantic roles. In such settings, standard heterogeneous graph neural networks that aggregate messages along metapaths or meta-relations primarily based on feature similarity can propagate misleading information, since feature similarity may be misaligned with underlying relational semantics. In this paper, we propose HeterSEED, a semantics-structure decoupling framework for heterogeneous graph learning under heterophily. HeterSEED decouples representation learning into a heterogeneous semantic channel that captures type- and relation-aware local semantics and a structure-aware heterophily channel that separates homophilic and heterophilic neighborhoods via pseudo-label-guided partitioning and aggregates them using metapath-based structural weights. A node-level adaptive fusion mechanism then combines the two channels to produce context-dependent node representations. Theoretically, we establish that, on heterogeneous graphs under heterophily, HeterSEED is strictly more expressive than standard heterogeneous graph neural networks that rely primarily on feature similarity and provably reduces the prediction bias introduced by heterophilic neighbors. Experiments on five real-world heterogeneous graphs, including two large-scale networks at the million-node and hundred-million-edge scale, demonstrate that HeterSEED consistently outperforms representative heterogeneous graph neural networks and recent heterophily-aware baselines, especially in strongly heterophilic regimes.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-05-06T07:42:22Z</published>
+    <arxiv:comment>29 pages, 9 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Xinyi Li</name>
+    </author>
+    <author>
+      <name>Ming Li</name>
+    </author>
+    <author>
+      <name>Lu Bai</name>
+    </author>
+    <author>
+      <name>Lixin Cui</name>
+    </author>
+    <author>
+      <name>Feilong Cao</name>
+    </author>
+    <author>
+      <name>Ke Lv</name>
+    </author>
+    <author>
+      <name>Yunliang Jiang</name>
+    </author>
+    <author>
+      <name>Pietro Liò</name>
+    </author>
+  </entry>
+</feed>

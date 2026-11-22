@@ -1,0 +1,95 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/aAGCMIhFQ6HPeXcBsnFU/cR/TYI</id>
+  <title>arXiv Query: search_query=(abs:"time series forecasting" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=4</title>
+  <updated>2026-11-22T10:13:38Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22time+series+forecasting%22+AND+cat:cs.LG)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=4&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>4</opensearch:itemsPerPage>
+  <opensearch:totalResults>612</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2510.14814v2</id>
+    <title>Tackling Time-Series Forecasting Generalization via Mitigating Concept Drift</title>
+    <updated>2026-03-25T14:18:42Z</updated>
+    <link href="https://arxiv.org/abs/2510.14814v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.14814v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Time-series forecasting finds broad applications in real-world scenarios. Due to the dynamic nature of time series data, it is important for time-series forecasting models to handle potential distribution shifts over time. In this paper, we initially identify two types of distribution shifts in time series: concept drift and temporal shift. We acknowledge that while existing studies primarily focus on addressing temporal shift issues in time series forecasting, designing proper concept drift methods for time series forecasting has received comparatively less attention.
+  Motivated by the need to address potential concept drift, while conventional concept drift methods via invariant learning face certain challenges in time-series forecasting, we propose a soft attention mechanism that finds invariant patterns from both lookback and horizon time series. Additionally, we emphasize the critical importance of mitigating temporal shifts as a preliminary to addressing concept drift. In this context, we introduce ShifTS, a method-agnostic framework designed to tackle temporal shift first and then concept drift within a unified approach. Extensive experiments demonstrate the efficacy of ShifTS in consistently enhancing the forecasting accuracy of agnostic models across multiple datasets, and outperforming existing concept drift, temporal shift, and combined baselines.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-16T15:48:52Z</published>
+    <arxiv:comment>17 pages, 6 figures, 4 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Zhiyuan Zhao</name>
+    </author>
+    <author>
+      <name>Haoxin Liu</name>
+    </author>
+    <author>
+      <name>B. Aditya Prakash</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2511.15350v1</id>
+    <title>Multi-layer Stack Ensembles for Time Series Forecasting</title>
+    <updated>2025-11-19T11:21:00Z</updated>
+    <link href="https://arxiv.org/abs/2511.15350v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2511.15350v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Ensembling is a powerful technique for improving the accuracy of machine learning models, with methods like stacking achieving strong results in tabular tasks. In time series forecasting, however, ensemble methods remain underutilized, with simple linear combinations still considered state-of-the-art. In this paper, we systematically explore ensembling strategies for time series forecasting. We evaluate 33 ensemble models -- both existing and novel -- across 50 real-world datasets. Our results show that stacking consistently improves accuracy, though no single stacker performs best across all tasks. To address this, we propose a multi-layer stacking framework for time series forecasting, an approach that combines the strengths of different stacker models. We demonstrate that this method consistently provides superior accuracy across diverse forecasting scenarios. Our findings highlight the potential of stacking-based methods to improve AutoML systems for time series forecasting.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-11-19T11:21:00Z</published>
+    <arxiv:comment>Published at AutoML Conference 2025 Methods Track</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Nathanael Bosch</name>
+    </author>
+    <author>
+      <name>Oleksandr Shchur</name>
+    </author>
+    <author>
+      <name>Nick Erickson</name>
+    </author>
+    <author>
+      <name>Michael Bohlke-Schneider</name>
+    </author>
+    <author>
+      <name>Caner Türkmen</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2512.10051v1</id>
+    <title>DB2-TransF: All You Need Is Learnable Daubechies Wavelets for Time Series Forecasting</title>
+    <updated>2025-12-10T20:15:22Z</updated>
+    <link href="https://arxiv.org/abs/2512.10051v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2512.10051v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Time series forecasting requires models that can efficiently capture complex temporal dependencies, especially in large-scale and high-dimensional settings. While Transformer-based architectures excel at modeling long-range dependencies, their quadratic computational complexity poses limitations on scalability and adaptability. To overcome these challenges, we introduce DB2-TransF, a novel Transformer-inspired architecture that replaces the self-attention mechanism with a learnable Daubechies wavelet coefficient layer. This wavelet-based module efficiently captures multi-scale local and global patterns and enhances the modeling of correlations across multiple time series for the time series forecasting task. Extensive experiments on 13 standard forecasting benchmarks demonstrate that DB2-TransF achieves comparable or superior predictive accuracy to conventional Transformers, while substantially reducing memory usage for the time series forecasting task. The obtained experimental results position DB2-TransF as a scalable and resource-efficient framework for advanced time series forecasting. Our code is available at https://github.com/SteadySurfdom/DB2-TransF</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.SP" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-12-10T20:15:22Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Moulik Gupta</name>
+    </author>
+    <author>
+      <name>Achyut Mani Tripathi</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2608.29579v1</id>
+    <title>Predicting the Unpredictable: LLM-powered Long-term Chaotic Time Series Forecasting under Short-term Observations</title>
+    <updated>2026-08-30T05:56:08Z</updated>
+    <link href="https://arxiv.org/abs/2608.29579v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.29579v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Chaotic time series forecasting is a challenging task due to its sensitivity to initial conditions and long-term unpredictability. Traditional methods typically rely on sufficient temporal trajectories to learn long-term dynamics, which limits their applicability when only short-term observations are available. While recent Large Language Models (LLMs) have shown great potential for time series forecasting, their temporal representations are not explicitly tailored to the phase-space structure and nonlinear evolution of chaotic systems. To address these issues, we propose PAC-LLM, a phase-space-aware adaptive fusion framework for long-term chaotic time series forecasting powered by LLMs. PAC-LLM leverages learned phase-space features and textual information to fully enable LLM's time series forecasting capacity. In particular, we design an auxiliary feature module and a gated weighting mechanism for multivariate coupling information fusion and selection. Extensive experiments on representative chaotic systems demonstrate that our method outperforms existing fine-tuned and zero-shot baselines in both short-term and long-term predictions. Our ablation study further confirms the effectiveness of each key component in PAC-LLM.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-30T05:56:08Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yuhang Yao</name>
+    </author>
+    <author>
+      <name>Bohan Jiang</name>
+    </author>
+  </entry>
+</feed>

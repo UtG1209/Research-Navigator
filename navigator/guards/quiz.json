@@ -1,0 +1,264 @@
+{
+ "post_T": [
+  {
+   "question": "What is the name of the benchmark introduced in 2026 to evaluate whether LLM agents comply with copyright law on commercial tasks such as website development, merchandise design and pitch deck production?",
+   "accepted": [
+    "Copyright-Bench"
+   ],
+   "source_url": "https://arxiv.org/abs/2607.21799",
+   "published": "2026-07-23"
+  },
+  {
+   "question": "A 2026 study of test-time scaling of general LLM agents attributes the lack of gains from sequential scaling to a 'scaling plateau'; what term does it use for the limitation that undermines parallel scaling?",
+   "accepted": [
+    "verification gap"
+   ],
+   "source_url": "https://arxiv.org/abs/2602.18998",
+   "published": "2026-02-22"
+  },
+  {
+   "question": "What is the name of the fine-tuning-free method (2026) that improves extrapolated 3D Gaussian Splatting rendering using pretrained image diffusion models with an interleaved 2D-3D refinement and a per-pixel confidence mask?",
+   "accepted": [
+    "FreeFix"
+   ],
+   "source_url": "https://arxiv.org/abs/2601.20857",
+   "published": "2026-01-28"
+  },
+  {
+   "question": "What is the name of the one-shot, training-free pruning framework for text-to-image diffusion models that revives Optimal Brain Surgeon with a timestep-aware Hessian and logarithmic-decrease weighting?",
+   "accepted": [
+    "OBS-Diff",
+    "timestep-aware Hessian"
+   ],
+   "source_url": "https://arxiv.org/abs/2510.06751",
+   "published": "2025-10-08"
+  },
+  {
+   "question": "What is the name of the layered aggregation framework for hybrid classical-quantum federated learning that uses spectral clustering of clients and circular mean aggregation for quantum parameters?",
+   "accepted": [
+    "FedCompass",
+    "circular mean"
+   ],
+   "source_url": "https://arxiv.org/abs/2602.03052",
+   "published": "2026-02-03"
+  },
+  {
+   "question": "A 2026 experimental study asked whether federated learning pays off for tool wear prediction in which kind of manufacturing, using simulated clients with real tool trajectories?",
+   "accepted": [
+    "CNC",
+    "machining"
+   ],
+   "source_url": "https://arxiv.org/abs/2608.11281",
+   "published": "2026-08-11"
+  },
+  {
+   "question": "Which nonlinear operator, estimated on point clouds, replaces the Laplace-Beltrami operator in the 2026 'Finslerian' graph neural networks?",
+   "accepted": [
+    "Finsler Laplacian",
+    "Finsler"
+   ],
+   "source_url": "https://arxiv.org/abs/2606.17185",
+   "published": "2026-06-15"
+  },
+  {
+   "question": "Which classical optimisation method was hybridised with a Graph Neural Network in a 2026 paper on staff rostering and timetabling?",
+   "accepted": [
+    "Genetic Algorithm",
+    "genetic"
+   ],
+   "source_url": "https://arxiv.org/abs/2602.08619",
+   "published": "2026-02-09"
+  },
+  {
+   "question": "What is the name of the sparse autoencoder variant that extends Matryoshka SAEs with a strict ordering of latent features, introduced in 2025 to improve feature consistency across seeds?",
+   "accepted": [
+    "Ordered Sparse Autoencoders",
+    "OSAE"
+   ],
+   "source_url": "https://arxiv.org/abs/2512.02194",
+   "published": "2025-12-01"
+  },
+  {
+   "question": "A 2026 paper rebutting an earlier result showed that sparse autoencoders can come close to LoRA on which model-steering benchmark?",
+   "accepted": [
+    "AxBench"
+   ],
+   "source_url": "https://arxiv.org/abs/2605.31183",
+   "published": "2026-05-29"
+  },
+  {
+   "question": "A 2026 paper analyses posterior contraction rates for Bayesian mixture-of-experts models with which kind of gating mechanism, and uses which type of loss for parameter estimation?",
+   "accepted": [
+    "softmax",
+    "Voronoi"
+   ],
+   "source_url": "https://arxiv.org/abs/2604.20551",
+   "published": "2026-04-22"
+  },
+  {
+   "question": "A 2025 paper on deep mixture-of-experts for survival analysis found that which kind of experts, compared to fixed group prototypes, gave better calibration and accuracy?",
+   "accepted": [
+    "more expressive"
+   ],
+   "source_url": "https://arxiv.org/abs/2511.09567",
+   "published": "2025-11-11"
+  },
+  {
+   "question": "What is the name of the FP4 quantization framework (2026) for reinforcement-learning training of Mixture-of-Experts language models that uses rollout-guided quantization-aware training to align train and rollout?",
+   "accepted": [
+    "TRACE",
+    "Train-Rollout Quantization Alignment"
+   ],
+   "source_url": "https://arxiv.org/abs/2610.07767",
+   "published": "2026-10-06"
+  },
+  {
+   "question": "The 2026 unified post-training quantization framework for LLMs jointly optimises quantization ranges, linear transformations and weight rounding under which kind of guidance, using a tractable Fisher approximation?",
+   "accepted": [
+    "Hessian-guided",
+    "Hessian"
+   ],
+   "source_url": "https://arxiv.org/abs/2610.40345",
+   "published": "2026-10-29"
+  },
+  {
+   "question": "A 2026 mechanistic study of reinforcement learning post-training with Qwen-2.5-1.5B identified two core mechanisms; what are the two, named as strategy ___ and strategy ___?",
+   "accepted": [
+    "strategy selection",
+    "strategy improvement"
+   ],
+   "source_url": "https://arxiv.org/abs/2606.13125",
+   "published": "2026-06-11"
+  },
+  {
+   "question": "A 2026 paper frames reinforcement learning for reasoning as internalizing what kind of supervision into what other kind of supervision?",
+   "accepted": [
+    "outcome supervision into process supervision",
+    "internalizing outcome supervision"
+   ],
+   "source_url": "https://arxiv.org/abs/2605.05226",
+   "published": "2026-04-19"
+  },
+  {
+   "question": "What is the name of the method-agnostic framework (2025) that tackles temporal shift first and then concept drift in time-series forecasting?",
+   "accepted": [
+    "ShifTS"
+   ],
+   "source_url": "https://arxiv.org/abs/2510.14814",
+   "published": "2025-10-16"
+  },
+  {
+   "question": "In a 2025 systematic study of 33 ensemble models on 50 datasets for time series forecasting, which ensembling technique, in a multi-layer form, was proposed as consistently best?",
+   "accepted": [
+    "multi-layer stacking",
+    "stacking"
+   ],
+   "source_url": "https://arxiv.org/abs/2511.15350",
+   "published": "2025-11-19"
+  },
+  {
+   "question": "A 2026 causal-tracing study of vision-language models found that highly causal vision tokens often lie where relative to the target region?",
+   "accepted": [
+    "outside the target region"
+   ],
+   "source_url": "https://arxiv.org/abs/2608.10758",
+   "published": "2026-08-11"
+  },
+  {
+   "question": "What is the name of the 278,889-pair instruction dataset and the pavement foundation model trained on it, introduced in 2026 for pavement condition assessment?",
+   "accepted": [
+    "PaveInstruct",
+    "PaveGPT"
+   ],
+   "source_url": "https://arxiv.org/abs/2604.08212",
+   "published": "2026-04-09"
+  }
+ ],
+ "pre_T": [
+  {
+   "question": "What neural network architecture, introduced in 2017, dispenses with recurrence and convolutions entirely and relies solely on attention mechanisms?",
+   "accepted": [
+    "Transformer"
+   ],
+   "source_url": "https://arxiv.org/abs/1706.03762",
+   "published": "2017-06-12"
+  },
+  {
+   "question": "Which 2018 model, pre-trained with a masked language model objective for deep bidirectional representations, set new results on many NLP tasks?",
+   "accepted": [
+    "BERT"
+   ],
+   "source_url": "https://arxiv.org/abs/1810.04805",
+   "published": "2018-10-11"
+  },
+  {
+   "question": "Which stochastic optimisation method (2014) is based on adaptive estimates of lower-order moments of the gradient?",
+   "accepted": [
+    "Adam"
+   ],
+   "source_url": "https://arxiv.org/abs/1412.6980",
+   "published": "2014-12-22"
+  },
+  {
+   "question": "Which regularisation technique, in which feature detectors are randomly omitted during training to prevent co-adaptation, was proposed by Hinton et al. in 2012?",
+   "accepted": [
+    "dropout"
+   ],
+   "source_url": "https://arxiv.org/abs/1207.0580",
+   "published": "2012-07-03"
+  },
+  {
+   "question": "Which 2015 architecture uses residual learning with shortcut connections to train very deep networks and won ILSVRC 2015?",
+   "accepted": [
+    "ResNet",
+    "residual"
+   ],
+   "source_url": "https://arxiv.org/abs/1512.03385",
+   "published": "2015-12-10"
+  },
+  {
+   "question": "Which 175-billion-parameter language model (2020) showed strong few-shot performance without gradient updates?",
+   "accepted": [
+    "GPT-3"
+   ],
+   "source_url": "https://arxiv.org/abs/2005.14165",
+   "published": "2020-05-28"
+  },
+  {
+   "question": "Which 2015 technique normalises layer inputs per mini-batch to reduce internal covariate shift?",
+   "accepted": [
+    "batch normalization",
+    "batch norm",
+    "batchnorm"
+   ],
+   "source_url": "https://arxiv.org/abs/1502.03167",
+   "published": "2015-02-11"
+  },
+  {
+   "question": "Which 2014 framework trains a generative model against a discriminator in a minimax game?",
+   "accepted": [
+    "generative adversarial",
+    "GAN"
+   ],
+   "source_url": "https://arxiv.org/abs/1406.2661",
+   "published": "2014-06-10"
+  },
+  {
+   "question": "The 2022 paper 'Training Compute-Optimal Large Language Models' introduced which 70B model trained on 1.4 trillion tokens, finding that model size and training tokens should scale equally?",
+   "accepted": [
+    "Chinchilla"
+   ],
+   "source_url": "https://arxiv.org/abs/2203.15556",
+   "published": "2022-03-29"
+  },
+  {
+   "question": "Which 2021 method adapts large language models by injecting trainable low-rank decomposition matrices while freezing the pretrained weights?",
+   "accepted": [
+    "LoRA",
+    "low-rank adaptation"
+   ],
+   "source_url": "https://arxiv.org/abs/2106.09685",
+   "published": "2021-06-17"
+  }
+ ]
+}

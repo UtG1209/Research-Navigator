@@ -1,0 +1,128 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/MnHJvJbJEWXazUuSQSgE9pxbLls</id>
+  <title>arXiv Query: search_query=(abs:"reinforcement learning" AND abs:"reasoning" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=4</title>
+  <updated>2026-11-22T10:13:24Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22reinforcement+learning%22+AND+(abs:%22reasoning%22+AND+cat:cs.LG))+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=4&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>4</opensearch:itemsPerPage>
+  <opensearch:totalResults>1492</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2606.13125v1</id>
+    <title>Select and Improve: Understanding the Mechanics of Post-Training for Reasoning</title>
+    <updated>2026-06-11T09:51:35Z</updated>
+    <link href="https://arxiv.org/abs/2606.13125v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.13125v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Reinforcement learning has rapidly emerged as a key component in the training of reasoning and coding models, yet it remains poorly understood from a mechanistic perspective. We study how and through what underlying processes capabilities are acquired or enhanced via reinforcement learning post-training. Our analysis, based on controlled math reasoning experiments with Qwen-2.5-1.5B, reveals two core mechanisms: strategy selection and strategy improvement. Our results highlight the role of SFT data and reinforcement learning data in activating these mechanisms, in particular showing how supervising the model on diverse reasoning strategies can enable strategy selection and how increasing difficulty in reinforcement learning data can enable strategy improvement. Taken together, our results provide mechanistic insight into RL training and suggest practical interventions to continue scaling reasoning capabilities.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-11T09:51:35Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Akshay Krishnamurthy</name>
+    </author>
+    <author>
+      <name>Audrey Huang</name>
+    </author>
+    <author>
+      <name>Nived Rajaraman</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.05226v2</id>
+    <title>Internalizing Outcome Supervision into Process Supervision: A New Paradigm for Reinforcement Learning for Reasoning</title>
+    <updated>2026-05-23T13:20:07Z</updated>
+    <link href="https://arxiv.org/abs/2605.05226v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.05226v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The central challenge of reinforcement learning for reasoning lies not only in the sparsity of outcome-level supervision, but more fundamentally in how to transform feedback provided only at the end of a sequence into fine-grained learning signals that can guide intermediate reasoning steps. Existing approaches either rely on outcome-level rewards for sequence-level optimization, which makes precise credit assignment difficult, or depend on externally constructed process supervision, which is costly and difficult to scale sustainably. To address this, we propose a new perspective: reinforcement learning for reasoning can be understood as the problem of internalizing outcome supervision into process supervision. From this perspective, we introduce a supervision-internalization method for reinforcement learning for reasoning, enabling the model to automatically extract process-level learning signals through identifying, correcting, and reusing failed reasoning trajectories, thereby achieving finer-grained policy optimization under outcome-only supervision. We further abstract this idea into a new training paradigm, in which the model continually generates and refines its own internal process supervision during reinforcement learning, opening a new path for fine-grained credit assignment in reinforcement learning for reasoning that differs from externally provided process supervision.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-19T10:33:19Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Fei Ding</name>
+    </author>
+    <author>
+      <name>Yongkang Zhang</name>
+    </author>
+    <author>
+      <name>Runhao Liu</name>
+    </author>
+    <author>
+      <name>Yuhao Liao</name>
+    </author>
+    <author>
+      <name>Zijian Zeng</name>
+    </author>
+    <author>
+      <name>Sibo wang</name>
+    </author>
+    <author>
+      <name>Huiming Yang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.01327v2</id>
+    <title>Segment-Aligned Policy Optimization for Multi-Modal Reasoning</title>
+    <updated>2026-05-07T08:09:44Z</updated>
+    <link href="https://arxiv.org/abs/2605.01327v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.01327v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Existing reinforcement learning approaches for Large Language Models typically perform policy optimization at the granularity of individual tokens or entire response sequences. However, such formulations often misalign with the natural step-wise structure of reasoning processes, leading to suboptimal credit assignment and unstable training in multi-modal reasoning tasks. To bridge this gap, we propose Segment-Aligned Policy Optimization (SAPO), a novel reinforcement learning paradigm that treats coherent reasoning steps, rather than tokens or full sequences as fundamental units of policy update. SAPO introduces a step-wise Markov decision process abstraction over reasoning segments, accompanied by segment-level value estimation, advantage computation, and importance sampling mechanisms that are semantically aligned with reasoning boundaries. Experiments on representative reasoning benchmarks demonstrate that SAPO consistently outperforms token-level and sequence-level policy optimization methods, achieving significant accuracy improvements while exhibiting better training stability and value estimation consistency. Our work underscores the importance of aligning reinforcement learning updates with the intrinsic structure of reasoning, paving the way for more efficient and semantically grounded policy optimization in complex reasoning tasks. Codes and models will be released to ensure full reproducibility.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-05-02T08:47:45Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Lei Gao</name>
+    </author>
+    <author>
+      <name>Zhuoming Li</name>
+    </author>
+    <author>
+      <name>Mengxi Jia</name>
+    </author>
+    <author>
+      <name>Jiakang Yuan</name>
+    </author>
+    <author>
+      <name>Hongbo Sun</name>
+    </author>
+    <author>
+      <name>Hao Sun</name>
+    </author>
+    <author>
+      <name>Xuelong Li</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2609.39220v1</id>
+    <title>Learning Process Rewards via Reasoning State Propagation</title>
+    <updated>2026-09-30T07:59:03Z</updated>
+    <link href="https://arxiv.org/abs/2609.39220v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2609.39220v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Process reward models (PRMs) have demonstrated notable effectiveness in test-time scaling and reinforcement learning by providing fine-grained signals for evaluating intermediate reasoning states, but their training relies heavily on costly process annotations. A natural way to alleviate this dependence is to complement limited process supervision with scalable outcome supervision. However, existing PRMs often model reasoning prefixes independently, providing no explicit mechanism for effectively using final outcome to guide the learning of intermediate reasoning states. We introduce Reasoning State Propagation (RSP), which represents each reasoning prefix with a binary validity state and models transitions between successive states across the reasoning trajectory. Specifically, RSP predicts a break probability that a valid state becomes invalid and a repair probability that an invalid state returns to valid. By propagating these transitions, RSP connects intermediate states to the final state, allowing process annotations to supervise intermediate states while outcome labels supervise the final state and can provide learning signals to preceding steps. Across reasoning search, response selection, and reinforcement learning, RSP consistently outperforms representative PRM baselines, with average improvements over Qwen2.5-Math-PRM of 5.6% in beam search and 2.1% in reinforcement learning.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-09-30T07:59:03Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Kai Gan</name>
+    </author>
+    <author>
+      <name>Zi-Hao Zhou</name>
+    </author>
+    <author>
+      <name>Bo Ye</name>
+    </author>
+    <author>
+      <name>Jian Zhao</name>
+    </author>
+    <author>
+      <name>Min-Ling Zhang</name>
+    </author>
+    <author>
+      <name>Tong Wei</name>
+    </author>
+  </entry>
+</feed>

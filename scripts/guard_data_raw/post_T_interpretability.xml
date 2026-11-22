@@ -1,0 +1,98 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/chZTfZlXH5/0tIWapT4PFGg27eQ</id>
+  <title>arXiv Query: search_query=(abs:"sparse autoencoders" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=4</title>
+  <updated>2026-11-22T10:13:52Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22sparse+autoencoders%22+AND+cat:cs.LG)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=4&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>4</opensearch:itemsPerPage>
+  <opensearch:totalResults>366</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2512.02194v1</id>
+    <title>Enforcing Orderedness to Improve Feature Consistency</title>
+    <updated>2025-12-01T20:39:19Z</updated>
+    <link href="https://arxiv.org/abs/2512.02194v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2512.02194v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Sparse autoencoders (SAEs) have been widely used for interpretability of neural networks, but their learned features often vary across seeds and hyperparameter settings. We introduce Ordered Sparse Autoencoders (OSAE), which extend Matryoshka SAEs by (1) establishing a strict ordering of latent features and (2) deterministically using every feature dimension, avoiding the sampling-based approximations of prior nested SAE methods. Theoretically, we show that OSAEs resolve permutation non-identifiability in settings of sparse dictionary learning where solutions are unique (up to natural symmetries). Empirically on Gemma2-2B and Pythia-70M, we show that OSAEs can help improve consistency compared to Matryoshka baselines.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-12-01T20:39:19Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Sophie L. Wang</name>
+    </author>
+    <author>
+      <name>Alex Quach</name>
+    </author>
+    <author>
+      <name>Nithin Parsan</name>
+    </author>
+    <author>
+      <name>John J. Yang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.31183v1</id>
+    <title>Steering LLMs? Actually, Sparse Autoencoders can outperform simple baselines</title>
+    <updated>2026-05-29T11:53:54Z</updated>
+    <link href="https://arxiv.org/abs/2605.31183v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.31183v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Sparse Autoencoders (SAEs) have been seen as a promising avenue for exploring the internals of Large Language Models (LLMs) and for steering model output generation. When AxBench - a model steering benchmark - was introduced in Wu et al. (2025), SAEs did not seem to live up to their original hype due to poor steering performance relative to a set of simple baselines. This work serves as a partial rebuttal for Sparse Autoencoders and suggests that the results of Wu et al. (2025) did not do them full justice. We find that Sparse Autoencoders can, in fact, perform close to on par with the reference LoRA performance on the AxBench benchmark, when features are selected and labelled with our supervised pipeline. We also find that our pipeline selects features that are surprisingly causal of their identified labels when using only its interpretability-based components. Lastly, we present evidence that high sparsity (low l0) may not be crucial for successful steering based on interpretability, which is in contrast to the earlier findings in Wang et al. (2025).</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-05-29T11:53:54Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Mikkel Godsk Jørgensen</name>
+    </author>
+    <author>
+      <name>Lars Kai Hansen</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2603.10377v2</id>
+    <title>Causal Concept Graphs in LLM Latent Space for Stepwise Reasoning</title>
+    <updated>2026-04-23T23:53:20Z</updated>
+    <link href="https://arxiv.org/abs/2603.10377v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2603.10377v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Sparse autoencoders can localize where concepts live in language models, but not how they interact during multi-step reasoning. We propose Causal Concept Graphs (CCG): a directed acyclic graph over sparse, interpretable latent features, where edges capture learned causal dependencies between concepts. We combine task-conditioned sparse autoencoders for concept discovery with DAGMA-style differentiable structure learning for graph recovery and introduce the Causal Fidelity Score (CFS) to evaluate whether graph-guided interventions induce larger downstream effects than random ones. On ARC-Challenge, StrategyQA, and LogiQA with GPT-2 Medium, across five seeds ($n{=}15$ paired runs), CCG achieves $\CFS=5.654\pm0.625$, outperforming ROME-style tracing ($3.382\pm0.233$), SAE-only ranking ($2.479\pm0.196$), and a random baseline ($1.032\pm0.034$), with $p&lt;0.0001$ after Bonferroni correction. Learned graphs are sparse (5-6\% edge density), domain-specific, and stable across seeds.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ME" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-03-11T03:46:38Z</published>
+    <arxiv:comment>We have recently encountered author conflicts related to this work and therefore respectfully request the withdrawal of this paper. We believe this step is necessary to address the situation appropriately and maintain academic integrity in the submission</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Md Muntaqim Meherab</name>
+    </author>
+    <author>
+      <name>Noor Islam S. Mohammad</name>
+    </author>
+    <author>
+      <name>Faiza Feroz</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.09783v1</id>
+    <title>Why Linear Interpretability Works: Invariant Subspaces as a Result of Architectural Constraints</title>
+    <updated>2026-02-10T13:42:55Z</updated>
+    <link href="https://arxiv.org/abs/2602.09783v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.09783v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Linear probes and sparse autoencoders consistently recover meaningful structure from transformer representations -- yet why should such simple methods succeed in deep, nonlinear systems? We show this is not merely an empirical regularity but a consequence of architectural necessity: transformers communicate information through linear interfaces (attention OV circuits, unembedding matrices), and any semantic feature decoded through such an interface must occupy a context-invariant linear subspace. We formalize this as the \emph{Invariant Subspace Necessity} theorem and derive the \emph{Self-Reference Property}: tokens directly provide the geometric direction for their associated features, enabling zero-shot identification of semantic structure without labeled data or learned probes. Empirical validation in eight classification tasks and four model families confirms the alignment between class tokens and semantically related instances. Our framework provides \textbf{a principled architectural explanation} for why linear interpretability methods work, unifying linear probes and sparse autoencoders.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-10T13:42:55Z</published>
+    <arxiv:comment>Submitted to ICML 2026. 19 pages, 13 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Andres Saurez</name>
+    </author>
+    <author>
+      <name>Yousung Lee</name>
+    </author>
+    <author>
+      <name>Dongsoo Har</name>
+    </author>
+  </entry>
+</feed>

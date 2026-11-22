@@ -1,0 +1,110 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/qCPTKRUkhNaZCLj0zdT9NAgAKqg</id>
+  <title>arXiv Query: search_query=(abs:"federated learning" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=4</title>
+  <updated>2026-11-22T10:13:35Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22federated+learning%22+AND+cat:cs.LG)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=4&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>4</opensearch:itemsPerPage>
+  <opensearch:totalResults>1160</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2602.03052v1</id>
+    <title>Fedcompass: Federated Clustered and Periodic Aggregation Framework for Hybrid Classical-Quantum Models</title>
+    <updated>2026-02-03T03:28:49Z</updated>
+    <link href="https://arxiv.org/abs/2602.03052v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.03052v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Federated learning enables collaborative model training across decentralized clients under privacy constraints. Quantum computing offers potential for alleviating computational and communication burdens in federated learning, yet hybrid classical-quantum federated learning remains susceptible to performance degradation under non-IID data. To address this,we propose FEDCOMPASS, a layered aggregation framework for hybrid classical-quantum federated learning. FEDCOMPASS employs spectral clustering to group clients by class distribution similarity and performs cluster-wise aggregation for classical feature extractors. For quantum parameters, it uses circular mean aggregation combined with adaptive optimization to ensure stable global updates. Experiments on three benchmark datasets show that FEDCOMPASS improves test accuracy by up to 10.22% and enhances convergence stability under non-IID settings, outperforming six strong federated learning baselines.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-03T03:28:49Z</published>
+    <arxiv:comment>Accepted by the 2026 IEEE International Conference on Acoustics, Speech, and Signal Processing(ICASSP 2026)</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yueheng Wang</name>
+    </author>
+    <author>
+      <name>Xing He</name>
+    </author>
+    <author>
+      <name>Zinuo Cai</name>
+    </author>
+    <author>
+      <name>Rui Zhang</name>
+    </author>
+    <author>
+      <name>Ruhui Ma</name>
+    </author>
+    <author>
+      <name>Yuan Liu</name>
+    </author>
+    <author>
+      <name>Rajkumar Buyya</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2608.11281v3</id>
+    <title>Federated Learning for Distributed CNC Tool Wear Prediction</title>
+    <updated>2026-09-22T20:04:41Z</updated>
+    <link href="https://arxiv.org/abs/2608.11281v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.11281v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Tool wear prediction is an important task in CNC machining, where accurate monitoring of tool condition supports product quality and process reliability. Machine learning methods have shown potential for this task, but their use in industrial environments is limited by the distributed nature of machining data and by restrictions on data sharing between machines, sites, or organizations. Federated learning offers a suitable framework for this setting by enabling collaborative model training without transferring raw operational data. However, it is open if federated learning can lead to accuracy gains in CNC tool wear prediction that justify the increased complexity of such a system. In this experimental study, real tool trajectories are distributed across simulated clients to represent a federated learning scenario. The federated models are compared against centralized references and local client baselines. Results show that federated learning achieves performance close to centralized learning and improves significantly over local client models. These findings indicate that federated learning can support collaborative tool wear prediction in distributed CNC manufacturing environments and the increased complexity is justified.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-11T11:24:22Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Afsana Khan</name>
+    </author>
+    <author>
+      <name>Morris Stallmann</name>
+    </author>
+    <author>
+      <name>Marcin Pietrasik</name>
+    </author>
+    <author>
+      <name>Charalampos S. Kouzinopoulos</name>
+    </author>
+    <author>
+      <name>Anna Wilbik</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.14208v2</id>
+    <title>Incentive-Based Federated Learning: Architectural Elements and Future Directions</title>
+    <updated>2025-10-17T00:44:10Z</updated>
+    <link href="https://arxiv.org/abs/2510.14208v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.14208v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Federated learning promises to revolutionize machine learning by enabling collaborative model training without compromising data privacy. However, practical adaptability can be limited by critical factors, such as the participation dilemma. Participating entities are often unwilling to contribute to a learning system unless they receive some benefits, or they may pretend to participate and free-ride on others. This chapter identifies the fundamental challenges in designing incentive mechanisms for federated learning systems. It examines how foundational concepts from economics and game theory can be applied to federated learning, alongside technology-driven solutions such as blockchain and deep reinforcement learning. This work presents a comprehensive taxonomy that thoroughly covers both centralized and decentralized architectures based on the aforementioned theoretical concepts. Furthermore, the concepts described are presented from an application perspective, covering emerging industrial applications, including healthcare, smart infrastructure, vehicular networks, and blockchain-based decentralized systems. Through this exploration, this chapter demonstrates that well-designed incentive mechanisms are not merely optional features but essential components for the practical success of federated learning. This analysis reveals both the promising solutions that have emerged and the significant challenges that remain in building truly sustainable, fair, and robust federated learning ecosystems.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.DC" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-16T01:29:54Z</published>
+    <arxiv:comment>24 pages, 5 figures, chapter for edited book (Federated Learning: Foundations and Applications)</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Chanuka A. S. Hewa Kaluannakkage</name>
+    </author>
+    <author>
+      <name>Rajkumar Buyya</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.04203v1</id>
+    <title>Adaptive Federated Learning via Dynamical System Model</title>
+    <updated>2025-10-05T13:36:33Z</updated>
+    <link href="https://arxiv.org/abs/2510.04203v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.04203v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Hyperparameter selection is critical for stable and efficient convergence of heterogeneous federated learning, where clients differ in computational capabilities, and data distributions are non-IID. Tuning hyperparameters is a manual and computationally expensive process as the hyperparameter space grows combinatorially with the number of clients. To address this, we introduce an end-to-end adaptive federated learning method in which both clients and central agents adaptively select their local learning rates and momentum parameters. Our approach models federated learning as a dynamical system, allowing us to draw on principles from numerical simulation and physical design. Through this perspective, selecting momentum parameters equates to critically damping the system for fast, stable convergence, while learning rates for clients and central servers are adaptively selected to satisfy accuracy properties from numerical simulation. The result is an adaptive, momentum-based federated learning algorithm in which the learning rates for clients and servers are dynamically adjusted and controlled by a single, global hyperparameter. By designing a fully integrated solution for both adaptive client updates and central agent aggregation, our method is capable of handling key challenges of heterogeneous federated learning, including objective inconsistency and client drift. Importantly, our approach achieves fast convergence while being insensitive to the choice of the global hyperparameter, making it well-suited for rapid prototyping and scalable deployment. Compared to state-of-the-art adaptive methods, our framework is shown to deliver superior convergence for heterogeneous federated learning while eliminating the need for hyperparameter tuning both client and server updates.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.SY" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-05T13:36:33Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Aayushya Agarwal</name>
+    </author>
+    <author>
+      <name>Larry Pileggi</name>
+    </author>
+    <author>
+      <name>Gauri Joshi</name>
+    </author>
+  </entry>
+</feed>

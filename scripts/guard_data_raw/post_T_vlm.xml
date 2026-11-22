@@ -1,0 +1,107 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/zCoO7sUV0v7tZmyZAQL/STIo0Lc</id>
+  <title>arXiv Query: search_query=(abs:"vision-language models" AND cat:cs.CV) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=4</title>
+  <updated>2026-11-22T10:13:49Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22vision-language+models%22+AND+cat:cs.CV)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=4&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>4</opensearch:itemsPerPage>
+  <opensearch:totalResults>4773</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2608.10758v1</id>
+    <title>Where To Look? : Causal Tracing of Vision Encoders in VLM</title>
+    <updated>2026-08-11T10:17:34Z</updated>
+    <link href="https://arxiv.org/abs/2608.10758v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.10758v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Vision-language models can describe an image with remarkable accuracy, yet a more fundamental question remains unanswered: what visual information actually drives their answers? In this work, we investigate this question through causal tracing, and we observe that highly causal vision tokens often lie outside the target region. Extending the analysis to larger vision-language models reveals a similar pattern across models and corruption settings, suggesting that strong multimodal performance does not necessarily imply spatially localized causal representations. We further investigate: can these models preserve visual structure when appearance cues are removed? and find that visual cues are exploited to understand visual structures. Together, our experiments expose a gap between seeing, using, and reasoning over visual structure, and provide a causal framework for studying how visual information is transformed, preserved, and ultimately used by modern vision-language models.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-11T10:17:34Z</published>
+    <arxiv:comment>10 Pages, 6 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Naren Kumar S</name>
+    </author>
+    <author>
+      <name>Tirth Bhatt</name>
+    </author>
+    <author>
+      <name>Mayank Singh</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2604.08212v1</id>
+    <title>Vision-Language Foundation Models for Comprehensive Automated Pavement Condition Assessment</title>
+    <updated>2026-04-09T13:11:30Z</updated>
+    <link href="https://arxiv.org/abs/2604.08212v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2604.08212v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>General-purpose vision-language models demonstrate strong performance in everyday domains but struggle with specialized technical fields requiring precise terminology, structured reasoning, and adherence to engineering standards. This work addresses whether domain-specific instruction tuning can enable comprehensive pavement condition assessment through vision-language models. PaveInstruct, a dataset containing 278,889 image-instruction-response pairs spanning 32 task types, was created by unifying annotations from nine heterogeneous pavement datasets. PaveGPT, a pavement foundation model trained on this dataset, was evaluated against state-of-the-art vision-language models across perception, understanding, and reasoning tasks. Instruction tuning transformed model capabilities, achieving improvements exceeding 20% in spatial grounding, reasoning, and generation tasks while producing ASTM D6433-compliant outputs. These results enable transportation agencies to deploy unified conversational assessment tools that replace multiple specialized systems, simplifying workflows and reducing technical expertise requirements. The approach establishes a pathway for developing instruction-driven AI systems across infrastructure domains including bridge inspection, railway maintenance, and building condition assessment.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-09T13:11:30Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Blessing Agyei Kyem</name>
+    </author>
+    <author>
+      <name>Joshua Kofi Asamoah</name>
+    </author>
+    <author>
+      <name>Anthony Dontoh</name>
+    </author>
+    <author>
+      <name>Armstrong Aboah</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.07288v1</id>
+    <title>InfraQR: Edge-Placed QR-Inspired Structured Patch Attacks on Infrared Vision-Language Models</title>
+    <updated>2026-07-08T11:28:15Z</updated>
+    <link href="https://arxiv.org/abs/2607.07288v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.07288v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Infrared vision-language models are increasingly used for perception under low-light and adverse visual conditions, yet their robustness to localized structured perturbations remains underexplored. Existing infrared adversarial studies mainly focus on object detectors, leaving the security of infrared vision-language models less systematically examined. We present InfraQR, a QR-inspired structured patch attack for infrared vision-language models. Unlike localized attacks that attach perturbations to the target object, InfraQR places a compact structured patch along image boundaries and optimizes learnable grid cells through surrogate CLIP-style encoders. The resulting patch has a near-binary structured appearance, but is not required to be a valid or machine-readable QR code. We evaluate InfraQR on infrared classification, caption transfer, and question-answer-aware visual question answering (VQA) tasks. On a 300-image infrared benchmark, InfraQR sharply reduces the accuracy of multiple CLIP-style classifiers, including reducing OpenAI CLIP accuracy from 98.67% to 0.70%. The generated adversarial images also transfer to black-box captioning and VQA models, causing semantic degradation in captions and more error-prone answers under GPT-5.4-based evaluation. These results show that infrared vision-language models remain vulnerable to structured edge-placed perturbations, motivating further study of cross-task robustness beyond direct object occlusion.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-08T11:28:15Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Xin Li</name>
+    </author>
+    <author>
+      <name>Jiaju Han</name>
+    </author>
+    <author>
+      <name>Ma Yaqi</name>
+    </author>
+    <author>
+      <name>Chengyin Hu</name>
+    </author>
+    <author>
+      <name>Yingying Zhao</name>
+    </author>
+    <author>
+      <name>Jiahuan Long</name>
+    </author>
+    <author>
+      <name>Fengyu Zhang</name>
+    </author>
+    <author>
+      <name>Yahui Chai</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2604.18452v1</id>
+    <title>ESsEN: Training Compact Discriminative Vision-Language Transformers in a Low-Resource Setting</title>
+    <updated>2026-04-20T16:10:28Z</updated>
+    <link href="https://arxiv.org/abs/2604.18452v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2604.18452v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Vision-language modeling is rapidly increasing in popularity with an ever expanding list of available models. In most cases, these vision-language models have parameters in the tens of billions, which is necessary for some needs, but in many cases smaller models are necessary (e.g., on edge devices or independent robotic platforms). Unfortunately, there is little research in producing light-weight models or in training them with small datasets. Inspired by the language learning progression and data sparsity in child development, in this paper, we address both of these goals in a systematic fashion. We show that two-tower encoder models are superior to one-tower encoders in low-resource settings for discriminative English tasks. We show also that incorporating traditional convolutional networks into the two-tower transformer architecture can help produce parameter efficient vision-language models. Finally, we show that the cross-modal fusion module of two-tower encoders can vary significantly in shape and size while producing the same results. In addition, we present ESsEN, a compact vision-language model that can be trained end-to-end with relatively few resources that performs as well on several tasks with only a fraction of the parameters compared to other models. The experimental results and the tools we present here make vision-language modeling more accessible to a wider variety of researchers.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-20T16:10:28Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Clayton Fields</name>
+    </author>
+    <author>
+      <name>Casey Kennington</name>
+    </author>
+  </entry>
+</feed>
