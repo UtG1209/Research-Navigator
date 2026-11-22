@@ -97,7 +97,7 @@ Only ARC prompts/skills/settings for stages 1-8: `prompts.default.yaml` override
 
 ## 6. Evaluation
 
-- **Main score:** per gap, the max judge alignment (1-10) over the 20 most similar post-T papers; mean over 10 gaps per topic and over topics. Matching model: SPECTER2 (title + [SEP] + abstract) **[call]**. Judge: different provider from the agent.
+- **Main score:** per gap, the max judge alignment (1-10) over the 20 most similar post-T papers; mean over 10 gaps per topic and over topics. Matching model: SPECTER v1, sentence-transformers/allenai-specter at a pinned revision (originally SPECTER2; that needs the `adapters` package, see D34) (title + [SEP] + abstract) **[call]**. Judge: different provider from the agent.
 - **Future pool [rev 2]:** per topic, built once from a fixed query set (topic name plus its 10 most frequent pre-T key terms), all three sources, window T to scoring date, capped at 500 papers by relevance. Pool size is reported per topic; a topic with fewer than 20 pool papers is excluded and listed.
 - **Judge protocol [rev 2]:** one call scores all 20 candidates in a shuffled order. Before use, per-array scores are checked against per-pair scores on the labeled set; if they differ materially, switch to per-pair calls.
 - **Null baselines [rev 2]:** scored with the same pipeline: (a) gaps from a different topic, (b) a gap that restates the topic name. Reported next to every system to calibrate the score.

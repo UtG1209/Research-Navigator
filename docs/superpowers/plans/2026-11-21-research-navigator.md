@@ -6,7 +6,7 @@
 
 **Architecture:** AutoResearchClaw (ARC) is a pinned submodule used as the pipeline, run in an isolated container; our package `navigator/` wraps it with a date-filtered cached search layer, tracing, scoring, guards, evals and an improver loop. Agent LLM runs on Groq (open-source, OpenAI-compatible API); judge runs on Claude (different provider).
 
-**Tech Stack:** Python 3.11+, uv, pytest, httpx, pydantic, sqlite3, `openai` SDK (Groq base_url), `anthropic` SDK, `sentence-transformers` (SPECTER2), scipy/numpy, Docker, ARC (`vendor/AutoResearchClaw`).
+**Tech Stack:** Python 3.11+, uv, pytest, httpx, pydantic, sqlite3, `openai` SDK (Groq base_url), `anthropic` SDK, `sentence-transformers` (SPECTER v1 allenai-specter; originally SPECTER2, which needs the `adapters` package, see D34), scipy/numpy, Docker, ARC (`vendor/AutoResearchClaw`).
 
 **Spec:** `docs/superpowers/specs/2026-11-21-research-navigator-design.md` (includes rev 2)
 
@@ -128,7 +128,7 @@ Split from Task 6 because Task 6 absorbed deferrals from Tasks 3 and 5 and decis
 **Files:** Create `navigator/scoring/matcher.py`; Test `tests/test_matcher.py`, `tests/fixtures/specter_pinned.json`
 
 **Interfaces:**
-- Produces: `top_k_similar(gap: Gap, pool: list[Paper], k: int = 20) -> list[Paper]` using SPECTER2 (title + [SEP] + abstract), embeddings cached per paper id.
+- Produces: `top_k_similar(gap: Gap, pool: list[Paper], k: int = 20) -> list[Paper]` using SPECTER v1 (allenai-specter at the pinned revision; originally SPECTER2, which needs the `adapters` package) (title + [SEP] + abstract), embeddings cached per paper id.
 
 - [ ] **Step 1:** Tests `test_returns_k_most_similar_in_order` (fake embedder), `test_small_pool_returns_all`, `test_empty_pool_returns_empty`, `test_real_model_matches_pinned_fixture` (3 papers, pinned ranking). **Step 2:** FAIL. **Step 3:** Implement with injectable embedder. **Step 4:** PASS. **Step 5:** Commit `feat: matcher`.
 

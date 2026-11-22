@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from navigator.scoring.matcher import Specter2Embedder, paper_text, top_k_similar
+from navigator.scoring.matcher import SpecterEmbedder, paper_text, top_k_similar
 from navigator.search.sources import ForbiddenInAgent
 from navigator.types import Gap, Paper
 
@@ -86,7 +86,59 @@ def test_forbidden_in_agent(tmp_path, monkeypatch):
     with pytest.raises(ForbiddenInAgent):
         run([P("a")], [[1, 0]], tmp_path)
     with pytest.raises(ForbiddenInAgent):
-        Specter2Embedder().embed(["x"])
+        SpecterEmbedder().embed(["x"])
+
+
+def test_changed_text_same_id_reembeds(tmp_path):
+    a1, a2 = P("a", "old"), P("a", "new")
+    emb = fake_for([(a1, [1, 0]), (a2, [1, 1])])
+    for p in (a1, a2):
+        top_k_similar(G, [p], embedder=emb, cache_path=tmp_path / "c.sqlite")
+    assert len(emb.calls) - emb.calls.count("gap") == 2
+
+
+def test_cross_model_key_does_not_share_cache(tmp_path):
+    p = P("a", "ta")
+    e1, e2 = fake_for([(p, [1, 0])]), fake_for([(p, [1, 0])])
+    e2.model_key = "fake@2"
+    for e in (e1, e2):
+        top_k_similar(G, [p], embedder=e, cache_path=tmp_path / "c.sqlite")
+    assert paper_text(p) in e1.calls and paper_text(p) in e2.calls
+
+
+def test_unnormalised_embedder_output_gives_cosine_ranking(tmp_path):
+    pool = [P("a", "ta"), P("b", "tb")]
+    emb = fake_for([(pool[0], [10, 10]), (pool[1], [1, 0.2])])
+    emb.embed = lambda texts, f=emb.vecs: np.array([f[t] for t in texts], dtype=float)  # raw, not normalised
+    out = top_k_similar(G, pool, embedder=emb, cache_path=tmp_path / "c.sqlite")
+    assert [p.id for p in out] == ["b", "a"]
+
+
+@pytest.mark.parametrize("bad", [[0, 0], [float("nan"), 1]])
+def test_bad_vector_paper_skipped(tmp_path, bad, caplog):
+    pool = [P("bad", "tb"), P("a", "ta")]
+    out = run(pool, [bad, [1, 0]], tmp_path)
+    assert [p.id for p in out] == ["a"] and "bad" in caplog.text
+
+
+@pytest.mark.parametrize("bad", [[0, 0], [float("nan"), 1]])
+def test_bad_vector_gap_raises(tmp_path, bad):
+    emb = Fake({"gap": bad, paper_text(P("a")): [1, 0]})
+    emb.embed = lambda texts, f=emb.vecs: np.array([f[t] for t in texts], dtype=float)
+    with pytest.raises(ValueError):
+        top_k_similar(G, [P("a")], embedder=emb, cache_path=tmp_path / "c.sqlite")
+
+
+def test_k_must_be_positive(tmp_path):
+    with pytest.raises(ValueError):
+        run([P("a")], [[1, 0]], tmp_path, k=0)
+
+
+def test_duplicate_ids_deduped_and_embedded_once(tmp_path):
+    p = P("a", "ta")
+    emb = fake_for([(p, [1, 0])])
+    out = top_k_similar(G, [p, p.model_copy()], embedder=emb, cache_path=tmp_path / "c.sqlite")
+    assert [x.id for x in out] == ["a"] and emb.calls.count(paper_text(p)) == 1
 
 
 @pytest.mark.slow
