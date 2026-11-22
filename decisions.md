@@ -90,3 +90,7 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - Date: 2026-11-21. Decided by: implementer call (Task 2 review fix, controller ruling).
 - Why: one budget per LLM instance left config caps unenforced. A shared SpendTracker (navigator/llm.py) is charged by every completion; check runs before each call, widest scope first, and the BudgetExceeded message names the scope. new_run() resets run; new_round() resets run and round; total never resets. Config requires per_run <= per_round <= total. Noise repeats (rule 7) must not read or write the cache.
 - Alternatives: one budget per LLM (rejected, caps unenforced).
+
+## D21. Free API tiers for the study; throttle and resume instead of paying
+- Date: 2026-11-21. Decided by: team (Utkarsh).
+- Why: no paid budget. Consequence: Groq free-tier token limits are far below the planned load, so the LLM client needs a token-per-minute and token-per-day limiter and runs must pause and resume. Full scale (4 systems, 25 topics, 3 seeds, up to 5 rounds) may take days; any cut to topics or seeds is a design change and needs the team's approval.
