@@ -23,33 +23,44 @@ class Completion(BaseModel):
     input_tokens: int
     output_tokens: int
     cost_usd: float
+    finish_reason: str = "stop"  # OpenAI vocabulary: stop, length, ...
 
 
-# transport(spec, system, user, seed) -> (text, input_tokens, output_tokens)
-Transport = Callable[[ModelSpec, str, str, int | None], tuple[str, int, int]]
+PARAMS = frozenset({"max_tokens", "temperature", "stop", "response_format"})
+
+# transport(spec, system, user, seed, params) -> (text, input_tokens, output_tokens, finish_reason)
+Transport = Callable[[ModelSpec, str, str, int | None, dict], tuple[str, int, int, str]]
+
+_ANTHROPIC_STOP = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length"}
 
 
-def default_transport(spec: ModelSpec, system: str, user: str, seed: int | None):
+def default_transport(spec: ModelSpec, system: str, user: str, seed: int | None, params: dict):
     """Real provider call. Unverified live: no API keys were available when written."""
     if spec.provider == "groq":
         import groq
 
         try:
             r = groq.Groq().chat.completions.create(
-                model=spec.model, seed=seed,
+                model=spec.model, seed=seed, **params,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
         except groq.RateLimitError as e:
             raise RateLimited() from e
-        return r.choices[0].message.content or "", r.usage.prompt_tokens, r.usage.completion_tokens
+        ch = r.choices[0]
+        return ch.message.content or "", r.usage.prompt_tokens, r.usage.completion_tokens, ch.finish_reason or "stop"
     import anthropic
 
+    # response_format has no Anthropic equivalent and is dropped; callers rely on the prompt for JSON.
+    extra = {k: params[k] for k in ("temperature",) if k in params}
+    if "stop" in params:
+        extra["stop_sequences"] = [params["stop"]] if isinstance(params["stop"], str) else list(params["stop"])
     try:
         r = anthropic.Anthropic().messages.create(
-            model=spec.model, max_tokens=8192, system=system,
-            messages=[{"role": "user", "content": user}])
+            model=spec.model, max_tokens=params.get("max_tokens", 8192), system=system,
+            messages=[{"role": "user", "content": user}], **extra)
     except anthropic.RateLimitError as e:
         raise RateLimited() from e
-    return "".join(b.text for b in r.content if b.type == "text"), r.usage.input_tokens, r.usage.output_tokens
+    text = "".join(b.text for b in r.content if b.type == "text")
+    return text, r.usage.input_tokens, r.usage.output_tokens, _ANTHROPIC_STOP.get(r.stop_reason, r.stop_reason or "stop")
 
 
 class SpendTracker:
@@ -90,8 +101,10 @@ class LLM:
         self.spent = 0.0
         self._mem: dict[str, Completion] = {}
 
-    def _key(self, system, user, seed) -> str:
-        raw = json.dumps([self.spec.provider, self.spec.model, system, user, seed])
+    def _key(self, system, user, seed, params=None) -> str:
+        # no params keeps the pre-params key, so existing caches stay valid
+        parts = [self.spec.provider, self.spec.model, system, user, seed] + ([params] if params else [])
+        raw = json.dumps(parts, sort_keys=True)
         return hashlib.sha256(raw.encode()).hexdigest()
 
     def _cached(self, key: str) -> Completion | None:
@@ -102,8 +115,11 @@ class LLM:
         return None
 
     def complete(self, system: str, user: str, *, tag: str, use_cache: bool = True,
-                 seed: int | None = None) -> Completion:
-        key = self._key(system, user, seed)
+                 seed: int | None = None, params: dict | None = None) -> Completion:
+        params = dict(params or {})
+        if bad := set(params) - PARAMS:
+            raise ValueError(f"unsupported LLM params: {sorted(bad)}")
+        key = self._key(system, user, seed, params)
         if use_cache and (hit := self._cached(key)):
             out = hit.model_copy(update={"cost_usd": 0.0})
             if self.on_call:
@@ -115,7 +131,7 @@ class LLM:
             if self.limiter:
                 self.limiter.acquire(estimate)
             try:
-                text, i, o = self.transport(self.spec, system, user, seed)
+                text, i, o, finish = self.transport(self.spec, system, user, seed, params)
             except BaseException as e:
                 if self.limiter:
                     self.limiter.record(0)  # the request still counts toward rpm, its tokens do not
@@ -129,7 +145,7 @@ class LLM:
         cost = (i * self.spec.input_usd_per_mtok + o * self.spec.output_usd_per_mtok) / 1e6
         self.spent += cost
         self.tracker.charge(cost)
-        comp = Completion(text=text, input_tokens=i, output_tokens=o, cost_usd=cost)
+        comp = Completion(text=text, input_tokens=i, output_tokens=o, cost_usd=cost, finish_reason=finish)
         if use_cache:
             self._mem[key] = comp
             if self.cache_dir:

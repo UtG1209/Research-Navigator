@@ -16,20 +16,23 @@ SECRET = "sk-caller-must-not-leak"
 
 
 class Rec:
-    def __init__(self):
-        self.calls = []
+    def __init__(self, finish="stop", error=None):
+        self.calls, self.params, self.finish, self.error = [], [], finish, error
 
-    def __call__(self, spec, system, user, seed):
+    def __call__(self, spec, system, user, seed, params):
         self.calls.append((system, user, seed))
-        return "answer", 11, 7
+        self.params.append(params)
+        if self.error:
+            raise self.error
+        return "answer", 11, 7, self.finish
 
 
 @pytest.fixture
 def shim_factory():
     made = []
 
-    def make(tracker=None):
-        t = Rec()
+    def make(tracker=None, **kw):
+        t = Rec(**kw)
         s = LLMShim(LLM(SPEC, tracker=tracker or tr(), transport=t, sleep=lambda x: None), {MODEL}, "127.0.0.1", 0)
         s.start()
         made.append(s)
@@ -40,7 +43,8 @@ def shim_factory():
 
 
 def post(url, body, headers=None):
-    req = urllib.request.Request(url + "/v1/chat/completions", data=json.dumps(body).encode(),
+    data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    req = urllib.request.Request(url + "/v1/chat/completions", data=data,
                                  headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
@@ -105,3 +109,77 @@ def test_shim_rejects_streaming_and_bad_body(shim_factory):
     assert post(s.url, body(stream=True))[0] == 400
     assert post(s.url, {"model": MODEL, "messages": [{"role": "user", "content": [{"type": "text"}]}]})[0] == 400
     assert t.calls == []
+
+
+def test_shim_non_string_model_returns_400(shim_factory):
+    s, t = shim_factory()
+    for bad in (["m"], {"a": 1}):
+        code, out = post(s.url, body(bad))
+        assert code == 400 and "model" in out["error"]["message"]
+    assert t.calls == []
+
+
+def test_shim_unhandled_error_returns_generic_500_without_details(shim_factory, monkeypatch, capsys):
+    s, _ = shim_factory()
+    def boom(req):
+        raise RuntimeError("internal-detail-xyz")
+    monkeypatch.setattr(s, "_chat", boom)
+    code, out = post(s.url, body())
+    raw = json.dumps(out)
+    assert code == 500 and "internal-detail-xyz" not in raw and "Traceback" not in raw
+    assert "Traceback" not in capsys.readouterr().err  # logged via logging, not printed by socketserver
+
+
+def test_shim_deeply_nested_json_does_not_crash(shim_factory):
+    s, t = shim_factory()
+    code, out = post(s.url, b"[" * 200000 + b"]" * 200000)
+    assert code in (400, 500) and "error" in out
+    assert post(s.url, body())[0] == 200  # server still serving
+    assert len(t.calls) == 1
+
+
+def test_shim_forwards_max_tokens_temperature_stop(shim_factory):
+    s, t = shim_factory()
+    assert post(s.url, body(max_tokens=50, temperature=0.2, stop=["END"], top_p=0.9))[0] == 200
+    assert t.params == [{"max_tokens": 50, "temperature": 0.2, "stop": ["END"]}]
+
+
+def test_shim_forwards_response_format_json_object(shim_factory):
+    s, t = shim_factory()
+    assert post(s.url, body(response_format={"type": "json_object"}))[0] == 200
+    assert t.params == [{"response_format": {"type": "json_object"}}]
+
+
+def test_shim_returns_real_finish_reason_length(shim_factory):
+    s, _ = shim_factory(finish="length")
+    code, out = post(s.url, body())
+    assert code == 200 and out["choices"][0]["finish_reason"] == "length"
+
+
+@pytest.mark.parametrize("extra", [{"tools": [{"type": "function"}]}, {"tool_choice": "auto"},
+                                   {"functions": [{"name": "f"}]}])
+def test_shim_rejects_tools_400(shim_factory, extra):
+    s, t = shim_factory()
+    code, out = post(s.url, body(**extra))
+    assert code == 400 and "not supported" in out["error"]["message"]
+    assert t.calls == []
+
+
+def test_shim_rejects_n_greater_than_1_400(shim_factory):
+    s, t = shim_factory()
+    assert post(s.url, body(n=2))[0] == 400
+    assert post(s.url, body(n=1))[0] == 200
+    assert len(t.calls) == 1
+
+
+def test_shim_502_body_has_no_provider_text(shim_factory):
+    s, _ = shim_factory(error=RuntimeError("provider-said gsk-abc123"))
+    code, out = post(s.url, body())
+    assert code == 502 and "gsk-abc123" not in json.dumps(out) and "provider-said" not in json.dumps(out)
+
+
+def test_shim_does_not_use_cache(shim_factory):
+    s, t = shim_factory()
+    post(s.url, body())
+    post(s.url, body())
+    assert len(t.calls) == 2

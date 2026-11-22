@@ -83,7 +83,23 @@ def test_tracer_record_after_reopen_loads_cleanly(tmp_path):
     assert [t.stage for t in load_trace(tmp_path)] == [1, 2, 3]
 
 
-def test_tracer_reopen_single_fragment_line_truncates_to_empty(tmp_path):
+def test_tracer_reopen_file_with_only_fragment(tmp_path):
     (tmp_path / "trace.jsonl").write_text('{"stage": 1')
+    Tracer(tmp_path).record(1, "a", "b", [], 0.0)
+    assert [t.stage for t in load_trace(tmp_path)] == [1]
+
+
+def test_tracer_reopen_keeps_valid_final_record_without_newline(tmp_path):
+    p = _seed(tmp_path)
+    p.write_text(p.read_text().rstrip("\n"))  # complete last record, newline lost
+    Tracer(tmp_path).record(3, "e", "f", [], 0.0)
+    assert [t.stage for t in load_trace(tmp_path)] == [1, 2, 3]
+
+
+def test_tracer_reopen_empty_file(tmp_path):
+    p = tmp_path / "trace.jsonl"
+    p.write_text("")
+    Tracer(tmp_path)
+    assert p.read_text() == ""
     Tracer(tmp_path).record(1, "a", "b", [], 0.0)
     assert [t.stage for t in load_trace(tmp_path)] == [1]

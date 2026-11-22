@@ -2,14 +2,18 @@
 (through LLM's transport), enforces the model allowlist, and applies our cache, spend caps and rate limiter.
 The caller's Authorization header is never read. Request logging is off so nothing sensitive is echoed."""
 import json
+import logging
 import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from navigator.llm import LLM, BudgetExceeded
+from navigator.llm import LLM, PARAMS, BudgetExceeded
 
 MAX_BODY = 20 * 1024 * 1024
+UNSUPPORTED = ("tools", "tool_choice", "functions")
+KNOWN = PARAMS | {"model", "messages", "seed", "stream", "n", *UNSUPPORTED}
+log = logging.getLogger(__name__)
 
 
 class LLMShim:
@@ -18,6 +22,7 @@ class LLMShim:
         self._server = ThreadingHTTPServer((host, port), self._handler())
         self._server.daemon_threads = True
         self._thread: threading.Thread | None = None
+        self._ignored: set[str] = set()  # unknown request fields already logged
 
     @property
     def url(self) -> str:
@@ -34,10 +39,19 @@ class LLMShim:
 
     def _chat(self, req: dict) -> tuple[int, dict]:
         model = req.get("model")
+        if not isinstance(model, str):
+            return 400, _err("model must be a string", "invalid_request")
         if model not in self.allowed:
             return 403, _err(f"model {model!r} not allowed", "model_not_allowed")
         if req.get("stream"):
             return 400, _err("streaming not supported", "invalid_request")
+        if used := [k for k in UNSUPPORTED if req.get(k)]:
+            return 400, _err(f"{', '.join(used)} not supported by this endpoint", "invalid_request")
+        if req.get("n", 1) != 1:
+            return 400, _err("n != 1 not supported", "invalid_request")
+        if new := set(req) - KNOWN - self._ignored:
+            self._ignored |= new
+            log.debug("ignoring request fields: %s", sorted(new))
         msgs = req.get("messages")
         if not isinstance(msgs, list) or not msgs or not all(
                 isinstance(m, dict) and isinstance(m.get("content"), str) and isinstance(m.get("role"), str)
@@ -48,16 +62,19 @@ class LLMShim:
         # one user turn passes through as is; a multi-turn history is flattened into a labelled transcript
         user = rest[0]["content"] if len(rest) == 1 else "\n\n".join(f"[{m['role']}]\n{m['content']}" for m in rest)
         seed = req.get("seed") if isinstance(req.get("seed"), int) else None
+        params = {k: req[k] for k in PARAMS if req.get(k) is not None}
         try:
-            c = self.llm.complete(system, user, tag="arc", seed=seed)
+            # no cache: an ARC retry of the same prompt must get a fresh sample (stage resume guards spend, D29)
+            c = self.llm.complete(system, user, tag="arc", seed=seed, params=params, use_cache=False)
         except BudgetExceeded as e:
             return 429, _err(str(e), "budget_exceeded")
-        except Exception as e:  # message only: provider errors carry no key, and the traceback stays here
-            return 502, _err(f"{type(e).__name__}: {e}", "upstream_error")
+        except Exception:  # provider text stays host-side
+            log.warning("upstream LLM call failed", exc_info=True)
+            return 502, _err("upstream provider error", "upstream_error")
         return 200, {
             "id": f"chatcmpl-{uuid.uuid4().hex}", "object": "chat.completion", "created": int(time.time()),
             "model": model,
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": c.text}, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": c.text}, "finish_reason": c.finish_reason}],
             "usage": {"prompt_tokens": c.input_tokens, "completion_tokens": c.output_tokens,
                       "total_tokens": c.input_tokens + c.output_tokens},
         }
@@ -66,6 +83,8 @@ class LLMShim:
         shim = self
 
         class H(BaseHTTPRequestHandler):
+            timeout = 120  # a short body under a long Content-Length cannot pin a thread forever
+
             def _send(self, code: int, obj: dict):
                 body = json.dumps(obj).encode()
                 self.send_response(code)
@@ -90,9 +109,14 @@ class LLMShim:
                     req = json.loads(self.rfile.read(n))
                     if not isinstance(req, dict):
                         raise ValueError("not an object")
-                except ValueError:
+                except (ValueError, RecursionError):
                     return self._send(400, _err("body must be a JSON object", "invalid_request"))
-                self._send(*shim._chat(req))
+                try:
+                    out = shim._chat(req)
+                except Exception:  # traceback to the host log only, never to the caller
+                    log.error("shim request failed", exc_info=True)
+                    out = 500, _err("internal shim error", "internal_error")
+                self._send(*out)
 
             def log_message(self, fmt, *a):  # silent: never echo request data
                 pass

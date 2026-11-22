@@ -8,6 +8,7 @@ their cost are folded into the next `record()` for that stage.
 """
 import contextlib
 import contextvars
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -34,12 +35,17 @@ class Tracer:
         self.path = run_dir / "trace.jsonl"
         self._pending: dict[int, list[dict]] = {}
         if self.path.exists() and (data := self.path.read_bytes()) and not data.endswith(b"\n"):
-            # a crash mid-write left a fragment; drop it so the next record starts on a fresh line
             keep = data.rfind(b"\n") + 1
-            logging.getLogger(__name__).warning("dropping dangling %d-byte fragment at end of %s",
-                                                len(data) - keep, self.path)
-            with self.path.open("r+b") as f:
-                f.truncate(keep)
+            try:
+                json.loads(data[keep:])
+            except ValueError:  # a crash mid-write left a fragment; drop it so the next record starts clean
+                logging.getLogger(__name__).warning("dropping dangling %d-byte fragment at end of %s",
+                                                    len(data) - keep, self.path)
+                with self.path.open("r+b") as f:
+                    f.truncate(keep)
+            else:  # complete record, only its newline was lost
+                with self.path.open("ab") as f:
+                    f.write(b"\n")
 
     def emit(self, stage: int, call: dict) -> None:
         self._pending.setdefault(stage, []).append(call)

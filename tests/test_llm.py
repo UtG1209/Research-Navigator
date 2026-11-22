@@ -11,12 +11,14 @@ class Fake:
     def __init__(self, fail_429=0):
         self.calls = 0
         self.fail_429 = fail_429
+        self.params = []
 
-    def __call__(self, spec, system, user, seed):
+    def __call__(self, spec, system, user, seed, params):
         self.calls += 1
+        self.params.append(params)
         if self.calls <= self.fail_429:
             raise RateLimited()
-        return "out", 1_000_000, 500_000
+        return "out", 1_000_000, 500_000, "stop"
 
 
 def tr(run=None, rnd=None, total=100.0):
@@ -144,3 +146,25 @@ def test_use_cache_false_does_not_write_cache():
     llm.complete("s", "u", tag="x", use_cache=False)
     llm.complete("s", "u", tag="x")
     assert t.calls == 2
+
+
+def test_llm_params_unknown_key_raises():
+    t = Fake()
+    with pytest.raises(ValueError, match="top_k"):
+        mk(t).complete("s", "u", tag="x", params={"top_k": 5})
+    assert t.calls == 0
+
+
+def test_llm_params_in_cache_key():
+    t = Fake()
+    llm = mk(t)
+    llm.complete("s", "u", tag="x", params={"temperature": 0.1})
+    llm.complete("s", "u", tag="x", params={"temperature": 0.9})
+    llm.complete("s", "u", tag="x", params={"temperature": 0.9})
+    assert t.calls == 2
+    assert t.params == [{"temperature": 0.1}, {"temperature": 0.9}]
+
+
+def test_llm_finish_reason_from_transport():
+    llm = LLM(SPEC, tracker=tr(), transport=lambda *a: ("x", 1, 1, "length"), sleep=lambda s: None)
+    assert llm.complete("s", "u", tag="x").finish_reason == "length"
