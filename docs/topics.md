@@ -6,6 +6,8 @@ The area name of a topic is a short generic subject area (3 to 8 words) written 
 
 Split: seed 20261122, 10 dev / 10 test / 5 dry, built once by `scripts/build_topics.py` (refuses to overwrite) and locked by the sha256 in `navigator/topics/split.lock` (`assert_split_frozen`). Stratification: topics are grouped by hand into 5 ML subareas (below); each group is shuffled with the seed, the groups are concatenated and dealt in the repeating order dev, test, dev, test, dry, so every group is spread over dev and test. Group sizes are 4 to 7, so dry gets only some groups.
 
+Post-hoc adjustment (D42, recorded under `adjustments` in split.json): ML12 and ML21 were swapped, so ML12 (clustering) sits in test with ML05 (dimensionality reduction for clustering). Counts stay 10/10/5, dry unchanged. The table shows the final split.
+
 | id | old title (manifest) | area (agent sees this) | group | split |
 |---|---|---|---|---|
 | ML01 | Dropout regularization strategies on shallow tabular MLPs | Dropout regularization for neural networks | supervised-tabular | dev |
@@ -19,7 +21,7 @@ Split: seed 20261122, 10 dev / 10 test / 5 dry, built once by `scripts/build_top
 | ML09 | Bayesian optimization vs grid vs random search for random-forest tuning | Hyperparameter optimization for random forests | optimization-and-tuning | test |
 | ML10 | Cross-validation strategy reliability for small-sample model selection | Cross-validation for small-sample model selection | optimization-and-tuning | test |
 | ML11 | Benchmarking classical unsupervised outlier detectors under controlled anomaly injection | Unsupervised outlier detection | unsupervised-structure | test |
-| ML12 | Comparing clustering algorithms on synthetic non-convex and anisotropic shapes | Unsupervised clustering algorithms | unsupervised-structure | dev |
+| ML12 | Comparing clustering algorithms on synthetic non-convex and anisotropic shapes | Unsupervised clustering algorithms | unsupervised-structure | test |
 | ML13 | Evaluating kernel choices for Gaussian Process regression on synthetic 1-D and 5-D functions | Kernel selection for Gaussian process regression | other-learning-settings | dry |
 | ML14 | Comparing split-conformal, Mondrian conformal, and CQR-style intervals on heteroscedastic regression | Conformal prediction intervals for regression | other-learning-settings | dev |
 | ML15 | Filter-based vs embedded L1 feature selection with injected noise features | Feature selection for classification | supervised-tabular | dev |
@@ -28,7 +30,7 @@ Split: seed 20261122, 10 dev / 10 test / 5 dry, built once by `scripts/build_top
 | ML18 | Post-hoc calibration methods for sklearn classifiers on tabular benchmarks | Probability calibration for classifiers | supervised-tabular | dry |
 | ML19 | Comparing graph- and pseudo-label-based semi-supervised learning on small tabular datasets | Semi-supervised learning on tabular data | other-learning-settings | dry |
 | ML20 | Classical forecaster robustness on synthetic seasonal time series | Classical time series forecasting | sequential-online-dynamics | dev |
-| ML21 | PC vs GES vs NOTEARS-linear for recovering small Gaussian linear-SEM DAGs | Causal structure learning from data | other-learning-settings | test |
+| ML21 | PC vs GES vs NOTEARS-linear for recovering small Gaussian linear-SEM DAGs | Causal structure learning from data | other-learning-settings | dev |
 | ML22 | Active learning query strategies for logistic regression on small tabular pools | Active learning for classification | other-learning-settings | test |
 | ML23 | Pointwise vs pairwise vs listwise learning-to-rank on synthetic query-document benchmarks | Learning to rank for retrieval | other-learning-settings | dev |
 | ML24 | Online binary classification under concept drift: SGD, PA, NB, and FTRL | Online learning under concept drift | sequential-online-dynamics | test |

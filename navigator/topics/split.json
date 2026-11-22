@@ -1,15 +1,24 @@
 {
   "seed": 20261122,
   "method": "per-group seeded shuffle, dealt dev,test,dev,test,dry",
+  "adjustments": [
+    {
+      "swap": [
+        "ML12",
+        "ML21"
+      ],
+      "reason": "ML12 (dev) and ML05 (test) are near-duplicate clustering subjects; swapping ML12 with ML21 puts both in test and keeps counts at 10/10/5"
+    }
+  ],
   "dev": [
     "ML01",
     "ML04",
     "ML06",
-    "ML12",
     "ML14",
     "ML15",
     "ML17",
     "ML20",
+    "ML21",
     "ML23",
     "ML25"
   ],
@@ -21,7 +30,7 @@
     "ML09",
     "ML10",
     "ML11",
-    "ML21",
+    "ML12",
     "ML22",
     "ML24"
   ],

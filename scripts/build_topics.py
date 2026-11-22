@@ -60,7 +60,24 @@ def read_topics() -> list[dict]:
     return [{"id": i, "area": AREAS[i]} for i in sorted(AREAS)]
 
 
-def make_split(topics: list[dict], seed: int) -> dict[str, list[str]]:
+# Post-hoc, recorded in split.json: ML12 (clustering) and ML05 (dimensionality reduction for clustering) were
+# near-duplicate subjects on opposite sides of dev/test; ML12 and ML21 swap so they sit together in test.
+ADJUSTMENTS = [{"swap": ["ML12", "ML21"], "reason": "ML12 (dev) and ML05 (test) are near-duplicate clustering subjects; "
+                "swapping ML12 with ML21 puts both in test and keeps counts at 10/10/5"}]
+
+
+def apply_adjustments(split: dict[str, list[str]], adjustments) -> dict[str, list[str]]:
+    split = {k: list(v) for k, v in split.items()}
+    for adj in adjustments:
+        a, b = adj["swap"]
+        ka = next(k for k, v in split.items() if a in v)
+        kb = next(k for k, v in split.items() if b in v)
+        assert ka != kb
+        split[ka][split[ka].index(a)], split[kb][split[kb].index(b)] = b, a
+    return {k: sorted(v) for k, v in split.items()}
+
+
+def make_split(topics: list[dict], seed: int, adjustments=()) -> dict[str, list[str]]:
     assert sorted(i for g in GROUPS.values() for i in g) == sorted(t["id"] for t in topics)
     rng = random.Random(seed)
     order = []
@@ -71,7 +88,7 @@ def make_split(topics: list[dict], seed: int) -> dict[str, list[str]]:
     split = {"dev": [], "test": [], "dry": []}
     for i, tid in enumerate(order):
         split[PATTERN[i % 5]].append(tid)
-    return {k: sorted(v) for k, v in split.items()}
+    return apply_adjustments(split, adjustments)
 
 
 def _write_lock(name: str) -> None:
@@ -87,7 +104,8 @@ def main() -> None:
         _write_lock("topics")
     if (OUT / "split.json").exists():
         sys.exit("split.json exists: the split is built once and frozen; refusing to overwrite")
-    split = {"seed": SEED, "method": "per-group seeded shuffle, dealt dev,test,dev,test,dry", **make_split(topics, SEED)}
+    split = {"seed": SEED, "method": "per-group seeded shuffle, dealt dev,test,dev,test,dry", "adjustments": ADJUSTMENTS,
+             **make_split(topics, SEED, ADJUSTMENTS)}
     (OUT / "split.json").write_text(json.dumps(split, indent=2) + "\n")
     _write_lock("split")
 

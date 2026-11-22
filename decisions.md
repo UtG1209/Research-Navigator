@@ -250,3 +250,9 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - Decision: replaces D40's "manifest title as area". Each area is 3 to 8 words, names the subject only: no comparison framing, no method or dataset lists, no "synthetic". Old title -> new area table in docs/topics.md. topics.lock holds the sha256 of topics.json (assert_topics_frozen). Split, seed and split.lock unchanged.
 - Why: titles carried the method list and the comparison, which is the benchmark's design written after T and could hint at what later mattered.
 - Test heuristic limits: banned-word regex, 3-8 words, no comma/slash/paren/plus/"and"/"or"; cannot judge by meaning whether a single phrase still hints at a method.
+
+## D42. Split adjustment: swap ML12 and ML21 (Task 12b review)
+- Date: 2026-11-22. Decided by: controller ruling; wording and implementation by assistant call (team may revert the swap before anything depends on the split).
+- Decision: ML12 "Unsupervised clustering algorithms" moves dev -> test, ML21 "Causal structure learning from data" moves test -> dev. Recorded under `adjustments` in split.json (seed unchanged); build_topics.make_split applies seed shuffle then the adjustments, so the rebuild test reproduces the file. split.lock recomputed. This is the only adjustment.
+- Why: ML12 (dev) and ML05 "Dimensionality reduction for clustering" (test) were near-duplicate subjects, weakening test independence.
+- Alternatives: leave as is (leak of subject between improver-visible dev and test); re-seed (breaks the recorded seed).

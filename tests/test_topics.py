@@ -33,7 +33,7 @@ def test_split_deterministic_from_seed():
     bt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bt)
     recorded = json.loads((TOPICS / "split.json").read_text())
-    rebuilt = bt.make_split(bt.read_topics(), recorded["seed"])
+    rebuilt = bt.make_split(bt.read_topics(), recorded["seed"], recorded["adjustments"])
     assert {k: recorded[k] for k in ("dev", "test", "dry")} == rebuilt
     assert bt.make_split(bt.read_topics(), recorded["seed"] + 1) != rebuilt
 
@@ -119,3 +119,24 @@ def test_topics_lock_detects_change(tmp_path, monkeypatch):
     (tmp_path / "topics.json").write_text((tmp_path / "topics.json").read_text().replace("Learning", "Lerning", 1))
     with pytest.raises(loader.TopicsChanged):
         loader.assert_topics_frozen()
+
+
+def test_adjustments_are_recorded_and_applied():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_topics", ROOT / "scripts" / "build_topics.py")
+    bt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bt)
+    rec = json.loads((TOPICS / "split.json").read_text())
+    assert rec["adjustments"] and all(a["swap"] and a["reason"] for a in rec["adjustments"])
+    plain = bt.make_split(bt.read_topics(), rec["seed"])
+    assert plain != {k: rec[k] for k in ("dev", "test", "dry")}  # the adjustment changed something
+    a, b = rec["adjustments"][0]["swap"]
+    s = load_split()
+    assert (a in plain["dev"] and a in s.test) and (b in plain["test"] and b in s.dev)
+
+
+def test_no_exact_same_subject_in_dev_and_test():
+    related = [("ML12", "ML05")]  # hand-written near-duplicate subjects; keep each pair on one side
+    s = load_split()
+    for a, b in related:
+        assert not (a in s.dev and b in s.test) and not (a in s.test and b in s.dev), (a, b)
