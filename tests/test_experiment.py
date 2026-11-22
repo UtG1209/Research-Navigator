@@ -843,6 +843,26 @@ def _log_rows():
     return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
 
 
+def test_guard_results_recorded_in_attempts_log(env, monkeypatch):
+    # Task 17b: the report prints the guard details from this row instead of re-running the (spending) guards
+    from navigator.guards.models import GuardResult
+    deps = FakeDeps()
+    res = [GuardResult(passed=True, details=["control: 9/10 pre-T papers found (min required 8)"])]
+    monkeypatch.setattr(deps, "guards", lambda: res)
+    run(deps, env)
+    rows = [r for r in _log_rows() if r["event"] == "guards"]
+    assert len(rows) == 1 and rows[0]["guards"] == [r.model_dump() for r in res]
+    assert rows[0]["frozen_state_sha256"] and rows[0]["protocol_hash"]
+    events = [r["event"] for r in _log_rows()]
+    assert events.index("start") < events.index("guards") < events.index("unit_start")
+
+
+def test_real_guards_return_the_guard_results(env, monkeypatch):
+    import navigator.guards as g
+    monkeypatch.setattr(g, "require_guards", lambda search, llm, cfg: ["r"])
+    assert _real_with(env, FakeRunners()).guards() == ["r"]
+
+
 def test_attempts_log_written_before_any_spend(env):
     deps = FakeDeps()
     seen = {}

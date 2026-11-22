@@ -383,7 +383,8 @@ def _run(deps, out, ph, proto, state, topics, seeds, order, base, finished) -> E
     try:
         deps.spend.new_round()  # one invocation is one round for the per-round cap (assistant call)
         deps.spend.new_run()
-        deps.guards()  # the only spending precondition, last; a cap hit here is a clean budget stop
+        if (g := deps.guards()) is not None:  # the only spending precondition, last; a cap hit: clean budget stop
+            _append({"event": "guards", "guards": [r.model_dump(mode="json") for r in g], **base})  # report
         pools = {t: _pool(c, t) for t in topics}  # BEFORE any system runs: system-independent, shared by all
         for t in topics:
             for k in seeds:

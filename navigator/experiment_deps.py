@@ -45,7 +45,7 @@ class ExperimentDeps(Protocol):
 
     def judge_frozen(self) -> None: ...  # raise unless the judge contract matches frozen.json
 
-    def guards(self) -> None: ...  # leak guards; raise on failure (they spend agent LLM calls)
+    def guards(self) -> list | None: ...  # leak guards (GuardResult list); raise on failure (they spend LLM calls)
 
     def run_system(self, system: str, topic_id: str, area: str, seed: int,
                    state: FrozenState) -> SystemOutput: ...  # state is used by C only
@@ -116,9 +116,9 @@ class RealExperimentDeps:
         assert_frozen_matches(PROMPT_PATH, rec["mode"], threshold=rec["threshold"], model=self.judge_llm.spec.model,
                               provider=self.judge_llm.spec.provider)
 
-    def guards(self) -> None:
+    def guards(self) -> list:
         from navigator.guards import require_guards
-        require_guards(self.past, self.agent.llm, self.cfg)
+        return require_guards(self.past, self.agent.llm, self.cfg)
 
     # ---- systems ----
 
