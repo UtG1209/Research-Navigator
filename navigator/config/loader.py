@@ -33,6 +33,11 @@ class Budgets(BaseModel):
         return self
 
 
+class ContainerLimits(BaseModel):
+    cpus: float = 2.0
+    memory: str = "4g"
+
+
 class Config(BaseModel):
     T: date
     scoring_date: date
@@ -40,6 +45,7 @@ class Config(BaseModel):
     judge: ModelSpec
     budgets: Budgets
     seeds: int = 3
+    container: ContainerLimits = ContainerLimits()
 
     @model_validator(mode="after")
     def _check(self) -> "Config":

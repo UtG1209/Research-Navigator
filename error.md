@@ -54,3 +54,9 @@ Entry format:
 - Cause: keyless requests share a heavily rate-limited pool.
 - Fix: none applied; SemanticScholarSource uses a 5 s interval without a key. Set SEMANTIC_SCHOLAR_API_KEY (free) and re-run the smoke script; add retry-with-backoff if 429s persist in real runs.
 - Prevent: treat S2 as optional; do not rely on it without a key.
+
+## E-T5. Docker daemon not running; container path unverified
+- Symptom: `docker info` fails to connect to ~/.docker/run/docker.sock.
+- Cause: Docker Desktop not started (controller ruled not to start it).
+- Fix: test_container_blocks_arbitrary_host skips with a reason when the daemon is down. Image build, network creation and proxy tunnelling were not run.
+- Prevent: start Docker Desktop and run `uv run pytest tests/test_isolation.py -v`; the integration test must pass (not skip) before any real run.

@@ -27,3 +27,6 @@ budgets:
   per_run_usd: 1.0
   per_round_usd: 30.0
   total_usd: 100.0
+container:
+  cpus: 2.0
+  memory: 4g
