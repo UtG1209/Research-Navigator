@@ -9,7 +9,7 @@ import pytest
 from navigator.config.loader import Budgets, ModelSpec
 from navigator.llm import LLM, SpendTracker
 from navigator.loop import noise
-from navigator.loop.noise import (InsufficientRepeats, NoiseProtocolMismatch, NoiseResult, dev_mean_se,
+from navigator.loop.noise import (InsufficientRepeats, InvalidNoise, NoiseProtocolMismatch, NoiseResult, dev_mean_se,
                                   load_noise, measure, se_from_seed_means)
 
 SPEC = ModelSpec(provider="groq", model="m", training_cutoff="2024-06-01",
@@ -137,3 +137,68 @@ def test_zero_variance_repeats_gives_zero_se_and_warning(tmp_path, caplog):
         r = measure(lambda s: 0.5, out_path=tmp_path / "n.json")
     assert r.se == 0.0
     assert "noise floor" in caplog.text
+
+
+METRICS3 = ("mean_match", "false_gap_rate", "specificity")
+
+
+def _dict_eval(rows):
+    it = iter(rows)
+    return lambda s: dict(zip(METRICS3, next(it)))
+
+
+def test_noise_per_metric_se_and_zero_se_invalid(tmp_path):
+    p = tmp_path / "noise.json"
+    r = measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.2, 0.7), (3.0, 0.3, 0.6)]), out_path=p, meta={"m": 1})
+    assert r.se == pytest.approx(1 / math.sqrt(3)) and r.repeat_means == [1.0, 2.0, 3.0]
+    assert r.se_by_metric["mean_match"] == r.se
+    assert r.se_by_metric["false_gap_rate"] == pytest.approx(dev_mean_se([0.1, 0.2, 0.3]))
+    assert r.se_by_metric["specificity"] == pytest.approx(dev_mean_se([0.5, 0.7, 0.6]))
+    d = json.loads(p.read_text())
+    assert d["repeat_values"]["specificity"] == [0.5, 0.7, 0.6] and set(d["se_by_metric"]) == set(METRICS3)
+    assert load_noise(p, {"m": 1}) == r
+    r.check_valid(METRICS3)
+    # one flat metric (zero SE) makes the whole record invalid for the gate
+    z = measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.1, 0.7), (3.0, 0.1, 0.6)]), out_path=tmp_path / "z.json")
+    assert z.se_by_metric["false_gap_rate"] == 0.0
+    with pytest.raises(InvalidNoise):
+        z.check_valid(METRICS3)
+    z.check_valid(("mean_match",))  # only the metrics actually used are checked
+
+
+@pytest.mark.parametrize("bad", [{"mean_match": 1.0}, {"mean_match": 1.0, "false_gap_rate": 0.1,
+                                 "specificity": None}, {**dict.fromkeys(METRICS3, 0.1), "extra": 0.2}])
+def test_noise_dict_run_eval_must_have_exactly_the_metrics(tmp_path, bad):
+    with pytest.raises((ValueError, TypeError)):
+        measure(lambda s: dict(bad), out_path=tmp_path / "n.json")
+    assert not (tmp_path / "n.json").exists()
+
+
+def test_noise_mixed_float_and_dict_rejected(tmp_path):
+    vals = iter([0.5, dict.fromkeys(METRICS3, 0.5), 0.7])
+    with pytest.raises(ValueError):
+        measure(lambda s: next(vals), out_path=tmp_path / "n.json")
+
+
+def test_noise_backward_compatible_with_float_run_eval(tmp_path):
+    p = tmp_path / "noise.json"
+    vals = iter([0.4, 0.5, 0.6])
+    r = measure(lambda s: next(vals), out_path=p)
+    assert r.se_by_metric == {"mean_match": r.se}
+    assert r.repeat_values == {"mean_match": [0.4, 0.5, 0.6]}
+    r.check_valid(("mean_match",))
+    with pytest.raises(InvalidNoise):  # a float-only record cannot vouch for the secondary metrics
+        r.check_valid(METRICS3)
+    # a file written before per-metric records existed still loads, as mean_match only
+    d = json.loads(p.read_text())
+    del d["se_by_metric"], d["repeat_values"]
+    p.write_text(json.dumps(d))
+    old = load_noise(p, {})
+    assert old.se_by_metric == {"mean_match": old.se} and old == r
+
+
+@pytest.mark.parametrize("se", [0.0, -0.1, math.nan, math.inf])
+def test_check_valid_rejects_bad_se(se):
+    r = NoiseResult(se=se, repeat_means=[], seeds=[], n=3, sd=0.0, mean=0.0)
+    with pytest.raises(InvalidNoise):
+        r.check_valid(("mean_match",))
