@@ -85,3 +85,8 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - Date: 2026-11-21. Decided by: implementer call (Task 2), per controller ruling.
 - Why: llama-3.3-70b-versatile is deprecated (D18). Id and price confirmed on Groq's model page; the June 2024 cutoff is from OpenAI's model card (Groq page omits it). Prices live in config per model. Budgets (1 / 30 / 100 USD per run / round / total) are placeholders from docs/cost-estimate.md, to be confirmed. scoring_date set to 2026-11-01. BudgetExceeded fires when spend is already at or above the cap before a call (a single call may overshoot once). Cache hits are free, bypass the cap, and are keyed on provider, model, system, user, seed. Live reachability of Groq/Anthropic is unverified (no keys).
 - Alternatives: pre-estimate cost and refuse before the call (needs token counts we do not have).
+
+## D20. SpendTracker enforces per-run, per-round and total caps; use_cache=False never touches the cache
+- Date: 2026-11-21. Decided by: implementer call (Task 2 review fix, controller ruling).
+- Why: one budget per LLM instance left config caps unenforced. A shared SpendTracker (navigator/llm.py) is charged by every completion; check runs before each call, widest scope first, and the BudgetExceeded message names the scope. new_run() resets run; new_round() resets run and round; total never resets. Config requires per_run <= per_round <= total. Noise repeats (rule 7) must not read or write the cache.
+- Alternatives: one budget per LLM (rejected, caps unenforced).

@@ -26,6 +26,12 @@ class Budgets(BaseModel):
     per_round_usd: float
     total_usd: float
 
+    @model_validator(mode="after")
+    def _order(self) -> "Budgets":
+        if not self.per_run_usd <= self.per_round_usd <= self.total_usd:
+            raise ValueError("budgets must satisfy per_run <= per_round <= total")
+        return self
+
 
 class Config(BaseModel):
     T: date

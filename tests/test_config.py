@@ -43,3 +43,8 @@ def test_accepts_cutoff_exactly_3_months_before_T(tmp_path):
 def test_rejects_scoring_date_under_12_months_after_T(tmp_path):
     with pytest.raises(ValidationError, match="12 months"):
         load_config(_cfg(tmp_path, scoring_date="2026-07-31"))
+
+
+def test_config_rejects_per_run_above_per_round(tmp_path):
+    with pytest.raises(ValidationError, match="per_run"):
+        load_config(_cfg(tmp_path, budgets={"per_run_usd": 50.0, "per_round_usd": 30.0}))

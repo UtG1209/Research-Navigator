@@ -1,7 +1,7 @@
 import pytest
 
-from navigator.config.loader import ModelSpec
-from navigator.llm import LLM, BudgetExceeded, RateLimited
+from navigator.config.loader import Budgets, ModelSpec
+from navigator.llm import LLM, BudgetExceeded, RateLimited, SpendTracker
 
 SPEC = ModelSpec(provider="groq", model="m", training_cutoff="2024-06-01",
                  input_usd_per_mtok=1.0, output_usd_per_mtok=2.0)
@@ -19,8 +19,15 @@ class Fake:
         return "out", 1_000_000, 500_000
 
 
-def mk(t, budget=100.0, **kw):
-    return LLM(SPEC, budget_usd=budget, transport=t, sleep=lambda s: None, **kw)
+def tr(run=None, rnd=None, total=100.0):
+    # unset lower scopes inherit the next scope up so the per_run <= per_round <= total rule holds
+    rnd = total if rnd is None else rnd
+    run = rnd if run is None else run
+    return SpendTracker(Budgets(per_run_usd=run, per_round_usd=rnd, total_usd=total))
+
+
+def mk(t, tracker=None, **kw):
+    return LLM(SPEC, tracker=tracker or tr(), transport=t, sleep=lambda s: None, **kw)
 
 
 def test_cost_computed():
@@ -56,7 +63,7 @@ def test_seed_is_part_of_cache_key():
 
 def test_budget_exceeded_raises():
     t = Fake()
-    llm = mk(t, budget=2.0)
+    llm = mk(t, tr(total=2.0))
     llm.complete("s", "u1", tag="x")  # spends 2.0, at cap
     with pytest.raises(BudgetExceeded):
         llm.complete("s", "u2", tag="x")
@@ -83,3 +90,57 @@ def test_on_call_hook_sees_every_call():
     llm.complete("s", "u", tag="a")
     llm.complete("s", "u", tag="a")
     assert seen == [("a", False), ("a", True)]
+
+
+def test_per_run_cap_trips_with_scope_name():
+    t = Fake()
+    llm = mk(t, tr(run=2.0))
+    llm.complete("s", "u1", tag="x")
+    with pytest.raises(BudgetExceeded, match="per_run"):
+        llm.complete("s", "u2", tag="x")
+    assert t.calls == 1
+
+
+def test_per_round_cap_trips():
+    t = Fake()
+    llm = mk(t, tr(rnd=2.0))
+    llm.complete("s", "u1", tag="x")
+    with pytest.raises(BudgetExceeded, match="per_round"):
+        llm.complete("s", "u2", tag="x")
+    assert t.calls == 1
+
+
+def test_total_cap_trips_across_two_llm_instances_sharing_tracker():
+    tracker = tr(total=2.0)
+    t1, t2 = Fake(), Fake()
+    mk(t1, tracker).complete("s", "u", tag="x")
+    with pytest.raises(BudgetExceeded, match="total"):
+        mk(t2, tracker).complete("s", "u2", tag="x")
+    assert (t1.calls, t2.calls) == (1, 0) and tracker.total == 2.0
+
+
+def test_new_round_resets_round_scope_only():
+    t = Fake()
+    tracker = tr(run=3.0, rnd=3.0, total=100.0)
+    llm = mk(t, tracker)
+    llm.complete("s", "u1", tag="x")
+    tracker.new_round()
+    assert (tracker.run, tracker.round, tracker.total) == (0.0, 0.0, 2.0)
+    llm.complete("s", "u2", tag="x")
+    assert tracker.total == 4.0 and t.calls == 2
+
+
+def test_new_run_resets_run_scope_only():
+    tracker = tr()
+    llm = mk(Fake(), tracker)
+    llm.complete("s", "u1", tag="x")
+    tracker.new_run()
+    assert (tracker.run, tracker.round, tracker.total) == (0.0, 2.0, 2.0)
+
+
+def test_use_cache_false_does_not_write_cache():
+    t = Fake()
+    llm = mk(t)
+    llm.complete("s", "u", tag="x", use_cache=False)
+    llm.complete("s", "u", tag="x")
+    assert t.calls == 2

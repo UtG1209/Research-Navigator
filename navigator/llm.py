@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from navigator.config.loader import ModelSpec
+from navigator.config.loader import Budgets, ModelSpec
 
 
 class BudgetExceeded(RuntimeError):
@@ -51,11 +51,37 @@ def default_transport(spec: ModelSpec, system: str, user: str, seed: int | None)
     return "".join(b.text for b in r.content if b.type == "text"), r.usage.input_tokens, r.usage.output_tokens
 
 
+class SpendTracker:
+    """Shared spend across LLM instances, with per_run / per_round / total caps."""
+
+    def __init__(self, budgets: Budgets):
+        self.budgets = budgets
+        self.run = self.round = self.total = 0.0
+
+    def check(self, tag: str) -> None:
+        for scope in ("total", "round", "run"):  # widest first so equal caps name the widest
+            spent, cap = getattr(self, scope), getattr(self.budgets, f"per_{scope}_usd" if scope != "total" else "total_usd")
+            if spent >= cap:
+                name = "total" if scope == "total" else f"per_{scope}"
+                raise BudgetExceeded(f"{name} cap hit: spent {spent:.4f} of {cap} USD before call '{tag}'")
+
+    def charge(self, usd: float) -> None:
+        self.run += usd
+        self.round += usd
+        self.total += usd
+
+    def new_run(self) -> None:
+        self.run = 0.0
+
+    def new_round(self) -> None:
+        self.run = self.round = 0.0
+
+
 class LLM:
-    def __init__(self, spec: ModelSpec, *, budget_usd: float, transport: Transport = default_transport,
+    def __init__(self, spec: ModelSpec, *, tracker: SpendTracker, transport: Transport = default_transport,
                  cache_dir: Path | None = None, on_call: Callable[[str, Completion, bool], None] | None = None,
                  max_retries: int = 5, sleep: Callable[[float], None] = time.sleep):
-        self.spec, self.budget_usd, self.transport = spec, budget_usd, transport
+        self.spec, self.tracker, self.transport = spec, tracker, transport
         self.cache_dir, self.on_call = cache_dir, on_call
         self.max_retries, self.sleep = max_retries, sleep
         self.spent = 0.0
@@ -80,8 +106,7 @@ class LLM:
             if self.on_call:
                 self.on_call(tag, out, True)
             return out
-        if self.spent >= self.budget_usd:
-            raise BudgetExceeded(f"spent {self.spent:.4f} of {self.budget_usd} USD before call '{tag}'")
+        self.tracker.check(tag)
         for attempt in range(self.max_retries + 1):
             try:
                 text, i, o = self.transport(self.spec, system, user, seed)
@@ -92,11 +117,13 @@ class LLM:
                 self.sleep(min(2 ** attempt, 60))
         cost = (i * self.spec.input_usd_per_mtok + o * self.spec.output_usd_per_mtok) / 1e6
         self.spent += cost
+        self.tracker.charge(cost)
         comp = Completion(text=text, input_tokens=i, output_tokens=o, cost_usd=cost)
-        self._mem[key] = comp
-        if self.cache_dir:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-            (self.cache_dir / f"{key}.json").write_text(comp.model_dump_json())
+        if use_cache:
+            self._mem[key] = comp
+            if self.cache_dir:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                (self.cache_dir / f"{key}.json").write_text(comp.model_dump_json())
         if self.on_call:
             self.on_call(tag, comp, False)
         return comp
