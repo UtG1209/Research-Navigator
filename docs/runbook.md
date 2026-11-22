@@ -1,0 +1,199 @@
+# Runbook: the real phase-1 run, in order
+
+Run these steps in this order. Every command below exists in this repo. Steps marked **UNVERIFIED LIVE** have only been tested with fakes, so expect to debug them on the first real run. Steps marked **OPEN ITEM** need code that does not exist yet; build that code first, as a planned task. Record every problem in error.md and every choice in decisions.md.
+
+Run all commands from the repo root.
+
+## 0. Ground rules
+
+- There is no fixed commit point. Commit whenever a step below says so. The test experiment records git HEAD, and the report compares the current HEAD with it. After the experiment starts, only commits that touch `runs/` are allowed (D60). A commit that changes anything else after that point shows up as a red flag in the report.
+- Never edit `navigator/scoring/frozen.json`, `threshold.json`, `runs/loop/frozen_round.json` or anything under `runs/loop/states/` by hand.
+- Every command that spends money takes a hard USD cap. Use small caps first.
+
+## 1. Install and keys
+
+1. Install the dependencies:
+
+   ```
+   uv sync
+   ```
+
+2. Copy `.env.example` to `.env` and fill in `GROQ_API_KEY` and `ANTHROPIC_API_KEY`. `SEMANTIC_SCHOLAR_API_KEY` is optional (step 3).
+3. The navigator CLIs read the keys from the environment. They do not read `.env` themselves; only `scripts/dry_run.py` does. Export the keys in every new shell:
+
+   ```
+   set -a; . ./.env; set +a
+   ```
+
+4. Check that the suite is green:
+
+   ```
+   uv run pytest -q
+   ```
+
+## 2. Docker, the ARC image and the container test
+
+1. Start Docker Desktop (or the Docker daemon).
+2. Build the image and run the network-isolation test (Task 5). The test builds the image itself, then checks that the container cannot reach arbitrary hosts and that the search proxy works:
+
+   ```
+   uv run pytest tests/test_isolation.py::test_container_blocks_arbitrary_host -v
+   ```
+
+   **UNVERIFIED LIVE** on this machine: the test skips when Docker is not running.
+3. Optional smoke run: one real ARC run on a dry topic under a hard cap.
+
+   ```
+   uv run python scripts/dry_run.py --cap 2.0 --system A
+   ```
+
+   Add `--build` to rebuild the image first. Write the printed spend into docs/cost-estimate.md by hand. **UNVERIFIED LIVE**.
+
+## 3. Semantic Scholar key (optional)
+
+Put `SEMANTIC_SCHOLAR_API_KEY` in `.env`. Without it, the Semantic Scholar source runs unauthenticated, at the lower free rate.
+
+## 4. Hand labeling and freezing the judge (Task 12)
+
+Follow docs/labeling-howto.md exactly. In short:
+
+1. `make-pairs` needs `outputs.json`, `pools.json` and `judge_scores.json`: the S, A and B outputs on dev topics, their future pools, and array-mode judge scores. **OPEN ITEM**: no script yet turns dev runs into these three files. Write it as a planned task before this step. When the files exist:
+
+   ```
+   uv run python -m navigator.labeling.cli make-pairs --outputs outputs.json --pools pools.json \
+     --judge-scores judge_scores.json --out-dir labeling --n 100 --seed 0
+   ```
+
+2. Each labeler labels separately, in their own terminal, without talking about the pairs:
+
+   ```
+   uv run python -m navigator.labeling.cli label --labeler shaurya --pairs labeling/pairs_blind.json
+   uv run python -m navigator.labeling.cli label --labeler utkarsh --pairs labeling/pairs_blind.json
+   ```
+
+3. Get the pair-mode judge scores, under a hard cap:
+
+   ```
+   uv run python -m navigator.labeling.cli pair-scores --blind labeling/pairs_blind.json \
+     --key labeling/pairs_key.json --out labeling/pair_scores.json --cap 2
+   ```
+
+   **UNVERIFIED LIVE**.
+4. Validate:
+
+   ```
+   uv run python -m navigator.labeling.cli validate --blind labeling/pairs_blind.json --key labeling/pairs_key.json \
+     --labels-a labeling/labels_shaurya.jsonl --labels-b labeling/labels_utkarsh.jsonl \
+     --pair-scores labeling/pair_scores.json
+   ```
+
+5. Freeze. Use `--mode pair` if the array-vs-pair check recommends it:
+
+   ```
+   uv run python -m navigator.labeling.cli freeze --blind labeling/pairs_blind.json --key labeling/pairs_key.json \
+     --labels-a labeling/labels_shaurya.jsonl --labels-b labeling/labels_utkarsh.jsonl \
+     --pair-scores labeling/pair_scores.json --mode array
+   ```
+
+6. Commit `navigator/scoring/frozen.json`, `navigator/scoring/threshold.json`, the labels, the key and the pair scores straight away.
+
+## 5. Key papers (Task 13)
+
+1. `navigator/topics/key_papers.json` currently has status "proposed". Regenerate it only if needed:
+
+   ```
+   uv run python scripts/propose_key_papers.py
+   ```
+
+2. Both team members review the list.
+3. Set `"status": "reviewed"` by hand and commit. The loop refuses an unreviewed list.
+
+## 6. The dev-seed lessons store (B and C)
+
+**OPEN ITEM**: no task builds `navigator/lessons/dev_seed/` yet. It is empty, and the test experiment refuses B and C with an empty store (EmptyLessonsStore). What is needed:
+
+- one ARC run per dev topic with lessons on, writing ARC's EvolutionStore `lessons.jsonl`;
+- dev topics only, never test topics;
+- copy the result into `navigator/lessons/dev_seed/`, make it read-only (`chmod -R a-w`) and commit it.
+
+Decide the details as a team and record them in decisions.md.
+
+## 7. Noise floor (Task 14)
+
+**OPEN ITEM**: no CLI driver exists. The loop needs `runs/noise.json`, written by `navigator.loop.noise.measure(run_eval, repeats>=3, seeds=..., out_path=runs/noise.json, meta=...)`, where:
+
+- `run_eval(seed)` evaluates the UNCHANGED agent on all dev topics with the LLM cache bypassed and returns the dev mean_match, false_gap_rate and specificity;
+- `meta` must equal `navigator.loop.deps.noise_meta(cfg, dev_topics, base_config, judge_prompt)`.
+
+Without the file, the loop stops with NoiseProtocolMismatch. Write the driver as a planned task. **UNVERIFIED LIVE**.
+
+## 8. Loop dry run
+
+```
+uv run python -m navigator.loop --dry-run --total-cap 5
+```
+
+This is one round on the dry topics, under `runs/loop/dry/`. It never writes states or a frozen round. **UNVERIFIED LIVE**.
+
+## 9. Live loop
+
+```
+uv run python -m navigator.loop --run --confirm-live --total-cap 100 --rounds 5
+```
+
+- A human approves or vetoes each change that passes the gate.
+- A budget stop never freezes the loop. To resume, rerun with a raised cap (`--total-cap`, `--per-round-cap`, `--per-run-cap`), or freeze the best state so far (this spends nothing):
+
+  ```
+  uv run python -m navigator.loop --finish --confirm-live
+  ```
+
+- A stale `runs/loop/loop.lock` from a dead process needs `--break-lock`.
+
+**UNVERIFIED LIVE**.
+
+## 10. Commit the loop's records BEFORE the experiment
+
+The report flags these files if they are uncommitted or modified. Commit them now, before the experiment; a commit made after the experiment starts that touches anything outside `runs/` is a red flag (D60).
+
+```
+git add runs/loop/frozen_round.json runs/loop/rounds.jsonl runs/loop/vetoes.jsonl runs/loop/protocol.json runs/loop/states
+git commit -m "chore: loop records at the frozen round"
+git status
+```
+
+`git status` must show a clean tree, at least under navigator/, scripts/, tests/, pyproject.toml and uv.lock. The experiment refuses a dirty tree (DirtyTree).
+
+## 11. Test-topic experiment (runs ONCE)
+
+```
+uv run python -m navigator.experiment_cli --confirm-live --total-cap 60
+```
+
+- It runs the leak guards first and refuses any second run (DONE.json, attempts log).
+- A budget stop leaves it resumable. Rerun the same command with a raised cap, from the same commit.
+- Never delete files under `runs/loop/test_eval/` to get a new number.
+
+**UNVERIFIED LIVE**.
+
+## 12. Commit the results
+
+```
+git add runs/experiment_attempts.jsonl runs/loop/test_eval/protocol.json runs/loop/test_eval/DONE.json \
+  runs/loop/test_eval/scores runs/loop/test_eval/pools
+git commit -m "chore: test experiment records"
+```
+
+These commits touch only `runs/`, so the report treats the moved HEAD as a note, not a red flag. Gap texts (`gaps/`, `nulls/`) and ARC working dirs stay git-ignored on purpose.
+
+## 13. The report
+
+```
+uv run python -m navigator.report_cli
+```
+
+- It reads files only (no network, no LLM) and writes `runs/loop/report.md`.
+- Exit 2 means a blocking check failed; the reason is on stderr.
+- Read the "Experiment integrity" and "Red flags" lists before sharing the report.
+
+**UNVERIFIED LIVE** against a real experiment.

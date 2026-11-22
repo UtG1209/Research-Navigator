@@ -64,7 +64,7 @@ Filled in as tasks land. Planned:
 - Tests: `uv run pytest -v`
 - One test: `uv run pytest tests/test_x.py::test_name -v`
 - Test-topic experiment (once, after the loop is frozen): `uv run python -m navigator.experiment_cli --confirm-live --total-cap <usd>`
-- Results report (reads files only, after the experiment's DONE.json): `uv run python -m navigator.report_cli` (writes `runs/report.md`; exit 2 if blocked)
+- Results report (reads files only, after the experiment's DONE.json): `uv run python -m navigator.report_cli` (writes `runs/loop/report.md`; exit 2 if blocked). Real-run order: `docs/runbook.md`
 
 Secrets (`GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`) live in `.env`, which is git-ignored. Never commit them.
 
