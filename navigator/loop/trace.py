@@ -8,6 +8,7 @@ their cost are folded into the next `record()` for that stage.
 """
 import contextlib
 import contextvars
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,8 @@ class Tracer:
         cost = cost_usd + sum(c["cost_usd"] for c in calls if c.get("kind") == "llm")
         line = StageTrace(stage=stage, inputs=inputs, outputs=outputs, tool_calls=calls, cost_usd=cost)
         with self.path.open("a") as f:  # append only, never truncate
-            f.write(line.model_dump_json() + "\n")
+            f.write(line.model_dump_json() + "\n")  # single write, then flush
+            f.flush()
 
 
 def emit_tool_call(stage: int, call: dict) -> None:
@@ -68,4 +70,13 @@ def load_trace(run_dir: Path) -> list[StageTrace]:
     p = run_dir / "trace.jsonl"
     if not p.exists():
         return []
-    return [StageTrace.model_validate_json(ln) for ln in p.read_text().splitlines() if ln.strip()]
+    lines = [ln for ln in p.read_text().splitlines() if ln.strip()]
+    out = []
+    for n, ln in enumerate(lines):
+        try:
+            out.append(StageTrace.model_validate_json(ln))
+        except ValueError:  # pydantic ValidationError is a ValueError
+            if n != len(lines) - 1:
+                raise
+            logging.getLogger(__name__).warning("skipping truncated last trace line in %s", p)
+    return out

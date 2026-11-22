@@ -32,3 +32,29 @@ def test_llm_call_emits_trace_with_cost(tmp_path):
     assert t.cost_usd == 0.5
     assert [c["kind"] for c in t.tool_calls] == ["llm", "llm", "search"]
     assert t.tool_calls[0]["tag"] == "t1" and t.tool_calls[1]["cached"] is True
+
+
+def _seed(tmp_path):
+    Tracer(tmp_path).record(1, "a", "b", [], 0.0)
+    Tracer(tmp_path).record(2, "c", "d", [], 0.0)
+    return tmp_path / "trace.jsonl"
+
+
+def test_load_trace_skips_truncated_last_line(tmp_path):
+    p = _seed(tmp_path)
+    p.write_text(p.read_text() + '{"stage": 3, "inp')
+    assert [t.stage for t in load_trace(tmp_path)] == [1, 2]
+
+
+def test_load_trace_raises_on_corrupt_middle_line(tmp_path):
+    import pytest
+    p = _seed(tmp_path)
+    lines = p.read_text().splitlines()
+    p.write_text("\n".join([lines[0], "{broken", lines[1]]) + "\n")
+    with pytest.raises(ValueError):
+        load_trace(tmp_path)
+
+
+def test_load_trace_empty_file_returns_empty_list(tmp_path):
+    (tmp_path / "trace.jsonl").write_text("")
+    assert load_trace(tmp_path) == []
