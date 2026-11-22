@@ -97,6 +97,10 @@ class NotAnImproverCopy(ValueError):
     pass
 
 
+class CopyCleanupFailed(RuntimeError):
+    """A registered copy could not be removed; it stays registered and on disk at the named path."""
+
+
 @dataclass
 class ChangedFile:
     old_path: str | None  # None: new file
@@ -371,9 +375,12 @@ def _check_location(path: Path, *repos: Path) -> Path:
     if not path.name.startswith(COPY_PREFIX):
         raise NotAnImproverCopy(f"{path}: an improver copy's name starts with {COPY_PREFIX!r}")
     real = tmp / below
+    def fold(p: Path) -> Path:  # a case variant of the repo path is the repo on a case-insensitive file system
+        return Path(os.path.normcase(str(p)).casefold())
+
     for r in {REPO_ROOT, *repos}:
         r = Path(os.path.realpath(r))
-        if real == r or r.is_relative_to(real) or real.is_relative_to(r):
+        if fold(real) == fold(r) or fold(r).is_relative_to(fold(real)) or fold(real).is_relative_to(fold(r)):
             raise NotAnImproverCopy(f"{real} is, contains or lies inside the repository {r}")
     return real
 
@@ -403,12 +410,25 @@ def unlock_copy(workdir: Path) -> None:
 
 
 def _rmtree(real: Path) -> None:
-    def retry(func, p, _exc):  # unlock and retry once; a second failure propagates
-        os.chmod(os.path.dirname(p), stat.S_IRWXU)
-        if not os.path.islink(p) and os.path.exists(p):
+    """rmtree (never follows symlinks) with one unlock-and-retry per path strictly inside real. Raises for the
+    root itself, for a symlink (including rmtree's own islink refusal of a symlinked root) and on a second
+    failure; never chmods anything outside real."""
+    tried = set()
+
+    def retry(func, p, exc):
+        ap = Path(os.path.abspath(p))
+        if func is os.path.islink or ap == real or os.path.islink(p) or ap in tried:
+            raise exc
+        parent = Path(os.path.realpath(ap.parent))
+        if not parent.is_relative_to(real):
+            raise exc
+        tried.add(ap)
+        os.chmod(parent, stat.S_IRWXU)
+        if os.path.isdir(p):
             os.chmod(p, stat.S_IRWXU)
         func(p)
-    shutil.rmtree(real, onexc=retry)  # rmtree never follows symlinks
+
+    shutil.rmtree(real, onexc=retry)
 
 
 def cleanup_copy(workdir: Path) -> None:
@@ -419,7 +439,12 @@ def cleanup_copy(workdir: Path) -> None:
         if p.is_symlink() and not Path(os.path.realpath(p)).is_relative_to(real):
             raise NotAnImproverCopy(f"{p} points outside the copy; not deleting")
     _unlock_tree(real)
-    _rmtree(real)
+    try:
+        _rmtree(real)
+    except OSError as e:  # the registry entry stays, so the copy is not forgotten
+        if real.is_dir() and not real.is_symlink() and not (real / COPY_MARKER).exists():
+            (real / COPY_MARKER).write_text(_COPIES[real][0])  # rmtree may have removed it: allow a retry
+        raise CopyCleanupFailed(f"improver copy {real} was not removed and is left on disk: {e}") from e
     del _COPIES[real]
 
 

@@ -68,7 +68,7 @@ Secrets (`GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`) live i
 
 ## Conventions
 
-- Python 3.11+, type hints on public functions, pydantic for config and shared types in `navigator/types.py`.
+- Python 3.12+, type hints on public functions, pydantic for config and shared types in `navigator/types.py`.
 - Tests first: write the failing test, run it, implement, run it again, then commit. Fakes are injected through protocols; assert call counts on fakes so tests cannot pass trivially.
 - Small commits, one task per commit, message style `feat: ...`, `fix: ...`, `chore: ...`, `test: ...`. No attribution lines.
 - Spend caps are enforced in code (`BudgetExceeded`). Dry run before any real run.

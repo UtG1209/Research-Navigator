@@ -1,8 +1,11 @@
 import os
 import re
+import stat
 from pathlib import Path
 
 import pytest
+
+from navigator.loop import allowlist
 
 from navigator.loop.allowlist import (
     ALLOWED_CONFIG_KEYS,
@@ -17,6 +20,7 @@ from navigator.loop.allowlist import (
     check_diff,
     check_yaml_keys,
     lock_protected,
+    CopyCleanupFailed,
     NotAnImproverCopy,
     _unlock_tree,
     cleanup_copy,
@@ -526,3 +530,93 @@ def test_apply_diff_dest_outside_temp_refused(repo, tmp_path):
             apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=dest)
     assert not (repo / "improver-x").exists() and not (tmp_path / "copy").exists()
     assert _tree(repo) == before
+
+
+def _copy_in_parent(repo, tmp_path):
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    parent.chmod(0o755)
+    return parent, copy_of(repo, parent)
+
+
+def _resolved(p: Path) -> Path:
+    return Path(os.path.realpath(p))
+
+
+def test_cleanup_handler_never_chmods_parent_of_copy_root(repo, tmp_path, monkeypatch):
+    parent, dest = _copy_in_parent(repo, tmp_path)
+    real, real_rmdir = _resolved(dest), os.rmdir
+
+    def rmdir(path, *a, **k):  # the copy root itself cannot be removed
+        if k.get("dir_fd") is None and _resolved(Path(path)) == real:
+            raise PermissionError(13, "denied", str(path))
+        return real_rmdir(path, *a, **k)
+
+    monkeypatch.setattr(os, "rmdir", rmdir)
+    with pytest.raises(CopyCleanupFailed, match=re.escape(str(real))):
+        cleanup_copy(dest)
+    assert stat.S_IMODE(parent.stat().st_mode) == 0o755
+    assert real in allowlist._COPIES
+    monkeypatch.undo()
+    cleanup_copy(dest)
+    assert not dest.exists() and stat.S_IMODE(parent.stat().st_mode) == 0o755
+
+
+def test_cleanup_refuses_when_root_swapped_to_symlink_and_keeps_registry_entry(repo, tmp_path, monkeypatch):
+    parent, dest = _copy_in_parent(repo, tmp_path)
+    real, moved = _resolved(dest), parent / "improver-moved"
+    real_unlock = allowlist._unlock_tree
+
+    def swap(root):  # after the checks, the copy root becomes a symlink to the real tree
+        real_unlock(root)
+        os.rename(root, moved)
+        os.symlink(moved, root)
+
+    monkeypatch.setattr(allowlist, "_unlock_tree", swap)
+    with pytest.raises(CopyCleanupFailed, match=re.escape(str(real))):
+        cleanup_copy(dest)
+    assert (moved / OV).exists() and real in allowlist._COPIES
+    assert stat.S_IMODE(parent.stat().st_mode) == 0o755
+    monkeypatch.undo()
+    dest.unlink()
+    os.rename(moved, dest)
+    cleanup_copy(dest)
+    assert not dest.exists()
+
+
+def test_cleanup_failure_keeps_registry_entry_and_names_path(repo, tmp_path, monkeypatch):
+    dest = copy_of(repo, tmp_path)
+    real, real_unlink, calls = _resolved(dest), os.unlink, []
+
+    def unlink(path, *a, **k):  # one file refuses to go, every time
+        if os.path.basename(path) == "judge.py":
+            calls.append(path)
+            raise PermissionError(13, "denied", str(path))
+        return real_unlink(path, *a, **k)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    with pytest.raises(CopyCleanupFailed, match=re.escape(str(real))):
+        cleanup_copy(dest)
+    assert len(calls) == 2  # retried once, not more
+    assert real in allowlist._COPIES
+    monkeypatch.undo()
+    cleanup_copy(dest)
+    assert not dest.exists() and real not in allowlist._COPIES
+
+
+def test_requires_python_floor_supports_rmtree_onexc():
+    import tomllib
+    spec = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["requires-python"]
+    m = re.fullmatch(r">=\s*3\.(\d+)", spec.strip())
+    assert m and int(m.group(1)) >= 12, spec  # shutil.rmtree(onexc=) is 3.12+
+
+
+def test_check_location_refuses_case_variant_of_repo_inside_temp(repo, tmp_path):
+    # repo is tmp_path/"repo"; "REPO" names the same dir on a case-insensitive file system. The check casefolds
+    # on every file system, so this needs no simulation on a case-sensitive one.
+    variant = tmp_path / "REPO" / "improver-x"
+    with pytest.raises(NotAnImproverCopy, match="repository"):
+        allowlist._check_location(variant, repo)
+    with pytest.raises(NotAnImproverCopy):
+        apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=variant)
+    assert not (repo / "improver-x").exists()
