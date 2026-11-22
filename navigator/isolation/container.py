@@ -1,7 +1,9 @@
 """Run a command in a locked-down container. The ARC container sits on a Docker --internal network (no outbound);
 the search proxy is the only container also attached to a normal network. Host environment is never forwarded."""
 import os
+import re
 import subprocess
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import date
@@ -26,6 +28,21 @@ def _docker(*args: str, **kw) -> subprocess.CompletedProcess:
                           env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}, **kw)
 
 
+SECRET_KEY = re.compile(r"API_KEY|TOKEN|SECRET", re.I)
+
+
+def arc_run_argv(*, name: str, envfile: Path, network: str, workdir: Path, cpus: float, memory: str, pids: int,
+                 uid: int, gid: int, cmd: list[str], image: str = IMAGE) -> list[str]:
+    """Pure builder for the ARC container's `docker run` argv (unit-tested for the exact hardening flags)."""
+    if uid == 0:
+        raise ValueError("container must not run as root")
+    return ["run", "--rm", "--name", name, "--env-file", str(envfile), "--network", network,
+            "--dns", "127.0.0.1", "--dns-search", ".",  # internal network cannot resolve outside names
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
+            "--user", f"{uid}:{gid}", "--cpus", str(cpus), "--memory", memory, "--pids-limit", str(pids),
+            "-v", f"{Path(workdir).resolve()}:/work", "-w", "/work", image, *cmd]
+
+
 def build_image() -> None:
     r = _docker("build", "-f", str(ROOT / "docker/arc.Dockerfile"), "-t", IMAGE, str(ROOT))
     if r.returncode:
@@ -34,14 +51,22 @@ def build_image() -> None:
 
 def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout_s: int, *,
                      T: date | None = None, cpus: float | None = None, memory: str | None = None,
-                     cache_dir: Path | None = None) -> ExitInfo:
+                     cache_dir: Path | None = None, allow_secrets: bool = False) -> ExitInfo:
+    if not allow_secrets:
+        bad = [k for k in env if SECRET_KEY.search(k)]
+        if bad:  # LLM keys stay host-side (shim, Task 6); see decisions.md
+            raise ValueError(f"secret env keys not allowed in the ARC container: {bad}")
+    if any("\n" in k or "\n" in v for k, v in env.items()):
+        raise ValueError("newline in env key or value")
     from navigator.config.loader import load_config
     cfg = load_config(ROOT / "navigator/config/base.yaml")
     T, cpus, memory = T or cfg.T, cpus or cfg.container.cpus, memory or cfg.container.memory
+    Path(workdir).mkdir(parents=True, exist_ok=True)
     tag = uuid.uuid4().hex[:8]
     internal, outside, proxy = f"nav-int-{tag}", f"nav-out-{tag}", f"{PROXY}-{tag}"
     hard = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
-            "--user", "65534:65534", "--cpus", str(cpus), "--memory", memory]
+            "--user", f"{os.getuid()}:{os.getgid()}", "--cpus", str(cpus), "--memory", memory,
+            "--pids-limit", str(cfg.container.pids_limit)]
     try:
         for args in (("network", "create", "--internal", internal), ("network", "create", outside)):
             if (r := _docker(*args)).returncode:
@@ -54,15 +79,25 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
                     "-e", "NAVIGATOR_CACHE=/cache/search.sqlite", IMAGE, "python", "/app/search_proxy.py")
         if r.returncode:
             raise RuntimeError(r.stderr)
-        _docker("network", "connect", "--alias", PROXY, internal, proxy)
+        if (r := _docker("network", "connect", "--alias", PROXY, internal, proxy)).returncode:
+            raise RuntimeError(r.stderr)
+        for _ in range(30):  # wait until the proxy answers so ARC never starts against a dead proxy
+            if _docker("exec", proxy, "python", "-c",
+                       "import urllib.request as u;u.urlopen('http://localhost:8080/search?q=x',timeout=5)").returncode == 0:
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("search proxy did not become ready: " + _docker("logs", proxy).stdout[-1000:])
         url = f"http://{PROXY}:8080"
         envs = {"HTTPS_PROXY": url, "HTTP_PROXY": url, "NAVIGATOR_SEARCH_URL": url, "HOME": "/work/home", **env}
         envfile = Path(workdir).resolve().parent / f".env-{tag}"  # 0600, outside the mounted workdir, so keys stay off argv
-        envfile.write_text("".join(f"{k}={v}\n" for k, v in envs.items()))
-        envfile.chmod(0o600)
-        run = ["run", "--rm", "--name", f"nav-arc-{tag}", "--env-file", str(envfile), "--network", internal, *hard, "-v", f"{Path(workdir).resolve()}:/work", "-w", "/work"]
+        fd = os.open(envfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write("".join(f"{k}={v}\n" for k, v in envs.items()))
+        run = arc_run_argv(name=f"nav-arc-{tag}", envfile=envfile, network=internal, workdir=workdir, cpus=cpus,
+                           memory=memory, pids=cfg.container.pids_limit, uid=os.getuid(), gid=os.getgid(), cmd=cmd)
         try:
-            p = _docker(*run, IMAGE, *cmd, timeout=timeout_s)
+            p = _docker(*run, timeout=timeout_s)
             return ExitInfo(p.returncode, False, p.stdout, p.stderr)
         except subprocess.TimeoutExpired as e:
             return ExitInfo(124, True, (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout")

@@ -30,3 +30,4 @@ budgets:
 container:
   cpus: 2.0
   memory: 4g
+  pids_limit: 256

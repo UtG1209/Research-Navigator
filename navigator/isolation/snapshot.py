@@ -1,4 +1,5 @@
 """Per-(system, topic, seed) ARC working dir. Fresh copy each call, never links to another run (rule 5)."""
+import hashlib
 import json
 import re
 import shutil
@@ -12,14 +13,23 @@ DEV_SEED = Path(__file__).resolve().parent.parent / "lessons" / "dev_seed"
 
 # ARC's other fetchers on the stage 1-8 path (docs/arc-hooks.md section 6). Seminal-paper injection and the
 # invented-candidates fallback have no config switch; they are handled by the runner (Task 6).
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+
+
+class SnapshotExists(FileExistsError):
+    pass
+
+
 ARC_ISOLATION = {"web_search": {"enabled": False, "enable_scholar": False, "enable_crawling": False,
                                 "enable_pdf_extraction": False}}
 
 
 def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir: Path) -> Path:
-    slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:60] or "topic"
-    snap = Path(run_dir) / f"{system}__{slug}__seed{seed}"
-    shutil.rmtree(snap, ignore_errors=True)
+    slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:40] or "topic"
+    h = hashlib.sha256(topic.encode()).hexdigest()[:8]  # distinct topics never share a dir
+    snap = Path(run_dir) / f"{system}__{slug}-{h}__seed{seed}"
+    if snap.exists() or snap.is_symlink():
+        raise SnapshotExists(str(snap))  # never delete a finished run; the caller decides
     evo = snap / "evolution"
     evo.mkdir(parents=True)
     for sub in ("home", ".researchclaw_cache", "experiment_memory"):
@@ -34,5 +44,13 @@ def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir:
                     rec["timestamp"] = now  # ARC drops lessons older than ~90 days
                     lines.append(json.dumps(rec))
             (evo / f.name).write_text("\n".join(lines) + ("\n" if lines else ""))
-    (snap / "arc_isolation.yaml").write_text(yaml.safe_dump(ARC_ISOLATION))
     return snap
+
+
+def build_arc_config(system: str, snapshot_dir: Path) -> dict:
+    """Condition config (B/C yaml if present, else A) plus the isolation overrides; written to <snap>/arc_config.yaml."""
+    f = CONFIG_DIR / f"{system}.yaml"
+    cfg = yaml.safe_load((f if f.exists() else CONFIG_DIR / "A.yaml").read_text())
+    cfg = {**cfg, **ARC_ISOLATION}
+    (Path(snapshot_dir) / "arc_config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    return cfg

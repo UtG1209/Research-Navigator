@@ -36,6 +36,7 @@ class Budgets(BaseModel):
 class ContainerLimits(BaseModel):
     cpus: float = 2.0
     memory: str = "4g"
+    pids_limit: int = 256
 
 
 class Config(BaseModel):

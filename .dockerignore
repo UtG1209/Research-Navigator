@@ -1,0 +1,10 @@
+.env
+.env.*
+runs/
+cache/
+.git
+.superpowers/
+.venv/
+navigator/lessons/dev_seed/
+vendor/AutoResearchClaw/docs/
+vendor/AutoResearchClaw/.git
