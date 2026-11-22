@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,8 @@ from navigator.loop.allowlist import (
     check_diff,
     check_yaml_keys,
     lock_protected,
-    unlock,
+    cleanup_copy,
+    unlock_copy,
     verify_unchanged_outside_allowlist,
 )
 
@@ -37,7 +39,7 @@ def repo(tmp_path):
         (r / p).parent.mkdir(parents=True, exist_ok=True)
         (r / p).write_text(text)
     yield r
-    unlock(tmp_path)
+    unlock_copy(tmp_path)
 
 
 def mod(path, old="Be specific.", new="Be specific and concrete.", a=None, b=None):
@@ -169,7 +171,7 @@ def test_blocks_deleting_protected_file(repo):
 def test_blocks_mode_change_on_protected(repo):
     for p in ["navigator/scoring/judge.py", OV]:
         d = f"diff --git a/{p} b/{p}\nold mode 100644\nnew mode 100755\n"
-        with pytest.raises(DisallowedChange):
+        with pytest.raises(DisallowedChange, match=re.escape(p)):
             check(d, repo)
 
 
@@ -267,7 +269,7 @@ def test_protected_files_not_writable_after_lock(repo):
     (repo / OV).write_text("ok\n")
     (repo / "navigator/loop/overrides/synthesis.md").write_text("ok\n")
     (repo / "navigator/config/C.yaml").write_text(C_YAML)
-    unlock(repo)
+    unlock_copy(repo)
     (repo / "navigator/scoring/judge.py").write_text("x")
 
 
@@ -335,3 +337,71 @@ def test_apply_diff_failure_leaves_original_untouched(repo, tmp_path):
             apply_diff(d, repo, DEFAULT_ALLOWLIST, dest=dest)
         assert not dest.exists()
         assert _tree(repo) == before
+
+
+def cfg_with(key_line: str, value: str) -> str:
+    assert key_line in C_YAML
+    return C_YAML.replace(key_line, key_line.split(":")[0] + ": " + value)
+
+
+DPC, QT = "daily_paper_count: 10", "quality_threshold: 4.0"
+
+
+def test_config_value_out_of_bounds_rejected():
+    for line, v in [(DPC, "4"), (DPC, "21"), (DPC, "1000000000"), (DPC, "-5"), (QT, "1.9"), (QT, "8.1"),
+                    (QT, "-1.0"), (QT, "100.0")]:
+        with pytest.raises(DisallowedChange, match="bounds|range"):
+            check_yaml_keys(C_YAML, cfg_with(line, v), ALLOWED_CONFIG_KEYS)
+
+
+def test_config_int_key_rejects_float_nan_inf_bool():
+    for v in ["10.5", "25.5", "10.0", ".nan", ".inf", "-.inf", "true", "'10'", "null"]:
+        with pytest.raises(DisallowedChange):
+            check_yaml_keys(C_YAML, cfg_with(DPC, v), ALLOWED_CONFIG_KEYS)
+    for v in [".nan", ".inf", "true", "'4.5'"]:
+        with pytest.raises(DisallowedChange):
+            check_yaml_keys(C_YAML, cfg_with(QT, v), ALLOWED_CONFIG_KEYS)
+
+
+def test_config_value_at_bounds_accepted():
+    for line, v in [(DPC, "5"), (DPC, "20"), (QT, "2.0"), (QT, "8.0"), (QT, "4.5"), (QT, "6")]:
+        check_yaml_keys(C_YAML, cfg_with(line, v), ALLOWED_CONFIG_KEYS)
+
+
+def test_config_duplicate_key_rejected():
+    dup = C_YAML.replace("  " + DPC, "  " + DPC + "\n  daily_paper_count: 20")
+    with pytest.raises(DisallowedChange, match="duplicate"):
+        check_yaml_keys(C_YAML, dup, ALLOWED_CONFIG_KEYS)
+
+
+def test_manifest_detects_mode_change_outside_allowlist(repo):
+    m = build_manifest(repo, DEFAULT_ALLOWLIST)
+    (repo / "navigator/scoring/judge.py").chmod(0o755)
+    with pytest.raises(ProtectedFileChanged, match="navigator/scoring/judge.py"):
+        verify_unchanged_outside_allowlist(repo, m)
+
+
+def test_manifest_detects_new_empty_directory(repo):
+    m = build_manifest(repo, DEFAULT_ALLOWLIST)
+    (repo / "navigator/scoring/newdir").mkdir()
+    with pytest.raises(ProtectedFileChanged, match="navigator/scoring/newdir"):
+        verify_unchanged_outside_allowlist(repo, m)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_unlock_copy_allows_writes(repo, tmp_path):
+    dest = tmp_path / "copy"
+    apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=dest)
+    with pytest.raises(PermissionError):  # apply leaves the copy locked
+        (dest / "navigator/scoring/judge.py").write_text("x")
+    unlock_copy(dest)
+    (dest / "navigator/scoring/judge.py").write_text("x")
+    (dest / "runs").mkdir()
+
+
+def test_cleanup_copy_removes_locked_tree(repo, tmp_path):
+    dest = tmp_path / "copy"
+    apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=dest)
+    cleanup_copy(dest)
+    assert not dest.exists()
+    cleanup_copy(dest)  # a missing copy is fine

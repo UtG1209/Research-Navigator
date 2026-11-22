@@ -11,6 +11,8 @@ from navigator.llm import LLM, SpendTracker
 from navigator.loop import allowlist
 from navigator.loop.evals import ImproverView, ViewLeak, improver_view
 from navigator.loop.improver import (
+    EditableSurfaceError,
+    WrongImproverLLM,
     PROMPT_PATH,
     Proposal,
     ProposalParseError,
@@ -157,9 +159,6 @@ def test_rationale_leak_checked(repo):
     llm, _ = fake_llm(f"This should lift the judge mean.\n```diff\n{DIFF}```")
     with pytest.raises(ViewLeak):
         propose_change(view(), llm, round_index=1, repo_root=repo)
-    llm, _ = fake_llm(f"Expect 0.15 better.\n```diff\n{DIFF}```")
-    with pytest.raises(ViewLeak):
-        propose_change(view(), llm, round_index=1, repo_root=repo)
     llm, _ = fake_llm("Long. " * 400 + f"\n```diff\n{DIFF}```")
     assert len(propose_change(view(), llm, round_index=1, repo_root=repo).rationale) == 1000
     llm, t = fake_llm()
@@ -216,11 +215,70 @@ def test_improver_cannot_read_overfit_log(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(builtins, "open", guard(real_open))
     monkeypatch.setattr(io, "open", guard(real_io_open))
     (repo / "runs/overfit.jsonl").chmod(0)
-    from navigator.loop.allowlist import DEFAULT_ALLOWLIST, apply_diff, unlock
+    from navigator.loop.allowlist import DEFAULT_ALLOWLIST, apply_diff, unlock_copy
     llm, _ = fake_llm()
     p = propose_change(view(), llm, round_index=1, repo_root=repo)
     try:
         apply_diff(p.diff, repo, DEFAULT_ALLOWLIST, dest=tmp_path / "copy")
     finally:
-        unlock(tmp_path / "copy")
+        unlock_copy(tmp_path / "copy")
     (repo / "runs/overfit.jsonl").chmod(0o644)
+
+
+def test_rationale_allows_decimal_config_value(repo):
+    llm, _ = fake_llm(f"Raise quality_threshold to 4.5 so screening keeps fewer weak papers.\n```diff\n{DIFF}```")
+    assert "4.5" in propose_change(view(), llm, round_index=1, repo_root=repo).rationale
+
+
+def test_rationale_still_refuses_judge_and_score_number(repo):
+    for text in ["The judge will like this.", "This lifts the score 3 points.", "Score: 7", "about 40% more",
+                 "rated 7/10"]:
+        llm, _ = fake_llm(f"{text}\n```diff\n{DIFF}```")
+        with pytest.raises(ViewLeak):
+            propose_change(view(), llm, round_index=1, repo_root=repo)
+
+
+def test_propose_change_refuses_judge_llm(repo):
+    t = FakeTransport()
+    judge = LLM(CFG.judge, tracker=SpendTracker(CFG.budgets), transport=t)
+    with pytest.raises(WrongImproverLLM, match="judge"):
+        propose_change(view(), judge, round_index=1, repo_root=repo, cfg=CFG)
+    assert t.calls == []
+
+
+def test_propose_change_requires_agent_llm(repo):
+    t = FakeTransport()
+    other = LLM(CFG.agent.model_copy(update={"model": "some-other-model"}), tracker=SpendTracker(CFG.budgets),
+                transport=t)
+    with pytest.raises(WrongImproverLLM, match="agent"):
+        propose_change(view(), other, round_index=1, repo_root=repo, cfg=CFG)
+    assert t.calls == []
+    llm, t2 = fake_llm()
+    propose_change(view(), llm, round_index=1, repo_root=repo, cfg=CFG)
+    assert len(t2.calls) == 1
+
+
+def test_surface_shows_current_values_after_duplicate_key_edit_is_rejected_or_parsed(repo):
+    c = repo / "navigator/config/C.yaml"
+    text = c.read_text()
+    c.write_text(text.replace("daily_paper_count: 10", "daily_paper_count: 15"))
+    surface = read_editable_surface(repo)
+    assert "daily_paper_count: 15" in surface and "research.daily_paper_count = 15" in surface
+    # a duplicate key: the edit is refused by the key check and the surface refuses to show a stale value
+    dup = text.replace("  daily_paper_count: 10", "  daily_paper_count: 10\n  daily_paper_count: 20")
+    with pytest.raises(allowlist.DisallowedChange, match="duplicate"):
+        allowlist.check_yaml_keys(text, dup, allowlist.ALLOWED_CONFIG_KEYS)
+    c.write_text(dup)
+    with pytest.raises(EditableSurfaceError, match="duplicate"):
+        read_editable_surface(repo)
+
+
+def test_surface_invalid_yaml_raises_clear_error(repo):
+    c = repo / "navigator/config/C.yaml"
+    text = c.read_text()
+    for bad in ["research: [unclosed\n", text.replace("research:\n", "research_x:\n"),
+                "research: {daily_paper_count: 10, quality_threshold: 4.0}\n",
+                text.replace("  daily_paper_count: 10\n", "")]:
+        c.write_text(bad)
+        with pytest.raises(EditableSurfaceError):
+            read_editable_surface(repo)

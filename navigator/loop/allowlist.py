@@ -8,6 +8,7 @@ lock is a tripwire only (a process can still unlink in a writable dir, and root 
 and the manifest are the real enforcement.
 """
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -25,9 +26,21 @@ OVERRIDE_KEYS = ("knowledge_extract", "literature_screen", "problem_decompose", 
                  "topic_init")
 C_CONFIG = "navigator/config/C.yaml"
 DEFAULT_ALLOWLIST = [f"navigator/loop/overrides/{k}.md" for k in OVERRIDE_KEYS] + [C_CONFIG]
-# C.yaml keys ARC reads on the stage 1-8 path (vendor _topic.py:83-84, _literature.py:581,760). Nothing from the
-# llm, literature_search, security, prompts or navigator sections.
-ALLOWED_CONFIG_KEYS = {"research.daily_paper_count", "research.quality_threshold"}
+# C.yaml keys ARC reads on the stage 1-8 path, with (type, low, high) bounds, inclusive. Nothing from the llm,
+# literature_search, security, prompts or navigator sections. Paths are under vendor/AutoResearchClaw/.
+CONFIG_BOUNDS = {
+    # int: researchclaw/config.py:143 (int field), :963 (int(...) at load). Default 10 in our C.yaml and in
+    # config.researchclaw.example.yaml:9. Read on stages 1-8 only as the "Daily paper target" text of the stage 1
+    # prompt (pipeline/stage_impls/_topic.py:84) and the placeholder fallback size (_literature.py:581, a path
+    # arc_runner refuses). Bounds [default/2, default*2].
+    "research.daily_paper_count": (int, 5, 20),
+    # float: config.py:144 (float field), :964 (float(...) at load). Default 4.0 (example yaml :10). Rendered as
+    # "Threshold" text into the stage 1 (_topic.py:83) and stage 5 screening prompts (_literature.py:760,
+    # prompts.default.yaml:184); ARC's quality scale is the 1-10 rubric (prompts.default.yaml:316,341).
+    # Bounds [default/2, default*2], inside 1-10.
+    "research.quality_threshold": (float, 2.0, 8.0),
+}
+ALLOWED_CONFIG_KEYS = set(CONFIG_BOUNDS)
 # Never editable, whatever allowlist a caller passes. Matched casefolded; fnmatch "*" also matches "/".
 PROTECTED = ("navigator/scoring/*", "navigator/guards/*", "navigator/loop/*.py", "navigator/loop/*.txt",
              "navigator/loop/overrides/readme.md", "navigator/topics/*", "navigator/integrity/*",
@@ -125,7 +138,8 @@ def _parse(diff: str) -> list[dict]:
         return p[len(prefix):]
 
     def new_section():
-        s = {"paths": set(), "old": None, "new": None, "minus": False, "plus": False, "hunks": 0}
+        s = {"paths": set(), "old": None, "new": None, "minus": False, "plus": False, "hunks": 0,
+             "mode_change": False}
         sections.append(s)
         return s
 
@@ -158,7 +172,9 @@ def _parse(diff: str) -> list[dict]:
             if m.group(2) != "100644":
                 raise DisallowedChange(f"file mode {m.group(2)} not allowed (only plain files, mode 100644)")
         elif ln.startswith(("old mode ", "new mode ")):
-            raise DisallowedChange(f"mode change not allowed: {ln!r}")
+            if cur is None:
+                bad("mode line outside a git section")
+            cur["mode_change"] = True  # refused after the path checks, so the message names the path
         elif m := re.fullmatch(r"index [0-9a-f]+\.\.[0-9a-f]+(?: (\d+))?", ln):
             if m.group(1) and m.group(1) != "100644":
                 raise DisallowedChange(f"file mode {m.group(1)} not allowed")
@@ -210,6 +226,9 @@ def check_diff(diff: str, allowed: list[str], *, repo_root: Path, max_bytes: int
         raise EmptyDiff("the diff names no file")
     for p in sorted(paths):
         safe_path(p, allowed, repo_root)
+    for s in sections:
+        if s["mode_change"]:
+            raise DisallowedChange(f"mode change not allowed on {sorted(s['paths'] - {None})}")
     if len(sections) != 1 or len(paths) != 1 or sections[0]["hunks"] != 1:
         raise NotSingleChange(f"a proposal is one file and one hunk; got {len(sections)} section(s), "
                               f"paths {sorted(paths)}, {sum(s['hunks'] for s in sections)} hunk(s)")
@@ -225,11 +244,38 @@ def _flat(d, prefix=()) -> dict:
     return {prefix: d}
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """safe_load that refuses duplicate mapping keys (YAML otherwise keeps the last one silently)."""
+
+
+def _unique_mapping(loader, node, deep=False):
+    keys = [loader.construct_object(k, deep=deep) for k, _ in node.value]
+    if dup := sorted({str(k) for k in keys if keys.count(k) > 1}):
+        raise yaml.constructor.ConstructorError(None, None, f"duplicate key(s) {dup}", node.start_mark)
+    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+
+
+_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping)
+
+
+def load_config_text(text: str):
+    """yaml.safe_load semantics, but duplicate keys raise yaml.YAMLError."""
+    return yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506 (a SafeLoader subclass)
+
+
+def _in_bounds(key: str, v) -> bool:
+    kind, lo, hi = CONFIG_BOUNDS[key]
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or (kind is int and not isinstance(v, int)):
+        return False
+    return math.isfinite(v) and lo <= v <= hi
+
+
 def check_yaml_keys(old: str, new: str, allowed_keys: set[str]) -> None:
     """Raise DisallowedChange unless every changed leaf key of the YAML is in allowed_keys (dotted names) and
-    still holds a number. Keys are compared as tuples, so a literal top-level key 'a.b' is not 'a' -> 'b'."""
+    still holds a number, within CONFIG_BOUNDS when the key has bounds. Duplicate keys raise. Keys are compared
+    as tuples, so a literal top-level key 'a.b' is not 'a' -> 'b'."""
     try:
-        o, n = yaml.safe_load(old), yaml.safe_load(new)
+        o, n = load_config_text(old), load_config_text(new)
     except yaml.YAMLError as e:
         raise DisallowedChange(f"config does not parse: {e}") from None
     if not isinstance(o, dict) or not isinstance(n, dict):
@@ -242,9 +288,13 @@ def check_yaml_keys(old: str, new: str, allowed_keys: set[str]) -> None:
     if bad := sorted(".".join(map(str, k)) for k in changed if k not in allowed):
         raise DisallowedChange(f"config keys outside the allowlist changed: {bad}")
     for k in changed:
-        v = nf.get(k)
+        v, name = nf.get(k), ".".join(k)
         if k not in of or isinstance(v, bool) or not isinstance(v, (int, float)):
-            raise DisallowedChange(f"config key {'.'.join(k)} must stay a number, got {v!r}")
+            raise DisallowedChange(f"config key {name} must stay a number, got {v!r}")
+        if name in CONFIG_BOUNDS and not _in_bounds(name, v):
+            kind, lo, hi = CONFIG_BOUNDS[name]
+            raise DisallowedChange(f"config key {name} out of bounds: {v!r}, must be a finite {kind.__name__} "
+                                   f"in [{lo}, {hi}]")
 
 
 def _walk(root: Path, skip_top: set[str] = frozenset()):
@@ -280,8 +330,11 @@ def lock_protected(workdir: Path, allowed: list[str] = DEFAULT_ALLOWLIST) -> Non
         root.chmod(root.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
 
 
-def unlock(workdir: Path) -> None:
-    """Undo lock_protected (u+w), so a copy can be deleted. Missing paths are ignored."""
+def unlock_copy(workdir: Path) -> None:
+    """Undo lock_protected (u+w) on a copy. Task 16 order: verify_unchanged_outside_allowlist on the locked copy
+    first, then unlock_copy, then take a fresh build_manifest (modes are part of it, so the locked baseline no
+    longer matches), run the dev evaluation, verify against that fresh manifest, and finally cleanup_copy.
+    Missing paths are ignored."""
     root = Path(workdir)
     if not root.exists() or root.is_symlink():
         return
@@ -291,14 +344,25 @@ def unlock(workdir: Path) -> None:
             p.chmod(p.stat().st_mode | stat.S_IWUSR)
 
 
+def cleanup_copy(workdir: Path) -> None:
+    """unlock_copy, then delete the copy. A missing copy is fine."""
+    unlock_copy(workdir)
+    shutil.rmtree(workdir, ignore_errors=True)
+
+
 def build_manifest(repo_root: Path, allowed: list[str] = DEFAULT_ALLOWLIST) -> dict[str, str]:
-    """sha256 of every file and symlink outside the allowlist (symlinks hashed by target). Skips .git and runs/."""
+    """Mode bits plus sha256 of every file and symlink outside the allowlist (symlinks hashed by target), and
+    mode bits of every directory (so new empty directories show). Skips top-level .git and runs/."""
     out = {}
     for rel, p, is_dir in _walk(Path(repo_root), _MANIFEST_SKIP_TOP):
-        if is_dir or is_editable(rel, allowed):
+        if not is_dir and is_editable(rel, allowed):
+            continue
+        mode = f"{stat.S_IMODE(p.lstat().st_mode):o}"
+        if is_dir:
+            out[rel] = f"dir {mode}"
             continue
         data = ("link:" + os.readlink(p)).encode() if p.is_symlink() else p.read_bytes()
-        out[rel] = hashlib.sha256(data).hexdigest()
+        out[rel] = f"{mode} {hashlib.sha256(data).hexdigest()}"
     return out
 
 
@@ -321,7 +385,8 @@ def _git_apply(diff: str, cwd: Path, *args: str) -> None:
 def apply_diff(diff: str, workdir: Path, allowed: list[str] = DEFAULT_ALLOWLIST, *, dest: Path | None = None,
                max_bytes: int = MAX_DIFF_BYTES) -> list[Path]:
     """Apply diff to a COPY of workdir at dest (default: a new temp dir), never to workdir itself. Returns the
-    changed paths inside the copy. On any failure the copy is removed and the exception re-raised."""
+    changed paths inside the copy, which stays LOCKED (see unlock_copy for the Task 16 order). On any failure the
+    copy is removed and the exception re-raised."""
     src = Path(workdir).resolve()
     changed = check_diff(diff, allowed, repo_root=src, max_bytes=max_bytes)
     made_tmp = dest is None
@@ -348,7 +413,5 @@ def apply_diff(diff: str, workdir: Path, allowed: list[str] = DEFAULT_ALLOWLIST,
             out.append(p)
         return out
     except BaseException:
-        root = dest.parent if made_tmp else dest
-        unlock(root)
-        shutil.rmtree(root, ignore_errors=True)
+        cleanup_copy(dest.parent if made_tmp else dest)
         raise
