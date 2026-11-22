@@ -149,17 +149,19 @@ def _dict_eval(rows):
 
 def test_noise_per_metric_se_and_zero_se_invalid(tmp_path):
     p = tmp_path / "noise.json"
-    r = measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.2, 0.7), (3.0, 0.3, 0.6)]), out_path=p, meta={"m": 1})
+    meta = {"m": 1, "metrics": list(METRICS3)}
+    r = measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.2, 0.7), (3.0, 0.3, 0.6)]), out_path=p, meta=meta)
     assert r.se == pytest.approx(1 / math.sqrt(3)) and r.repeat_means == [1.0, 2.0, 3.0]
     assert r.se_by_metric["mean_match"] == r.se
     assert r.se_by_metric["false_gap_rate"] == pytest.approx(dev_mean_se([0.1, 0.2, 0.3]))
     assert r.se_by_metric["specificity"] == pytest.approx(dev_mean_se([0.5, 0.7, 0.6]))
     d = json.loads(p.read_text())
     assert d["repeat_values"]["specificity"] == [0.5, 0.7, 0.6] and set(d["se_by_metric"]) == set(METRICS3)
-    assert load_noise(p, {"m": 1}) == r
+    assert load_noise(p, meta) == r
     r.check_valid(METRICS3)
     # one flat metric (zero SE) makes the whole record invalid for the gate
-    z = measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.1, 0.7), (3.0, 0.1, 0.6)]), out_path=tmp_path / "z.json")
+    z = measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.1, 0.7), (3.0, 0.1, 0.6)]), out_path=tmp_path / "z.json",
+                meta={"metrics": list(METRICS3)})
     assert z.se_by_metric["false_gap_rate"] == 0.0
     with pytest.raises(InvalidNoise):
         z.check_valid(METRICS3)
@@ -170,14 +172,14 @@ def test_noise_per_metric_se_and_zero_se_invalid(tmp_path):
                                  "specificity": None}, {**dict.fromkeys(METRICS3, 0.1), "extra": 0.2}])
 def test_noise_dict_run_eval_must_have_exactly_the_metrics(tmp_path, bad):
     with pytest.raises((ValueError, TypeError)):
-        measure(lambda s: dict(bad), out_path=tmp_path / "n.json")
+        measure(lambda s: dict(bad), out_path=tmp_path / "n.json", meta={"metrics": list(METRICS3)})
     assert not (tmp_path / "n.json").exists()
 
 
 def test_noise_mixed_float_and_dict_rejected(tmp_path):
     vals = iter([0.5, dict.fromkeys(METRICS3, 0.5), 0.7])
     with pytest.raises(ValueError):
-        measure(lambda s: next(vals), out_path=tmp_path / "n.json")
+        measure(lambda s: next(vals), out_path=tmp_path / "n.json", meta={"metrics": list(METRICS3)})
 
 
 def test_noise_backward_compatible_with_float_run_eval(tmp_path):
@@ -202,3 +204,27 @@ def test_check_valid_rejects_bad_se(se):
     r = NoiseResult(se=se, repeat_means=[], seeds=[], n=3, sd=0.0, mean=0.0)
     with pytest.raises(InvalidNoise):
         r.check_valid(("mean_match",))
+
+
+def test_noise_protocol_includes_metric_names(tmp_path):
+    full = {"metrics": list(METRICS3)}
+    with pytest.raises(ValueError):  # dict results need the metric names declared in the protocol
+        measure(_dict_eval([(1, .1, .5), (2, .2, .7), (3, .3, .6)]), out_path=tmp_path / "a.json")
+    with pytest.raises(ValueError):  # a float run_eval cannot claim the three-metric protocol
+        measure(lambda s: 0.5, out_path=tmp_path / "b.json", meta=full)
+    with pytest.raises(ValueError):
+        measure(lambda s: 0.5, out_path=tmp_path / "b.json", meta={"metrics": ["specificity"]})
+    measure(_dict_eval([(1, .1, .5), (2, .2, .7), (3, .3, .6)]), out_path=tmp_path / "c.json", meta=full)
+    assert json.loads((tmp_path / "c.json").read_text())["protocol"]["metrics"] == list(METRICS3)
+    assert not (tmp_path / "a.json").exists() and not (tmp_path / "b.json").exists()
+
+
+def test_float_only_noise_file_not_resumed_for_dict_protocol(tmp_path):
+    p = tmp_path / "noise.json"
+    base = {"agent_model": "m", "topics": ["ML01"]}
+    measure(lambda s: s * 0.001, out_path=p, meta=base)  # float-only, written without metric names
+    with pytest.raises(NoiseProtocolMismatch):
+        measure(_dict_eval([(1, .1, .5), (2, .2, .7), (3, .3, .6)]), out_path=p,
+                meta={**base, "metrics": list(METRICS3)})
+    with pytest.raises(NoiseProtocolMismatch):
+        load_noise(p, {**base, "metrics": list(METRICS3)})

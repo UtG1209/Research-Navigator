@@ -6,7 +6,8 @@ dev evaluation through the LLM shim with use_cache=False (D29); a cached run wou
 repeats and a noise floor of zero. This module never imports the judge or the ARC runner.
 
 `run_eval` may return a float (the dev mean match score) or a dict with exactly the keys in METRICS;
-then every metric's repeat values and SE are stored (`se_by_metric`), and `.se` stays the mean_match SE.
+then meta must declare `"metrics": list(METRICS)` (so a float-only file with otherwise equal meta is a
+different protocol and is never resumed for it), and every metric's repeat values and SE are stored (`se_by_metric`), and `.se` stays the mean_match SE.
 measure() records a zero SE (with a warning); the gate refuses it through `check_valid` (InvalidNoise).
 """
 import json
@@ -92,8 +93,12 @@ def _result(values: dict[str, list[float]], seeds: list[int]) -> NoiseResult:
                        se_by_metric={m: dev_mean_se(v) for m, v in values.items()}, repeat_values=values)
 
 
-def _collect(outs: list) -> dict[str, list[float]]:
+def _collect(outs: list, declared: list) -> dict[str, list[float]]:
+    if list(declared) not in (["mean_match"], list(METRICS)):
+        raise ValueError(f"protocol metrics must be ['mean_match'] or {list(METRICS)}, got {declared}")
     if all(isinstance(o, dict) for o in outs):
+        if list(declared) != list(METRICS):
+            raise ValueError(f"dict results need meta['metrics'] == {list(METRICS)} in the protocol")
         if any(set(o) != set(METRICS) for o in outs):
             raise ValueError(f"run_eval dict must have exactly the keys {METRICS}")
         if any(isinstance(o[m], bool) or not isinstance(o[m], (int, float)) for o in outs for m in METRICS):
@@ -101,6 +106,8 @@ def _collect(outs: list) -> dict[str, list[float]]:
         return {m: [float(o[m]) for o in outs] for m in METRICS}
     if any(isinstance(o, dict) for o in outs):
         raise ValueError("run_eval returned a float for some repeats and a dict for others")
+    if list(declared) != ["mean_match"]:
+        raise ValueError("a float run_eval gives mean_match only: it cannot claim the per-metric protocol")
     return {"mean_match": [float(o) for o in outs]}
 
 
@@ -137,7 +144,7 @@ def measure(run_eval: Callable[[int], float | dict[str, float]], repeats: int = 
             return res  # resume: identical protocol, nothing re-run
         if not overwrite:
             raise NoiseProtocolMismatch(f"{out_path} exists for a different protocol; pass overwrite=True")
-    values = _collect([run_eval(s) for s in seeds])  # all repeats or fail: nothing is written on error
+    values = _collect([run_eval(s) for s in seeds], meta.get("metrics", ["mean_match"]))  # all repeats or fail: nothing is written on error
     res = _result(values, seeds)
     for m, se in res.se_by_metric.items():
         if se == 0.0:

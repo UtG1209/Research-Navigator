@@ -5,8 +5,14 @@ A change is kept only if ALL FOUR hold:
 2. false_gap_rate does not rise, and specificity does not fall, by more than k * that metric's own SE;
 3. the regression suite passed and ran every case on disk (an empty suite fails unless allow_empty_suite);
 4. a human approved. A veto always wins. The human is asked only once checks 1-3 pass (needs_human).
-A metric that is None (not computed) fails its check closed. An SE that is missing, <= 0, NaN or infinite
-raises InvalidNoise; a noise file from another protocol raises NoiseProtocolMismatch (load_gate_noise).
+A metric that is None, NaN or infinite (not computed) on either side fails its check closed. An SE that is
+missing, <= 0, NaN or infinite raises InvalidNoise. decide() does not check the noise protocol: load_gate_noise
+is the single entry point 16b uses to read noise (protocol must match, else NoiseProtocolMismatch).
+
+Ties: comparisons use EPS = 1e-9 (scores live on a 1-10 scale) in the fail-closed direction. A gain within
+EPS of the margin is a tie and is DROPPED (gain must exceed margin + EPS); a secondary metric within EPS of
+being worse beyond k * SE counts as worse. This stops binary rounding (0.28 - 0.18 > 2 * 0.05 in floats)
+from keeping a change that ties the margin in decimal terms.
 
 k = 2.0 is the spec's rule and the floor (config loop.gate_k may only be stricter). Statistical caveat,
 recorded but not acted on: 2 x the SE of ONE mean is about 1.4 sigma of a before/after difference of two
@@ -36,9 +42,10 @@ __all__ = ["InvalidNoise", "decide", "improver_safe_reasons", "load_gate_noise",
            "human_summary", "HumanApprover", "StdinApprover", "ScriptedApprover"]
 
 K_FLOOR = 2.0
+EPS = 1e-9  # tie tolerance at every margin, applied in the fail-closed direction
 SECONDARY = ("false_gap_rate", "specificity")
 METRICS = ("mean_match", *SECONDARY)
-REQUIRED_META = ("agent_model", "seeds_per_evaluation", "topics", "config_hash", "judge_prompt_sha256")
+REQUIRED_META = ("agent_model", "seeds_per_evaluation", "topics", "config_hash", "judge_prompt_sha256", "metrics")
 
 MAIN_GAIN_TOO_SMALL = "main score did not rise beyond noise"
 FALSE_GAP_WORSE = "false-gap rate got worse beyond noise"
@@ -61,6 +68,10 @@ def not_computed(metric: str) -> str:
     return _NOT_COMPUTED[metric]
 
 
+def _finite(x: float | None) -> float | None:
+    return x if x is not None and math.isfinite(x) else None  # None, NaN, inf all mean "not computed"
+
+
 def check_k(k: float) -> float:
     if not (math.isfinite(k) and k >= K_FLOOR):
         raise ValueError(f"gate k {k} < {K_FLOOR} (or non-finite) weakens the keep/drop gate")
@@ -72,6 +83,8 @@ def load_gate_noise(path: Path, expected_meta: dict) -> NoiseResult:
     missing = [k for k in REQUIRED_META if k not in expected_meta]
     if missing:
         raise ValueError(f"expected_meta lacks {missing}: the gate cannot verify the noise protocol")
+    if list(expected_meta["metrics"]) != list(METRICS):
+        raise ValueError(f"the gate needs noise for {list(METRICS)}, not {expected_meta['metrics']}")
     res = load_noise(Path(path), expected_meta)
     res.check_valid(METRICS)
     return res
@@ -80,7 +93,10 @@ def load_gate_noise(path: Path, expected_meta: dict) -> NoiseResult:
 def decide(before: Scores, after: Scores, noise: NoiseResult, suite: SuiteResult,
            human: Literal["approve", "veto"] | None, *, k: float = 2.0, expected_cases: int,
            allow_empty_suite: bool = False) -> Decision:
-    """expected_cases: number of case files the caller found in the suite dir. allow_empty_suite: round 1 only."""
+    """expected_cases: number of case files the caller found in the suite dir. allow_empty_suite: round 1 only.
+    decide() does not check the noise protocol: read noise with load_gate_noise first."""
+    if type(expected_cases) is not int or expected_cases < 0:
+        raise ValueError("expected_cases must be a non-negative int")
     if not (isinstance(before, Scores) and isinstance(after, Scores)):
         raise TypeError("decide takes Scores objects only")
     if human not in ("approve", "veto", None):
@@ -91,25 +107,26 @@ def decide(before: Scores, after: Scores, noise: NoiseResult, suite: SuiteResult
     checks, reasons, details = {}, [], {"k": k, "se_by_metric": dict(se)}
 
     gain = margin = None
-    if before.mean_match is None or after.mean_match is None:
+    b, a = _finite(before.mean_match), _finite(after.mean_match)
+    if b is None or a is None:
         checks["main_gain"] = False
         reasons.append(_NOT_COMPUTED["mean_match"])
     else:
-        gain, margin = after.mean_match - before.mean_match, k * se["mean_match"]
-        checks["main_gain"] = gain > margin
+        gain, margin = a - b, k * se["mean_match"]
+        checks["main_gain"] = gain > margin + EPS
         if not checks["main_gain"]:
             reasons.append(MAIN_GAIN_TOO_SMALL)
     details.update(gain=gain, margin=margin)
 
     for m in SECONDARY:
-        b, a = getattr(before, m), getattr(after, m)
+        b, a = _finite(getattr(before, m)), _finite(getattr(after, m))
         if b is None or a is None:
             checks[m] = False
             reasons.append(_NOT_COMPUTED[m])
             continue
         worsening = _SIGN[m] * (a - b)
         details[f"{m}_worsening"], details[f"{m}_margin"] = worsening, k * se[m]
-        checks[m] = not worsening > k * se[m]
+        checks[m] = worsening < k * se[m] - EPS
         if not checks[m]:
             reasons.append(_WORSE[m])
 
@@ -151,6 +168,8 @@ def log_decision(path: Path, round_index: int, decision: Decision, human: str | 
     its sha256; no scores, SEs or checks are written (those go to the scoring-side runs/rounds.jsonl, 16b)."""
     if decision.needs_human:
         raise ValueError("decision awaits the human: ask first, then log the final decision")
+    if human is not None and not all(v for c, v in decision.checks.items() if c != "human"):
+        raise ValueError("a human choice on a decision that failed checks 1-3: the human is never asked then")
     if human not in ("approve", "veto", None) or (human == "veto") != (VETOED in decision.reasons) \
             or (decision.keep and human != "approve"):
         raise ValueError("human choice does not agree with the decision")

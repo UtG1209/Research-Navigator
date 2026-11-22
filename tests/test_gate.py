@@ -46,29 +46,32 @@ def test_gain_equal_to_margin_dropped():
 
 
 def test_gain_just_above_margin_passes_check1():
-    d = run(sc(mean_match=1.5 + 1e-9))
+    d = run(sc(mean_match=1.5 + 2e-9))  # above margin + EPS
     assert d.checks["main_gain"] and d.keep
 
 
 def test_secondary_false_gap_worse_beyond_noise_dropped():
-    assert run(sc(mean_match=1.6, false_gap_rate=0.5)).checks["false_gap_rate"]  # +0.25 == margin: not worse
+    assert run(sc(mean_match=1.6, false_gap_rate=0.5 - 2e-9)).checks["false_gap_rate"]  # below margin - EPS
+    assert not run(sc(mean_match=1.6, false_gap_rate=0.5)).checks["false_gap_rate"]  # tie at margin counts as worse
     d = run(sc(mean_match=1.6, false_gap_rate=0.5 + 1e-9))
     assert not d.keep and not d.checks["false_gap_rate"] and FALSE_GAP_WORSE in d.reasons
     assert run(sc(mean_match=1.6, false_gap_rate=0.0)).keep  # falling false-gap rate is fine
 
 
 def test_secondary_specificity_worse_beyond_noise_dropped():
-    assert run(sc(mean_match=1.6, specificity=0.375)).checks["specificity"]  # -0.125 == margin
+    assert run(sc(mean_match=1.6, specificity=0.375 + 2e-9)).checks["specificity"]
+    assert not run(sc(mean_match=1.6, specificity=0.375)).checks["specificity"]  # tie at margin counts as worse
     d = run(sc(mean_match=1.6, specificity=0.375 - 1e-9))
     assert not d.keep and not d.checks["specificity"] and SPECIFICITY_WORSE in d.reasons
     assert run(sc(mean_match=1.6, specificity=0.9)).keep
 
 
+@pytest.mark.parametrize("value", [None, math.nan, math.inf, -math.inf])
 @pytest.mark.parametrize("field", ["mean_match", "false_gap_rate", "specificity"])
 @pytest.mark.parametrize("side", ["before", "after"])
-def test_secondary_not_computed_fails_closed(field, side):
+def test_secondary_not_computed_fails_closed(field, side, value):
     kw = {"after": sc(mean_match=1.6), "before": sc()}
-    kw[side] = kw[side].model_copy(update={field: None})
+    kw[side] = kw[side].model_copy(update={field: value})
     d = run(**kw)
     key = "main_gain" if field == "mean_match" else field
     assert not d.keep and not d.checks[key] and not_computed(field) in d.reasons and not d.needs_human
@@ -112,7 +115,7 @@ def test_nan_se_raises_invalid_noise(bad):
 
 
 META = {"agent_model": "m", "seeds_per_evaluation": 3, "topics": ["ML01"], "config_hash": "c",
-        "judge_prompt_sha256": "j"}
+        "judge_prompt_sha256": "j", "metrics": ["mean_match", "false_gap_rate", "specificity"]}
 
 
 def _rows():
@@ -128,8 +131,10 @@ def test_noise_protocol_mismatch_propagates(tmp_path):
         load_gate_noise(p, {**META, "topics": ["ML02"]})
     with pytest.raises(ValueError):  # the gate refuses to check against an incomplete protocol
         load_gate_noise(p, {"agent_model": "m"})
+    with pytest.raises(ValueError):  # the gate needs all three metrics in the protocol
+        load_gate_noise(p, {**META, "metrics": ["mean_match"]})
     z = tmp_path / "z.json"
-    measure(lambda s: 0.5, out_path=z, meta=META)
+    measure(lambda s: dict.fromkeys(("mean_match", "false_gap_rate", "specificity"), 0.5), out_path=z, meta=META)
     with pytest.raises(InvalidNoise):
         load_gate_noise(z, META)
 
@@ -222,8 +227,9 @@ def test_log_decision_appends_and_counts_vetoes(tmp_path):
 
 def test_log_decision_contains_no_scores(tmp_path):
     p = tmp_path / "vetoes.jsonl"
-    d = run(sc(mean_match=1.1, false_gap_rate=0.9))
-    log_decision(p, 7, d, "approve", "+line with secret 0.123\n")
+    d = run(sc(mean_match=1.1, false_gap_rate=0.9), human=None)  # dropped: the human is never asked
+    assert d.gain is not None
+    log_decision(p, 7, d, None, "+line with secret 0.123\n")
     text = p.read_text()
     row = json.loads(text)
     assert "0.123" not in text and "secret" not in text  # the diff itself is not stored
@@ -298,3 +304,109 @@ def test_gate_refuses_test_topic_data():
         assert not [p for p in inspect.signature(fn).parameters if "topic" in p or "test" in p]
     with pytest.raises(Exception):
         decide({"topic_id": "ML01", "mean_match": 1.0}, sc(), noise(), OK_SUITE, "approve", expected_cases=3)
+
+
+# --- review fixes C-1, I-1, M-1, M-2, M-4 ---
+
+def _keep(after, before=None):
+    return run(after, before).keep
+
+
+def test_after_mean_inf_not_kept():
+    d = run(sc(mean_match=math.inf))
+    assert not d.keep and not d.checks["main_gain"] and not_computed("mean_match") in d.reasons
+
+
+def test_before_mean_neg_inf_not_kept():
+    assert not _keep(sc(mean_match=1.6), sc(mean_match=-math.inf))
+
+
+def test_after_mean_nan_not_kept():
+    d = run(sc(mean_match=math.nan))
+    assert not d.keep and not_computed("mean_match") in d.reasons
+
+
+def test_after_false_gap_nan_fails_closed():
+    d = run(sc(mean_match=1.6, false_gap_rate=math.nan))
+    assert not d.keep and not d.checks["false_gap_rate"] and not_computed("false_gap_rate") in d.reasons
+
+
+def test_after_specificity_nan_fails_closed():
+    d = run(sc(mean_match=1.6, specificity=math.nan))
+    assert not d.keep and not d.checks["specificity"] and not_computed("specificity") in d.reasons
+
+
+def test_before_secondary_nan_fails_closed():
+    for f in ("false_gap_rate", "specificity"):
+        d = run(sc(mean_match=1.6), sc(**{f: math.nan}))
+        assert not d.keep and not d.checks[f] and not d.needs_human
+
+
+def test_human_summary_shows_failed_for_nonfinite():
+    d = run(sc(mean_match=1.6, false_gap_rate=math.nan, specificity=math.inf))
+    s = human_summary("+x\n", "r", d.checks)
+    assert "false-gap rate not worse: FAILED" in s and "specificity not worse: FAILED" in s
+
+
+def test_decimal_tie_0_18_to_0_28_with_se_0_05_dropped():
+    nz = noise(mean_match=0.05)
+    d = decide(sc(mean_match=0.18), sc(mean_match=0.28), nz, OK_SUITE, "approve", expected_cases=3)
+    assert 0.28 - 0.18 > 2 * 0.05  # the binary rounding the gate must not be fooled by
+    assert not d.keep and MAIN_GAIN_TOO_SMALL in d.reasons
+
+
+def test_gain_within_eps_of_margin_dropped():
+    assert gate.EPS == 1e-9
+    assert not _keep(sc(mean_match=1.5 + 0.5e-9))
+
+
+def test_gain_just_above_margin_plus_eps_kept():
+    assert _keep(sc(mean_match=1.5 + 3e-9))
+
+
+def test_secondary_decimal_tie_counts_as_worse():
+    nz = noise(false_gap_rate=0.05, specificity=0.05)
+    d = decide(sc(false_gap_rate=0.18), sc(mean_match=1.6, false_gap_rate=0.28), nz, OK_SUITE, "approve",
+               expected_cases=3)
+    assert not d.checks["false_gap_rate"] and FALSE_GAP_WORSE in d.reasons
+    d = decide(sc(specificity=0.28), sc(mean_match=1.6, specificity=0.18), nz, OK_SUITE, "approve",
+               expected_cases=3)
+    assert not d.checks["specificity"] and SPECIFICITY_WORSE in d.reasons
+    # within EPS of being worse also counts as worse
+    assert not run(sc(mean_match=1.6, false_gap_rate=0.5 - 0.5e-9)).checks["false_gap_rate"]
+
+
+def test_decimal_ties_never_kept_property():
+    import random
+    rng = random.Random(16)
+    for _ in range(500):
+        before, se = round(rng.uniform(1, 10), 2), round(rng.uniform(0.01, 1), 2)
+        after = round(before + 2 * se, 2)
+        d = decide(sc(mean_match=before), sc(mean_match=after), noise(mean_match=se), OK_SUITE, "approve",
+                   expected_cases=3)
+        assert not d.keep, (before, se, after)
+
+
+@pytest.mark.parametrize("bad", [True, False, -1, 3.0, "3", None])
+def test_expected_cases_rejects_bool_negative_and_non_int(bad):
+    with pytest.raises(ValueError):
+        run(expected_cases=bad)
+
+
+def test_log_decision_rejects_human_on_failed_checks(tmp_path):
+    p = tmp_path / "v.jsonl"
+    failed = run(sc(mean_match=1.0), human="approve")
+    with pytest.raises(ValueError):
+        log_decision(p, 1, failed, "approve", "d")
+    with pytest.raises(ValueError):
+        log_decision(p, 1, run(sc(mean_match=1.0), human="veto"), "veto", "d")
+    assert not p.exists()
+    log_decision(p, 1, run(sc(mean_match=1.0), human=None), None, "d")
+    assert count_vetoes(p) == 0
+
+
+def test_decide_does_not_check_protocol_use_load_gate_noise():
+    doc = decide.__doc__ or ""
+    assert "does not check the noise protocol" in doc and "load_gate_noise" in doc
+    assert not [n for n in inspect.signature(decide).parameters if "meta" in n or "path" in n]
+    assert "load_gate_noise" in gate.__doc__
