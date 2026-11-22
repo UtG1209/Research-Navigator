@@ -7,6 +7,7 @@ Layout of the loop dir (runs_dir, or runs_dir/dry for a dry run; a dry run never
   frozen_round.json        written once: the round chosen by dev mean_match alone, before any test run
 A state is the content of the override files (README.md excluded) and C.yaml; its sha256 names it.
 """
+import contextlib
 import hashlib
 import json
 import math
@@ -197,3 +198,69 @@ def save_eval(runs_dir: Path, sha: str, data: dict) -> None:
     tmp = p.with_name("eval.json.tmp")
     tmp.write_text(json.dumps(data))
     os.replace(tmp, p)
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Temp file in the same dir, fsync, os.replace: a crash leaves the old file or the new one, never a torn one."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with tmp.open("w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+# ---------------- loop lock ----------------
+
+class LoopLocked(RuntimeError):
+    pass
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # exists, owned by someone else
+        return True
+    return True
+
+
+@contextlib.contextmanager
+def loop_lock(dir_: Path, break_lock: bool = False):
+    """runs_dir/loop.lock (O_CREAT|O_EXCL, pid and start time) held for the whole run_loop or finish_loop, so two
+    loops, or --finish during a loop, never run at once. A lock of a live pid is refused; a lock whose pid is dead
+    (or that cannot be read) is stale and removed only with break_lock. Released in a finally, only if ours."""
+    path = Path(dir_) / "loop.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    token = {"pid": os.getpid(), "started": datetime.now(timezone.utc).isoformat()}
+    for attempt in (0, 1):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            break
+        except FileExistsError:
+            try:
+                pid = int(json.loads(path.read_text())["pid"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pid = None
+            if pid is not None and _alive(pid):
+                raise LoopLocked(f"{path} is held by running pid {pid}: another loop or --finish is active")
+            if not break_lock or attempt:
+                raise LoopLocked(f"stale {path} from dead pid {pid}: check no loop is running, then pass --break-lock")
+            path.unlink(missing_ok=True)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(token))
+    try:
+        yield path
+    finally:
+        try:
+            if json.loads(path.read_text()) == token:
+                path.unlink()
+        except (OSError, ValueError):
+            pass

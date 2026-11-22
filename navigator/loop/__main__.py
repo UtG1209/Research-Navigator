@@ -60,7 +60,7 @@ def _start(runs_dir: Path, dry_run: bool, cap: float, rounds: int, *, budgets=No
     split = load_split()
     deps = _make_deps(cfg, loop_dir(runs_dir, dry_run), dry_run, split.dry if dry_run else split.dev)
     res = run_loop(deps, rounds=rounds, dry_run=dry_run, approver=_approver(), runs_dir=runs_dir,
-                   repo_root=REPO_ROOT)
+                   repo_root=REPO_ROOT, break_lock=break_lock)
     print(f"rounds run {res.rounds_run}, kept {res.kept}, frozen round {res.frozen['round'] if res.frozen else None}; "
           f"spent {deps.spend.total:.4f} USD in total (cap {cap})")
     if msg := stop_message(res):
@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         if not a.confirm_live:
             print("refusing to freeze without --confirm-live", file=sys.stderr)
             return 2
-        rec = finish_loop(a.runs_dir)
+        rec = finish_loop(a.runs_dir, break_lock=a.break_lock)
         print(f"frozen round {rec['round']} written to {a.runs_dir / 'frozen_round.json'}")
         return 0
     total = a.total_cap if a.total_cap is not None else a.cap_usd

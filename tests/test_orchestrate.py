@@ -93,6 +93,7 @@ class FakeDeps:
 
     def guards(self):
         self.events.append("guards")
+        self.spend.check("guards")  # the real guards make agent LLM calls
         if self.guard_error:
             raise self.guard_error
 
@@ -762,7 +763,7 @@ def test_finish_flag_freezes_best_state_so_far_and_refuses_rerun(tmp_path, repo)
 
 def test_finish_requires_confirm_live(monkeypatch):
     called = []
-    monkeypatch.setattr(cli, "finish_loop", lambda runs_dir: called.append(runs_dir) or {"round": 0})
+    monkeypatch.setattr(cli, "finish_loop", lambda runs_dir, **k: called.append(runs_dir) or {"round": 0})
     assert cli.main(["--finish"]) == 2 and called == []
     assert cli.main(["--finish", "--confirm-live"]) == 0 and called == [cli.RUNS_DIR]
 
@@ -916,3 +917,135 @@ def test_cli_cap_overrides_validated_ordering(monkeypatch, capsys):
                 ["--total-cap", "100", "--per-round-cap", "0"], ["--total-cap", "nan"], ["--per-run-cap", "1"]):
         assert cli.main(live + bad) == 2, bad
     assert called == []
+
+
+# ---- N-2: loop lock ----
+
+def _hold_lock(runs, pid):
+    runs.mkdir(parents=True, exist_ok=True)
+    (runs / "loop.lock").write_text(json.dumps({"pid": pid, "started": "t"}))
+
+
+def _dead_pid():
+    import subprocess
+    p = subprocess.Popen(["true"])
+    p.wait()
+    return p.pid
+
+
+def test_second_loop_refused_while_lock_held(tmp_path, repo):
+    import os
+    from navigator.loop.state import LoopLocked
+    _hold_lock(tmp_path / "runs", os.getpid())
+    d = FakeDeps(tmp_path)
+    with pytest.raises(LoopLocked, match=str(os.getpid())):
+        go(d, repo, tmp_path)
+    assert d.eval_calls == [] and (tmp_path / "runs/loop.lock").exists()  # someone else's lock is left alone
+
+
+def test_finish_refused_while_loop_lock_held(tmp_path, repo):
+    import os
+    from navigator.loop.state import LoopLocked
+    d = FakeDeps(tmp_path)
+    d.on_evaluate = _boom_on_copy(BudgetExceeded("per_round cap hit: x"))
+    go(d, repo, tmp_path)
+    _hold_lock(tmp_path / "runs", os.getpid())
+    with pytest.raises(LoopLocked):
+        finish_loop(tmp_path / "runs")
+    assert not (tmp_path / "runs/frozen_round.json").exists()
+
+
+def test_stale_lock_requires_break_lock(tmp_path, repo):
+    from navigator.loop.state import LoopLocked
+    pid = _dead_pid()
+    _hold_lock(tmp_path / "runs", pid)
+    with pytest.raises(LoopLocked, match="break-lock"):
+        go(FakeDeps(tmp_path), repo, tmp_path)
+    res = go(FakeDeps(tmp_path), repo, tmp_path, approver=ScriptedApprover(["approve"]), break_lock=True)
+    assert res.frozen is not None and not (tmp_path / "runs/loop.lock").exists()
+
+
+def test_lock_released_on_exception(tmp_path, repo):
+    with pytest.raises(RuntimeError):
+        go(FakeDeps(tmp_path, replies=[RuntimeError("crash")]), repo, tmp_path)
+    assert not (tmp_path / "runs/loop.lock").exists()
+    with pytest.raises(LoopAlreadyFrozen):  # finish takes and releases the lock too
+        finish_loop(tmp_path / "runs") and finish_loop(tmp_path / "runs")
+    assert not (tmp_path / "runs/loop.lock").exists()
+
+
+# ---- N-3: atomic writes and torn files ----
+
+def test_torn_accepted_replay_recomputed(tmp_path, repo):
+    d1 = FakeDeps(tmp_path, replies=[reply(NEW_DIFF), RuntimeError("crash")], metrics={None: BASE}, failures=GAPFAIL)
+    with pytest.raises(RuntimeError):
+        go(d1, repo, tmp_path, rounds=2)
+    files = list((tmp_path / "runs/evals").rglob("accepted_replays/*.json"))
+    assert files
+    for f in files:
+        f.write_text('{"passed": tr')
+    d2 = FakeDeps(tmp_path, metrics={None: BASE}, failures=GAPFAIL)
+    go(d2, repo, tmp_path, rounds=2)
+    assert [k for _, k, _ in d2.replay_calls].count("accepted") == len(files)
+    assert done_rows(tmp_path)[-1]["round"] == 2
+
+
+def test_torn_proposal_reproposed(tmp_path, repo):
+    d1 = FakeDeps(tmp_path)
+    d1.on_evaluate = _boom_on_copy(RuntimeError("crash in copy eval"))
+    with pytest.raises(RuntimeError):
+        go(d1, repo, tmp_path)
+    (tmp_path / "runs/proposals/round-1.json").write_text('{"diff": "--- a')
+    d2 = FakeDeps(tmp_path)
+    go(d2, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert len(d2.transport.calls) == 1 and done_rows(tmp_path)[0]["outcome"] == "kept"
+
+
+def test_torn_protocol_json_raises_clear_error(tmp_path, repo):
+    from navigator.loop.orchestrate import ProtocolFileCorrupt
+    with pytest.raises(RuntimeError):
+        go(FakeDeps(tmp_path, replies=[RuntimeError("crash")]), repo, tmp_path)
+    (tmp_path / "runs/protocol.json").write_text('{"topics": [')
+    d = FakeDeps(tmp_path)
+    with pytest.raises(ProtocolFileCorrupt, match="protocol.json"):
+        go(d, repo, tmp_path)
+    assert d.eval_calls == []
+
+
+def test_protocol_written_atomically(tmp_path, repo, monkeypatch):
+    import os
+    real = os.replace
+
+    def fail_protocol(src, dst, *a, **k):
+        if Path(dst).name == "protocol.json":
+            raise OSError("disk gone")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(os, "replace", fail_protocol)
+    with pytest.raises(OSError, match="disk gone"):
+        go(FakeDeps(tmp_path), repo, tmp_path)
+    assert not (tmp_path / "runs/protocol.json").exists()  # never a half-written protocol record
+
+
+# ---- N-4, N-6 ----
+
+def test_refused_resume_spends_nothing(tmp_path, repo):
+    with pytest.raises(RuntimeError):
+        go(FakeDeps(tmp_path, replies=[RuntimeError("crash")]), repo, tmp_path)
+    d = FakeDeps(tmp_path)
+    d.proto["judge_prompt_sha256"] = "changed"
+    with pytest.raises(ProtocolChanged):
+        go(d, repo, tmp_path)
+    assert "guards" not in d.events and d.spend.total == pytest.approx(
+        json.loads((tmp_path / "runs/spend.json").read_text())["total_usd"])
+
+
+def test_resume_at_total_cap_exits_cleanly_with_stopped_row(tmp_path, repo):
+    d1 = FakeDeps(tmp_path, replies=[reply(NEW_DIFF), RuntimeError("crash")], metrics={None: BASE})
+    with pytest.raises(RuntimeError):
+        go(d1, repo, tmp_path, rounds=2)
+    spent = json.loads((tmp_path / "runs/spend.json").read_text())["total_usd"]
+    d2 = FakeDeps(tmp_path, budgets=Budgets(per_run_usd=spent, per_round_usd=spent, total_usd=spent))
+    res = go(d2, repo, tmp_path, rounds=2)  # the guards' first check trips the total cap
+    assert res.stop_scope == "total" and "guards" in d2.events and d2.eval_calls == []
+    assert read_rounds(tmp_path / "runs")[-1]["step"] == "stopped"
+    assert "total" in cli.stop_message(res) and "--total-cap" in cli.stop_message(res)

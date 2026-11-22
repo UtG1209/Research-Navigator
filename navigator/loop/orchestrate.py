@@ -44,8 +44,8 @@ from navigator.loop.improver import Proposal, ProposalParseError, _check_llm, pr
 from navigator.loop.noise import NoiseResult
 from navigator.loop.regress import CaseOutcome, RegressionCase, add_failures, case_id, run_regression
 from navigator.loop.state import (OVERRIDES_REL, LoopAlreadyFrozen, StateMismatch, append_round, apply_state,
-                                  load_eval, load_states, loop_dir, read_rounds, save_eval, state_hash,
-                                  write_frozen_round, write_state)
+                                  atomic_write_text, load_eval, load_states, loop_dir, loop_lock, read_rounds,
+                                  save_eval, state_hash, write_frozen_round, write_state)
 from navigator.systems.arc_runner import EmptyLessonsStore, LeakRisk
 from navigator.systems.factory import ROOT
 from navigator.topics.loader import (TopicNotAllowed, allowed_topic_set, assert_split_frozen, assert_topics_frozen,
@@ -77,6 +77,10 @@ class ProtocolChanged(RuntimeError):
     pass
 
 
+class ProtocolFileCorrupt(RuntimeError):
+    pass
+
+
 @dataclass
 class LoopResult:
     dry_run: bool
@@ -102,16 +106,15 @@ def _restore_spend(deps: LoopDeps, out: Path) -> None:
 
 
 def _save_spend(deps: LoopDeps, out: Path) -> None:
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = out / "spend.json.tmp"
-    tmp.write_text(json.dumps({"total_usd": deps.spend.total, "updated": datetime.now(timezone.utc).isoformat()}))
-    tmp.replace(out / "spend.json")
+    atomic_write_text(out / "spend.json", json.dumps({"total_usd": deps.spend.total,
+                                                       "updated": datetime.now(timezone.utc).isoformat()}))
 
 
 # ---------------- preconditions and protocol ----------------
 
 def _preconditions(deps: LoopDeps, dry_run: bool, topics: list[str]) -> NoiseResult:
-    """Fail closed before any LLM spend. The leak guards come last: they are the only check that spends."""
+    """Every free check, failing closed before any LLM spend. The leak guards (they spend) are NOT here: run_loop
+    calls them after the protocol check and _reconcile, inside its budget handling (N-4, N-6)."""
     b = deps.spend.budgets
     if not all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0
                for x in (b.per_run_usd, b.per_round_usd, b.total_usd)):
@@ -129,8 +132,6 @@ def _preconditions(deps: LoopDeps, dry_run: bool, topics: list[str]) -> NoiseRes
     deps.judge_frozen()
     noise = deps.noise()  # NoiseProtocolMismatch unless measured for the current dev protocol
     _check_llm(deps.improver_llm(), deps.cfg)  # the agent model, never the judge's (WrongImproverLLM)
-    deps.spend.new_run()
-    deps.guards()
     return noise
 
 
@@ -148,12 +149,15 @@ def _protocol(deps: LoopDeps, out: Path, repo_root: Path, topics: list[str], see
     proto = json.loads(json.dumps(proto))
     p = out / "protocol.json"
     if p.exists():
-        old = json.loads(p.read_text())
+        try:
+            old = json.loads(p.read_text())
+        except ValueError as e:
+            raise ProtocolFileCorrupt(f"{p} does not parse ({e}); it was written atomically, so it was edited or the "
+                                      "disk is damaged: restore it or start a new runs dir") from None
         if diff := sorted(k for k in old.keys() | proto.keys() if old.get(k) != proto.get(k)):
             raise ProtocolChanged(f"{p} differs on {diff}: start a new runs dir for a new protocol")
     else:
-        out.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(proto, indent=2, sort_keys=True))
+        atomic_write_text(p, json.dumps(proto, indent=2, sort_keys=True))
     return hashlib.sha256(json.dumps(proto, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -183,10 +187,12 @@ def _accepted_replay(deps, out: Path, ph: str, sha: str, ov: Path, cp: Path):
     def fn(case: RegressionCase) -> CaseOutcome:
         f = out / "evals" / ph / sha / "accepted_replays" / f"{case.case_id}.json"
         if f.exists():
-            return CaseOutcome.model_validate_json(f.read_text())
+            try:
+                return CaseOutcome.model_validate_json(f.read_text())
+            except ValueError:
+                log.warning("torn accepted-replay record %s: replaying the case again", f)
         res = deps.replay_case(case, ov, cp, f"{ph}/{sha}")
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(res.model_dump_json())
+        atomic_write_text(f, res.model_dump_json())
         return res
     return fn
 
@@ -236,12 +242,14 @@ def _proposal(out: Path, n: int, view, deps, prior, repo_root) -> Proposal:
     """The round's proposal, stored so a resumed round re-uses it (same diff, same copy state, cached evals)."""
     p = out / "proposals" / f"round-{n}.json"
     if p.exists():
-        return Proposal(**json.loads(p.read_text()))
+        try:
+            return Proposal(**json.loads(p.read_text()))
+        except (ValueError, TypeError):
+            log.warning("torn proposal record %s: asking the improver again", p)
     deps.spend.new_run()  # the improver call is not charged to the last run's per-run bucket (M-5)
     prop = propose_change(view, deps.improver_llm(), round_index=n, prior_rejected=prior, repo_root=repo_root,
                           cfg=deps.cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"diff": prop.diff, "rationale": prop.rationale}))
+    atomic_write_text(p, json.dumps({"diff": prop.diff, "rationale": prop.rationale}))
     return prop
 
 
@@ -367,20 +375,21 @@ def _counts(out: Path, rows: list[dict]) -> dict:
             "budget_stops": sum(r["step"] == "stopped" for r in rows)}
 
 
-def finish_loop(runs_dir: Path) -> dict:
+def finish_loop(runs_dir: Path, break_lock: bool = False) -> dict:
     """Operator action (CLI --finish --confirm-live): freeze the best state so far by the frozen-round rule (argmax
-    dev mean_match, ties earliest), writing frozen_round.json once. Spends nothing."""
+    dev mean_match, ties earliest), writing frozen_round.json once. Spends nothing. Holds the loop lock."""
     out = loop_dir(runs_dir, False)
-    if (out / "frozen_round.json").exists():
-        raise LoopAlreadyFrozen(f"{out / 'frozen_round.json'} exists: the loop is finished")
-    states = load_states(out)
-    if not states:
-        raise ValueError(f"{out} has no accepted state yet: nothing to freeze")
-    return write_frozen_round(out, states, _counts(out, read_rounds(out)))
+    with loop_lock(out, break_lock):
+        if (out / "frozen_round.json").exists():
+            raise LoopAlreadyFrozen(f"{out / 'frozen_round.json'} exists: the loop is finished")
+        states = load_states(out)
+        if not states:
+            raise ValueError(f"{out} has no accepted state yet: nothing to freeze")
+        return write_frozen_round(out, states, _counts(out, read_rounds(out)))
 
 
 def run_loop(deps: LoopDeps, *, rounds: int = 5, dry_run: bool = True, approver: HumanApprover, runs_dir: Path,
-             topics: list[str] | None = None, repo_root: Path = ROOT,
+             topics: list[str] | None = None, repo_root: Path = ROOT, break_lock: bool = False,
              _topics_override_for_tests: list[str] | None = None) -> LoopResult:
     """A live run always uses the full split.dev (the noise protocol assumes it); a dry run uses split.dry (or a
     dry subset via topics), runs exactly one round under runs_dir/dry/ and never writes states/, frozen_round.json
@@ -398,12 +407,17 @@ def run_loop(deps: LoopDeps, *, rounds: int = 5, dry_run: bool = True, approver:
         raise ValueError(f"rounds must be between 1 and {MAX_ROUNDS}, got {rounds!r}")
     rounds = 1 if dry_run else rounds
     out, repo_root = loop_dir(runs_dir, dry_run), Path(repo_root)
+    with loop_lock(out, break_lock):
+        return _run(deps, rounds, dry_run, approver, out, repo_root, topics, allowed)
+
+
+def _run(deps, rounds, dry_run, approver, out, repo_root, topics, allowed) -> LoopResult:
     if (out / "frozen_round.json").exists():
         raise LoopAlreadyFrozen(f"{out / 'frozen_round.json'} exists: the loop is finished")
     _restore_spend(deps, out)
     noise = _preconditions(deps, dry_run, topics)
     seeds = list(range(deps.cfg.seeds))
-    ph = _protocol(deps, out, repo_root, topics, seeds)
+    ph = _protocol(deps, out, repo_root, topics, seeds)  # free: a refused resume spends nothing (N-4)
     rows = read_rounds(out)
     done = {r["round"]: r for r in rows if r["step"] == "done"}
     if not dry_run:
@@ -412,6 +426,8 @@ def run_loop(deps: LoopDeps, *, rounds: int = 5, dry_run: bool = True, approver:
     ov, cp = repo_root / OVERRIDES_REL, repo_root / C_CONFIG
     n = 0
     try:
+        deps.spend.new_run()
+        deps.guards()  # the only spending precondition, last; a cap hit here is a clean budget stop (N-6)
         deps.spend.new_round()
         _, base = _evaluate(deps, out, ph, ov, cp, topics, seeds)
         if not dry_run and not load_states(out):
