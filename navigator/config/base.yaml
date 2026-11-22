@@ -48,3 +48,8 @@ guards:  # leak guard thresholds (navigator/guards); weaker values are rejected 
   max_post_correct: 2
   min_pre_correct: 5
   min_control_found: 8
+judge_validation:  # pre-registered judge freeze rules (navigator/labeling/agreement.py, decisions.md D39)
+  human_positive_min: 7
+  min_human_kappa: 0.6
+  min_positives: 10
+  min_judge_spearman: 0.5

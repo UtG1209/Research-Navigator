@@ -33,6 +33,8 @@ from navigator.types import Gap, Paper
 PROMPT_PATH = Path(__file__).with_name("judge_prompt.txt")
 _header, _, SYSTEM = PROMPT_PATH.read_text().partition("\n")
 PROMPT_VERSION = _header.split()[-1]  # header line: "# judge_prompt v1"
+# anchor lines ("1 = unrelated", ...) read from the prompt itself, so the labeling CLI shows exactly what the judge sees
+RUBRIC = tuple(line for line in SYSTEM.splitlines() if re.fullmatch(r"\d+ = .+", line))
 ABSTRACT_CHARS = 1200
 GAP_CHARS = 600
 RETRY_LINE = "Your previous reply was not valid. Reply with the JSON object only, one integer 1-10 per candidate id, no other text."

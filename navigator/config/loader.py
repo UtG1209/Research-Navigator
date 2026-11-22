@@ -70,6 +70,14 @@ class GuardsConfig(BaseModel):
         return self
 
 
+class JudgeValidationConfig(BaseModel):
+    # pre-registered freeze rules (decisions.md D39); validate_judge reports ok_to_freeze only if all hold
+    human_positive_min: int = 7  # human score (mean of the two labelers) >= this is a positive
+    min_human_kappa: float = 0.6  # quadratic-weighted Cohen's kappa between the two labelers
+    min_positives: int = 10
+    min_judge_spearman: float = 0.5  # judge vs mean human score
+
+
 class Config(BaseModel):
     T: date
     scoring_date: date
@@ -80,6 +88,7 @@ class Config(BaseModel):
     container: ContainerLimits = ContainerLimits()
     shim: ShimConfig = ShimConfig()
     guards: GuardsConfig = GuardsConfig()
+    judge_validation: JudgeValidationConfig = JudgeValidationConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "Config":
