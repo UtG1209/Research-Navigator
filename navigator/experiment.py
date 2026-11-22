@@ -10,7 +10,9 @@ loop lock runs_dir/loop.lock is held for the whole call, so a loop and the exper
   protocol.json                       written once after the preconditions; a resume must match it (ProtocolChanged)
   gaps/<system>/<topic>/seed<k>.json  gaps, retrieved ids, n_dropped, parse status, provenance
   arc/<system>/<topic>/seed<k>/       ARC run dirs (RealExperimentDeps)
-  pools/<topic>.json                  the topic's future pool and its size
+  pools/<topic>.json                  the topic's future pool, built BEFORE any system runs from a system-independent
+                                      query set (future_pool.topic_pool, the dev loop's path): queries, key terms,
+                                      cap, window, sources, size
   scores/<system>/<topic>/seed<k>.json  Scores (failure_share, mean_match_penalized included), provenance
   nulls/<topic>.json                  null baselines (other-topic gaps, restate-topic gap), scored
   spend.json                          cumulative USD across invocations
@@ -18,11 +20,19 @@ loop lock runs_dir/loop.lock is held for the whole call, so a loop and the exper
 Every file is written atomically (state.atomic_write_text; DONE.json by exclusive link). Without DONE.json the
 directory is resumable per unit: a finished unit file is never recomputed, so a resume never re-spends it. A budget
 stop leaves it resumable and never writes DONE.json.
+
+Outside test_eval, the append-only attempts log REPO_ATTEMPTS_LOG (runs/experiment_attempts.jsonl under the repo
+root, whatever --runs-dir is) records every start, unit start and finish, budget stop and completion. A completed
+run for the same frozen state refuses any new start, even from another runs dir or after test_eval was deleted;
+a unit that finished before but whose file is gone raises UnitFileMissing (no re-roll). The code version is part of
+the protocol: a clean git tree for navigator/, scripts/, tests/ and the project files, its HEAD, and the sha256 of
+the scoring and runner source files.
 """
 import hashlib
 import json
 import logging
 import os
+import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,6 +46,7 @@ from navigator.scoring import freeze
 from navigator.scoring.metrics import MIN_POOL
 from navigator.scoring.null_baselines import null_gaps
 from navigator.systems.arc_runner import EmptyLessonsStore
+from navigator.systems.factory import ROOT
 from navigator.topics import loader
 from navigator.topics.loader import assert_split_frozen, assert_topics_frozen, load_split, topic_area
 from navigator.types import Gap, Paper, Scores
@@ -48,6 +59,65 @@ _SPEC_EXCLUDE = {"tpm", "tpd", "rpm"}  # rate limits: operational (D53)
 
 class TestEvalAlreadyRun(RuntimeError):
     __test__ = False  # not a pytest class
+
+
+class DirtyTree(RuntimeError):
+    pass
+
+
+class GitUnavailable(RuntimeError):
+    pass
+
+
+class UnitFileMissing(RuntimeError):
+    pass
+
+
+REPO_ATTEMPTS_LOG = ROOT / "runs" / "experiment_attempts.jsonl"
+ATTEMPTS_LOG = REPO_ATTEMPTS_LOG  # tests point this elsewhere
+GIT_PATHS = ("navigator", "scripts", "tests", "pyproject.toml", "uv.lock")
+SOURCE_FILES = ("scoring/metrics.py", "scoring/future_pool.py", "scoring/null_baselines.py", "scoring/judge.py",
+                "scoring/matcher.py", "systems/arc_runner.py", "systems/single_prompt.py", "experiment.py",
+                "experiment_deps.py", "search/timesplit.py")  # timesplit holds key_terms
+
+
+def checked_git_head(root: Path, git: str = "git") -> str:
+    """HEAD of the repo at root, refusing a dirty tree (tracked changes or untracked files) under GIT_PATHS.
+    Fails closed: no git, not a repo, or any git error raises GitUnavailable."""
+    def g(*a):
+        try:
+            r = subprocess.run([git, "-C", str(root), *a], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise GitUnavailable(f"git could not run ({e}): the code version cannot be checked") from None
+        if r.returncode:
+            raise GitUnavailable(f"git {a[0]} failed in {root}: {r.stderr.strip()[:300]}")
+        return r.stdout
+    head = g("rev-parse", "HEAD").strip()
+    if dirty := g("status", "--porcelain", "--untracked-files=all", "--", *GIT_PATHS).strip():
+        raise DirtyTree(f"uncommitted changes; commit them before the test experiment:\n{dirty[:2000]}")
+    return head
+
+
+def git_head() -> str:
+    return checked_git_head(ROOT)
+
+
+# ---------------- attempts log ----------------
+
+def _log_rows() -> list[dict]:
+    f = Path(ATTEMPTS_LOG)
+    if not f.exists():
+        return []
+    return [json.loads(x) for x in f.read_text().splitlines() if x.strip()]  # a torn last line fails closed
+
+
+def _append(row: dict) -> None:
+    f = Path(ATTEMPTS_LOG)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with f.open("a") as fh:  # append only, never rewritten
+        fh.write(json.dumps({"timestamp": _now(), "pid": os.getpid(), **row}) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
 
 
 def test_topics() -> list[str]:
@@ -104,9 +174,11 @@ def _frozen_files(runs_dir: Path) -> tuple[dict, list[Path]]:
 
 
 def _protocol(deps: ExperimentDeps, runs_dir: Path, rec: dict, topics: list[str], seeds: list[int],
-              order: list[str]) -> dict:
+              order: list[str], head: str) -> dict:
     cfg = deps.cfg
-    return {**deps.protocol(), "frozen_json_sha256": _sha(freeze.FROZEN_PATH),
+    return {**deps.protocol(), "git_head": head,
+            "source_sha256": {f"navigator/{r}": _sha(ROOT / "navigator" / r) for r in SOURCE_FILES},
+            "frozen_json_sha256": _sha(freeze.FROZEN_PATH),
             "frozen_round_sha256": _sha(runs_dir / "frozen_round.json"), "frozen_round": rec["round"],
             "frozen_state_sha256": rec["sha256"],
             "agent": cfg.agent.model_dump(mode="json", exclude=_SPEC_EXCLUDE),
@@ -136,12 +208,20 @@ def run_test_experiment(deps: ExperimentDeps, *, runs_dir: Path, seeds: int = 3,
     with loop_lock(runs_dir, break_lock):
         _refuse_done(out)
         topics, seed_list = test_topics(), list(range(seeds))
+        head = git_head()  # DirtyTree / GitUnavailable: fail closed
         rec, _ = _frozen_files(runs_dir)
-        proto = _protocol(deps, runs_dir, rec, topics, seed_list, order)
+        rows = [r for r in _log_rows() if r.get("frozen_state_sha256") == rec["sha256"]]
+        if any(r.get("event") == "done" for r in rows):
+            raise TestEvalAlreadyRun(f"the attempts log {ATTEMPTS_LOG} records a completed test experiment for "
+                                     f"frozen state {rec['sha256'][:12]}: it is never rerun")
+        proto = _protocol(deps, runs_dir, rec, topics, seed_list, order, head)
         check_protocol(out / "protocol.json", proto, write=False)  # a refused resume spends nothing
         state = _preconditions(deps, runs_dir, order)
         ph = check_protocol(out / "protocol.json", proto)
-        return _run(deps, out, ph, proto, state, topics, seed_list, order)
+        base = {"frozen_state_sha256": state.sha256, "protocol_hash": ph, "git_head": head}
+        _append({"event": "start", "runs_dir": str(runs_dir), **base})
+        finished = {r["key"] for r in rows if r.get("event") == "unit_finish"}
+        return _run(deps, out, ph, proto, state, topics, seed_list, order, base, finished)
 
 
 @dataclass
@@ -154,6 +234,8 @@ class _Ctx:
     topics: list[str]
     seeds: list[int]
     order: list[str]
+    base: dict
+    finished: set
     units_run: int = 0
 
 
@@ -169,6 +251,22 @@ def _load(f: Path) -> dict | None:
         return None
 
 
+def _begin(c: _Ctx, f: Path, kind: str, system: str | None, t: str, k: int | None) -> dict:
+    """Log a unit start; a unit the log shows FINISHED whose file is gone is a re-roll attempt: UnitFileMissing."""
+    key = f"{kind}/{system}/{t}/{k}"
+    if key in c.finished:
+        raise UnitFileMissing(f"{f} is missing but the attempts log records unit {key} as finished: a deleted "
+                              "result is never recomputed")
+    ident = {"kind": kind, "system": system, "topic": t, "seed": k, "key": key, **c.base}
+    _append({"event": "unit_start", **ident})
+    return ident
+
+
+def _end(c: _Ctx, ident: dict) -> None:
+    _append({**ident, "event": "unit_finish"})
+    c.finished.add(ident["key"])
+
+
 def _provenance(c: _Ctx, started: str, cost0: float, tokens: int | None, **ident) -> dict:
     cfg = c.deps.cfg
     return {**ident, "agent_model": f"{cfg.agent.provider}/{cfg.agent.model}",
@@ -182,12 +280,14 @@ def _system_unit(c: _Ctx, system: str, t: str, k: int) -> None:
     f = c.out / "gaps" / system / t / f"seed{k}.json"
     if _load(f) is not None:
         return
+    lg = _begin(c, f, "gaps", system, t, k)
     c.deps.spend.new_run()  # every unit has the same per-run cap
     started, cost0 = _now(), c.deps.spend.total
     o: SystemOutput = c.deps.run_system(system, t, topic_area(t), k, c.state)
     ident = {"system": system, "topic": t, "seed": k}
     atomic_write_text(f, json.dumps({**ident, **o.model_dump(mode="json", exclude={"tokens"}),
                                      "provenance": _provenance(c, started, cost0, o.tokens, **ident)}, indent=2))
+    _end(c, lg)
     c.units_run += 1
 
 
@@ -202,10 +302,12 @@ def _pool(c: _Ctx, t: str) -> list[Paper]:
     f = c.out / "pools" / f"{t}.json"
     if (rec := _load(f)) is not None:
         return [Paper.model_validate(p) for p in rec["papers"]]
+    lg = _begin(c, f, "pool", None, t, None)
     c.deps.spend.new_run()
-    pool = c.deps.build_pool(t)
-    atomic_write_text(f, json.dumps({"topic": t, "size": len(pool), "excluded": len(pool) < MIN_POOL,
+    pool, meta = c.deps.build_pool(t)
+    atomic_write_text(f, json.dumps({"topic": t, **meta, "size": len(pool), "excluded": len(pool) < MIN_POOL,
                                      "papers": [p.model_dump(mode="json") for p in pool], "created": _now()}))
+    _end(c, lg)
     return pool
 
 
@@ -237,21 +339,32 @@ def _score_unit(c: _Ctx, system: str, t: str, k: int, pools) -> None:
     f = c.out / "scores" / system / t / f"seed{k}.json"
     if _load(f) is not None:
         return
+    lg = _begin(c, f, "scores", system, t, k)
     started, cost0 = _now(), c.deps.spend.total
     sc, tok = _scored(c, t, _gaps(c, system, t, k), pools)
     ident = {"system": system, "topic": t, "seed": k}
     atomic_write_text(f, json.dumps({**ident, "scores": sc.model_dump(mode="json"),
+                                     "specificity_pools_excluded": sorted(x for x, p in pools.items()
+                                                                          if x != t and len(p) < MIN_POOL),
                                      "provenance": _provenance(c, started, cost0, tok, **ident)}, indent=2))
+    _end(c, lg)
 
 
 def _null_unit(c: _Ctx, i: int, t: str, pools) -> None:
-    """Null baselines of topic t, scored against t's pool: (a) A's seed-0 gaps of the NEXT test topic in split
-    order, (b) one gap restating t's area name (assistant call on the source of (a), decisions.md)."""
+    """Null baselines of topic t, scored against t's pool: (a) A's seed-0 gaps of the next test topic in split order
+    (cyclic) whose A seed-0 run produced gaps (None and no gaps if no other topic has any), (b) one gap restating
+    t's area name (assistant call on the source of (a), decisions.md)."""
     f = c.out / "nulls" / f"{t}.json"
     if _load(f) is not None:
         return
-    other = c.topics[(i + 1) % len(c.topics)]
-    ng = null_gaps(topic_area(t), _gaps(c, "A", other, 0))
+    other, other_gaps = None, []
+    for j in range(1, len(c.topics)):
+        cand = c.topics[(i + j) % len(c.topics)]
+        if g := _gaps(c, "A", cand, 0):
+            other, other_gaps = cand, g
+            break
+    lg = _begin(c, f, "null", None, t, None)
+    ng = null_gaps(topic_area(t), other_gaps)
     started, cost0, tokens, rec = _now(), c.deps.spend.total, 0, {}
     for name in ("other_topic", "restate_topic"):
         sc, tok = _scored(c, t, ng[name], pools)
@@ -259,10 +372,11 @@ def _null_unit(c: _Ctx, i: int, t: str, pools) -> None:
     atomic_write_text(f, json.dumps({"topic": t, "other_topic_source": {"topic": other, "system": "A", "seed": 0},
                                      **rec, "gaps": {k: [g.model_dump() for g in v] for k, v in ng.items()},
                                      "provenance": _provenance(c, started, cost0, tokens, topic=t)}, indent=2))
+    _end(c, lg)
 
 
-def _run(deps, out, ph, proto, state, topics, seeds, order) -> ExperimentResult:
-    c = _Ctx(deps, out, ph, proto, state, topics, seeds, order)
+def _run(deps, out, ph, proto, state, topics, seeds, order, base, finished) -> ExperimentResult:
+    c = _Ctx(deps, out, ph, proto, state, topics, seeds, order, base, set(finished))
     res = ExperimentResult(out=out)
     started = _now()
     restore_spend(deps.spend, out)  # the total cap holds across resumes
@@ -270,11 +384,11 @@ def _run(deps, out, ph, proto, state, topics, seeds, order) -> ExperimentResult:
         deps.spend.new_round()  # one invocation is one round for the per-round cap (assistant call)
         deps.spend.new_run()
         deps.guards()  # the only spending precondition, last; a cap hit here is a clean budget stop
+        pools = {t: _pool(c, t) for t in topics}  # BEFORE any system runs: system-independent, shared by all
         for t in topics:
             for k in seeds:
                 for s in order:  # A before S for the same (topic, seed)
                     _system_unit(c, s, t, k)
-        pools = {t: _pool(c, t) for t in topics}  # after every A run: pools use A's pre-T papers
         for t in topics:
             for s in order:
                 for k in seeds:
@@ -284,9 +398,11 @@ def _run(deps, out, ph, proto, state, topics, seeds, order) -> ExperimentResult:
         if state_hash(state.overrides_dir, state.config_path) != state.sha256:
             raise FrozenStateMismatch("the frozen state changed during the test experiment")
         res.done = _done(c, pools, started)
+        _append({"event": "done", **base})
     except BudgetExceeded as e:  # resumable; DONE.json is never written on a budget stop
         res.stop_reason, res.stop_scope = "budget", budget_scope(e)
         log.warning("test experiment stopped by the %s spend cap: %s", res.stop_scope, e)
+        _append({"event": "budget_stop", "scope": res.stop_scope, **base})
     finally:
         save_spend(deps.spend, out)
         res.units_run = c.units_run
@@ -310,8 +426,16 @@ def _done(c: _Ctx, pools: dict[str, list[Paper]], started: str) -> dict:
 def _write_once(path: Path, rec: dict) -> None:
     """Exclusive create through a link: never overwrites (FileExistsError)."""
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, indent=2))
+    with tmp.open("w") as f:
+        f.write(json.dumps(rec, indent=2))
+        f.flush()
+        os.fsync(f.fileno())
     try:
         os.link(tmp, path)
     finally:
         tmp.unlink()
+    fd = os.open(path.parent, os.O_RDONLY)  # the new directory entry survives a crash
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)

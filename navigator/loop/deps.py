@@ -214,7 +214,7 @@ class RealDeps:
         stored under the loop dir. Only the loop's own topics ever get a pool here."""
         import json
 
-        from navigator.search.timesplit import key_terms
+        from navigator.scoring import future_pool
         from navigator.topics.loader import topic_area
         from navigator.types import Paper
         if topic not in self.topics:
@@ -224,8 +224,7 @@ class RealDeps:
             if f.exists():
                 self._pools[topic] = [Paper.model_validate(p) for p in json.loads(f.read_text())]
             else:
-                area = topic_area(topic)
-                pool = self.future.build(area, key_terms(self.past.search(area, limit=100)))
+                pool, _ = future_pool.topic_pool(self.future, self.past, topic_area(topic))
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(json.dumps([p.model_dump(mode="json") for p in pool]))
                 self._pools[topic] = pool

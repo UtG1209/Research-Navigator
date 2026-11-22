@@ -28,6 +28,7 @@ from navigator.topics.loader import SplitChanged, TopicsChanged, load_split, top
 from navigator.types import Gap, Paper, Scores
 
 ROOT = Path(__file__).resolve().parents[1]
+HEAD = {"sha": "h1"}  # the faked git HEAD of the env fixture
 CFG = load_config(ROOT / "navigator/config/base.yaml")
 SPLIT = load_split()
 ALLOWED_SPLIT_READERS = {"experiment.py", "experiment_deps.py", "experiment_cli.py", "report.py"}
@@ -55,21 +56,25 @@ class FakeDeps:
         self.judge_llm = LLM(CFG.judge, tracker=self.spend, transport=self.judge_transport)
         self.calls, self.areas, self.states = [], [], []
         self.pool_sizes, self.unit_cost, self.fail_on_call = pool_sizes or {}, unit_cost, fail_on_call
-        self.guard_error = self.judge_error = None
+        self.guard_error = None
+        self.on_guards = None
         self.proto = {"base_yaml_scientific_sha256": "b", "judge_prompt_sha256": "j", "frozen_json_sha256": "f"}
         self.retrieved = {}
+        self.n_gaps = {}
 
     def protocol(self):
         return dict(self.proto)
 
     def guards(self):
         self.calls.append(("guards",))
+        if self.on_guards:
+            self.on_guards(self)
         if self.guard_error:
             raise self.guard_error
 
     def judge_frozen(self):
-        if self.judge_error:
-            raise self.judge_error
+        from navigator.experiment_deps import RealExperimentDeps
+        RealExperimentDeps.judge_frozen(self)  # the REAL contract check against frozen.json (M-7)
 
     def run_system(self, system, topic_id, area, seed, state):
         n = sum(c[0] == "run" for c in self.calls)
@@ -86,14 +91,16 @@ class FakeDeps:
             ids = [f"{system}-{topic_id}-{seed}-{i}" for i in range(3)]
             if system == "A":
                 self.retrieved[(topic_id, seed)] = ids
-        gaps = [Gap(text=f"{system} gap {i} on {area} seed {seed}", rank=i) for i in range(1, 4)]
+        n_gaps = self.n_gaps.get((system, topic_id, seed), 3)
+        gaps = [Gap(text=f"{system} gap {i} on {area} seed {seed}", rank=i) for i in range(1, n_gaps + 1)]
         return SystemOutput(gaps=gaps, retrieved_ids=ids, n_dropped=0, parse_ok=True, status="ok", tokens=42)
 
     def build_pool(self, topic_id):
         self.calls.append(("pool", topic_id))
         n = self.pool_sizes.get(topic_id, 25)
-        return [Paper(id=f"{topic_id}-p{i}", title="t", abstract="a", published="2025-09-01", source="arxiv")
+        pool = [Paper(id=f"{topic_id}-p{i}", title="t", abstract="a", published="2025-09-01", source="arxiv")
                 for i in range(n)]
+        return pool, {"queries": [topic_area(topic_id)], "key_terms": [], "cap": 500, "size": n}
 
     def score(self, topic_id, gaps, pools):
         self.calls.append(("score", topic_id, len(gaps)))
@@ -115,9 +122,14 @@ def env(tmp_path, monkeypatch):
                                                                          "quality_threshold: 4.5"))
     write_state(runs, 0, ov, cp, {"mean_match": 5.0}, SPLIT.dev)
     write_frozen_round(runs, load_states(runs), {})
+    from navigator.scoring.judge import PROMPT_PATH
     fj = tmp_path / "frozen.json"
-    fj.write_text(json.dumps({"mode": "array", "threshold": 7}))
+    fj.write_text(json.dumps(freeze.frozen_record(prompt_path=PROMPT_PATH, mode="array", threshold=7,
+                                                  model=CFG.judge.model, provider=CFG.judge.provider)))
     monkeypatch.setattr(freeze, "FROZEN_PATH", fj)
+    monkeypatch.setattr(ex, "ATTEMPTS_LOG", tmp_path / "repo_runs" / "experiment_attempts.jsonl")
+    monkeypatch.setattr(ex, "git_head", lambda: HEAD["sha"])
+    HEAD["sha"] = "h1"
     seed = tmp_path / "dev_seed"
     seed.mkdir()
     (seed / "lessons.jsonl").write_text(json.dumps({"lesson": "x"}) + "\n")
@@ -135,14 +147,28 @@ def _tree(path: Path):
     return ast.parse(path.read_text())
 
 
+def _is_test(n) -> bool:
+    return isinstance(n, ast.Constant) and n.value == "test"
+
+
 def _split_test_reads(tree) -> list[ast.AST]:
+    """.test, x["test"], getattr(x, "test"[, d]) and x.get("test"[, d])."""
     out = []
     for n in ast.walk(tree):
         if isinstance(n, ast.Attribute) and n.attr == "test":
             out.append(n)
-        if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and n.slice.value == "test":
+        if isinstance(n, ast.Subscript) and _is_test(n.slice):
+            out.append(n)
+        if isinstance(n, ast.Call) and len(n.args) >= 2 and isinstance(n.func, ast.Name) and n.func.id == "getattr" \
+                and _is_test(n.args[1]):
+            out.append(n)
+        if isinstance(n, ast.Call) and n.args and isinstance(n.func, ast.Attribute) and n.func.attr == "get" \
+                and _is_test(n.args[0]):
             out.append(n)
     return out
+
+
+LOADER_SPLIT_FUNCTIONS = {"load_split", "allowed_topic_set"}  # build Split; refuse test topics (M-1)
 
 
 def test_test_topics_come_from_split_and_only_here():
@@ -156,14 +182,30 @@ def test_test_topics_come_from_split_and_only_here():
 
 
 def test_no_other_module_reads_split_test():
-    # topics/loader.py defines Split (builds it from split.json) and uses .test only to REFUSE test topics in
-    # allowed_topic_set; it is the defining module, not a reader (decisions.md)
-    exempt = ALLOWED_SPLIT_READERS | {"topics/loader.py"}
+    # topics/loader.py: only load_split (builds Split from split.json) and allowed_topic_set (REFUSES test topics)
+    # may touch the test list; any other function of the file is checked like every other module (decisions.md)
     for f in sorted((ROOT / "navigator").rglob("*.py")):
         rel = f.relative_to(ROOT / "navigator").as_posix()
-        if rel in exempt:
+        if rel in ALLOWED_SPLIT_READERS:
             continue
-        assert not _split_test_reads(_tree(f)), f"{rel} reads the test split"
+        tree = _tree(f)
+        if rel == "topics/loader.py":
+            allowed = {id(x) for fn in tree.body if isinstance(fn, ast.FunctionDef)
+                       and fn.name in LOADER_SPLIT_FUNCTIONS for x in _split_test_reads(fn)}
+            bad = [x for x in _split_test_reads(tree) if id(x) not in allowed]
+            assert allowed and not bad, f"{rel} reads the test split outside {LOADER_SPLIT_FUNCTIONS}"
+            continue
+        assert not _split_test_reads(tree), f"{rel} reads the test split"
+
+
+@pytest.mark.parametrize("src", ['s.test', 's["test"]', 'getattr(s, "test")', 'getattr(s, "test", [])',
+                                 's.get("test")', 'd.get("test", [])'])
+def test_static_test_catches_getattr_and_dict_access(src, tmp_path):
+    f = tmp_path / "mod.py"
+    f.write_text(f"def f(s, d):\n    return {src}\n")
+    assert len(_split_test_reads(_tree(f))) == 1, src
+    f.write_text("def f(s, d):\n    return s.dev, d['dev'], getattr(s, 'dry'), d.get('dev')\n")
+    assert not _split_test_reads(_tree(f))
 
 
 def _imports(tree) -> set[str]:
@@ -241,9 +283,13 @@ PRECONDITIONS = {
                       SplitChanged),
     "topics_changed": (lambda env, d, mp, tmp: mp.setattr(loader, "TOPICS_LOCK_PATH", _write(tmp / "t.lock", "0" * 64)),
                        TopicsChanged),
-    "judge_not_frozen": (lambda env, d, mp, tmp: freeze.FROZEN_PATH.unlink(), ex.MissingInput),
-    "judge_contract_mismatch": (lambda env, d, mp, tmp: setattr(d, "judge_error", FrozenMismatch("prompt changed")),
-                                FrozenMismatch),
+    "frozen_json_missing": (lambda env, d, mp, tmp: freeze.FROZEN_PATH.unlink(), ex.MissingInput),
+    "judge_not_frozen": (lambda env, d, mp, tmp: _edit_frozen(prompt_sha256="0" * 64),
+                         (FrozenMismatch, "judge prompt file changed")),
+    "judge_contract_mismatch": (lambda env, d, mp, tmp: _edit_frozen(model="another-model"),
+                                (FrozenMismatch, "differs from frozen")),
+    "dirty_tree": (lambda env, d, mp, tmp: mp.setattr(ex, "git_head", _raise(ex.DirtyTree("navigator/x.py"))),
+                   ex.DirtyTree),
     "frozen_round_missing": (lambda env, d, mp, tmp: (env / "frozen_round.json").unlink(), ex.MissingInput),
     "frozen_state_hash_mismatch": (lambda env, d, mp, tmp: (env / "states/round-0/C.yaml").write_text("x: 1\n"),
                                    FrozenStateMismatch),
@@ -256,6 +302,17 @@ PRECONDITIONS = {
 }
 
 
+def _edit_frozen(**kw):
+    rec = json.loads(freeze.FROZEN_PATH.read_text())
+    freeze.FROZEN_PATH.write_text(json.dumps({**rec, **kw}))
+
+
+def _raise(e):
+    def fn(*a, **k):
+        raise e
+    return fn
+
+
 def _write(p: Path, text: str) -> Path:
     p.write_text(text)
     return p
@@ -266,7 +323,8 @@ def test_preconditions_fail_closed_each(env, monkeypatch, tmp_path, case):
     deps = FakeDeps()
     breaker, err = PRECONDITIONS[case]
     breaker(env, deps, monkeypatch, tmp_path)
-    with pytest.raises(err):
+    err, match = err if isinstance(err, tuple) else (err, None)
+    with pytest.raises(err, match=match):
         run(deps, env)
     assert not [c for c in deps.calls if c[0] != "guards"], "nothing may run when a precondition fails"
     assert deps.spend.total == 0 and deps.judge_transport.calls == 0
@@ -335,6 +393,13 @@ def test_a_runs_before_s_and_s_reads_a_retrieved_same_seed(env):
     assert first_score > max(i for i, c in enumerate(deps.calls) if c[0] in ("run", "pool"))
 
 
+def test_pool_built_before_any_system_runs(env):
+    deps = FakeDeps()
+    run(deps, env)
+    first_run = next(i for i, c in enumerate(deps.calls) if c[0] == "run")
+    assert max(i for i, c in enumerate(deps.calls) if c[0] == "pool") < first_run
+
+
 def test_experiment_agent_receives_area_only(env):
     deps = FakeDeps()
     run(deps, env)
@@ -365,7 +430,18 @@ def test_nulls_scored_per_topic(env):
         assert rec["other_topic"]["mean_match"] == 5.0 and rec["restate_topic"]["n_gaps"] == 1
     # every topic: 12 system units plus the two null lists, all scored against the topic's own pool
     per_topic = [c for c in deps.calls if c[0] == "score" and c[1] == topics[0]]
+    assert rec["other_topic"]["n_gaps"] == 3
     assert len(per_topic) == 4 * 3 + 2 and per_topic[-1] == ("score", topics[0], 1)
+
+
+def test_null_other_topic_skips_a_topic_whose_a_seed0_had_no_gaps(env):
+    topics = list(SPLIT.test)
+    deps = FakeDeps()
+    deps.n_gaps = {("A", topics[1], 0): 0, ("A", topics[2], 0): 0}
+    run(deps, env)
+    rec = json.loads((env / f"test_eval/nulls/{topics[0]}.json").read_text())
+    assert rec["other_topic_source"] == {"topic": topics[3], "system": "A", "seed": 0}
+    assert rec["other_topic"]["n_gaps"] == 3 and len(rec["gaps"]["other_topic"]) == 3
 
 
 def test_budget_stop_resumable_never_writes_done(env):
@@ -550,16 +626,93 @@ def test_c_differs_from_b_only_by_frozen_state_files(real, tmp_path):
     assert extra == {"synthesis.md": "Prefer specific gaps.\n"} and evo_c == evo_b
 
 
-def test_real_pool_uses_a_retrieved_key_terms_all_seeds(real):
-    deps, fr, state = real
+class FakePast:
+    def __init__(self):
+        self.calls = []
+
+    def search(self, query, limit=20, stage=None):
+        self.calls.append((query, limit))
+        return [Paper(id=f"past-{i}", title=f"graph neural networks {i}", abstract="message passing graphs",
+                      published="2024-01-01", source="arxiv") for i in range(3)]
+
+
+class FakePoolSources:
+    def __init__(self):
+        from navigator.search.sources import Window
+        self.calls, self.sources, self.window = [], [type("ArxivSource", (), {})()], Window(ge=CFG.T,
+                                                                                            le=CFG.scoring_date)
+
+    def build(self, topic, key_terms):
+        self.calls.append((topic, key_terms))
+        return [Paper(id=f"f{i}", title="t", abstract="a", published="2025-09-01", source="arxiv") for i in range(21)]
+
+
+def _real_with(env, fr):
+    from navigator.experiment_deps import RealExperimentDeps
+    from navigator.systems.factory import Agent
+    tr = SpendTracker(CFG.budgets)
+    agent = Agent(LLM(CFG.agent, tracker=tr, transport=JudgeTransport()), None, tr)
+    return RealExperimentDeps(CFG, env, agent=agent, judge_llm=LLM(CFG.judge, tracker=tr, transport=JudgeTransport()),
+                              past_search=FakePast(), future_pool=FakePoolSources(), run_phase1=fr.run_phase1,
+                              run_S=fr.run_S)
+
+
+def test_pool_independent_of_system_a_output(env):
     t = SPLIT.test[0]
-    with pytest.raises(ex.MissingInput):
-        deps.build_pool(t)
-    for k in range(3):
-        deps.run_system("A", t, topic_area(t), k, state)
-    deps.build_pool(t)
-    topic, terms = deps.future.calls[-1]
-    assert topic == topic_area(t) and "graph" in terms and "deep" in terms
+    state = ex.load_frozen_state(env)
+    d1, d2 = _real_with(env, FakeRunners()), _real_with(env, FakeRunners())
+    pool0, meta0 = d1.build_pool(t)  # nothing has run: the pool needs no system output
+    d1.run_system("A", t, topic_area(t), 0, state)
+    p1, m1 = d1.build_pool(t)
+    (d2.arc_dir("A", t, 0) / "result.json").write_text("{}")  # a different (even broken) A output
+    p2, m2 = d2.build_pool(t)
+    assert p1 == p2 == pool0 and m1 == m2 == meta0
+    assert d1.past.calls == [(topic_area(t), 100)] * 2 and d2.past.calls == [(topic_area(t), 100)]
+
+
+def test_pool_helper_shared_with_dev_loop(env, monkeypatch, tmp_path):
+    from navigator.loop.deps import RealDeps
+    from navigator.scoring import future_pool
+    seen = []
+    real = future_pool.topic_pool
+
+    def spy(future, past, area):
+        seen.append(area)
+        return real(future, past, area)
+    monkeypatch.setattr(future_pool, "topic_pool", spy)
+    dev = SPLIT.dev[0]
+    loop = RealDeps(CFG, tmp_path / "loop", dry_run=False, topics=[dev], agent=None, judge_llm=None,
+                    past_search=FakePast(), future_pool=FakePoolSources(), noise_path=tmp_path / "n")
+    loop._pool(dev)
+    _real_with(env, FakeRunners()).build_pool(SPLIT.test[0])
+    assert seen == [topic_area(dev), topic_area(SPLIT.test[0])]
+
+
+def test_pool_file_records_queries_cap_window(env, monkeypatch):
+    from navigator.experiment_deps import RealExperimentDeps
+    deps = FakeDeps()
+    real = _real_with(env, FakeRunners())
+    monkeypatch.setattr(deps, "build_pool", real.build_pool)
+    run(deps, env)
+    t = SPLIT.test[0]
+    rec = json.loads((env / f"test_eval/pools/{t}.json").read_text())
+    assert rec["queries"][0] == topic_area(t) and rec["queries"][1:] == rec["key_terms"] and rec["key_terms"]
+    assert rec["cap"] == 500 and rec["window"] == {"ge": CFG.T.isoformat(), "le": CFG.scoring_date.isoformat()}
+    assert rec["sources"] == ["ArxivSource"] and rec["size"] == 21 == len(rec["papers"])
+    assert rec["past_limit"] == 100
+
+
+def test_specificity_skips_excluded_pools(real, monkeypatch):
+    from navigator.scoring import metrics
+    deps, _, _ = real
+    seen = {}
+    t, small, big = SPLIT.test[:3]
+    monkeypatch.setattr(metrics, "score_system", lambda g, p, llm, **kw: {t: Scores(n_gaps=1, n_failed=0)})
+    monkeypatch.setattr(metrics, "false_gap_rate", lambda *a, **kw: 0.0)
+    monkeypatch.setattr(metrics, "specificity", lambda gaps, pools, llm, **kw: seen.setdefault("pools", pools) and 1.0)
+    pool = lambda n: [Paper(id=f"p{i}", title="t", abstract="a", published="2025-09-01", source="x") for i in range(n)]
+    deps.score(t, [Gap(text="g", rank=1)], {t: pool(25), small: pool(19), big: pool(20)})
+    assert set(seen["pools"]) == {big}
 
 
 def test_real_tokens_from_arc_trace(real):
@@ -680,3 +833,164 @@ def test_cli_refuses_a_second_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "run_test_experiment", again)
     assert cli.main(["--confirm-live", "--total-cap", "40", "--runs-dir", str(tmp_path)]) == 2
     assert "never rerun" in capsys.readouterr().err
+
+
+
+# ---------------- attempts log (I-2) ----------------
+
+def _log_rows():
+    f = ex.ATTEMPTS_LOG
+    return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+
+
+def test_attempts_log_written_before_any_spend(env):
+    deps = FakeDeps()
+    seen = {}
+    deps.on_guards = lambda d: seen.update(rows=_log_rows(), spent=d.spend.total)
+    run(deps, env)
+    start = seen["rows"][-1]
+    assert seen["spent"] == 0 and start["event"] == "start"
+    for k in ("timestamp", "pid", "runs_dir", "frozen_state_sha256", "protocol_hash", "git_head"):
+        assert start[k] not in (None, ""), k
+    assert start["runs_dir"] == str(env) and start["git_head"] == "h1"
+    rows = _log_rows()
+    events = [r["event"] for r in rows]
+    assert events[0] == "start" and events[-1] == "done"
+    assert events.count("unit_start") == events.count("unit_finish") == 2 * N_UNITS + 10 + 10
+    u = next(r for r in rows if r["event"] == "unit_start")
+    assert {u["kind"], u["topic"], u["seed"], u["system"]} and u["git_head"] == "h1"
+
+
+def test_second_run_refused_even_with_deleted_test_eval_dir(env):
+    import shutil
+    run(FakeDeps(), env)
+    shutil.rmtree(env / "test_eval")
+    deps = FakeDeps()
+    with pytest.raises(ex.TestEvalAlreadyRun, match="attempts log"):
+        run(deps, env)
+    assert deps.calls == [] and not (env / "test_eval" / "protocol.json").exists()
+
+
+def test_second_run_refused_with_different_runs_dir(env, tmp_path):
+    import shutil
+    run(FakeDeps(), env)
+    other = tmp_path / "elsewhere"
+    shutil.copytree(env, other, ignore=shutil.ignore_patterns("test_eval"))
+    deps = FakeDeps()
+    with pytest.raises(ex.TestEvalAlreadyRun):
+        run(deps, other)
+    assert deps.calls == []
+
+
+def test_finished_unit_with_missing_file_raises(env):
+    deps = FakeDeps()
+    deps.guard_error = None
+    deps0 = FakeDeps(fail_on_call=5)
+    with pytest.raises(RuntimeError):
+        run(deps0, env)
+    t = SPLIT.test[0]
+    (env / f"test_eval/gaps/A/{t}/seed0.json").unlink()  # a finished unit's file deleted: a re-roll attempt
+    deps.retrieved = dict(deps0.retrieved)
+    with pytest.raises(ex.UnitFileMissing):
+        run(deps, env)
+    assert ("run", "A", t, 0) not in deps.calls
+
+
+def test_crashed_unit_may_be_rerun(env):
+    deps0 = FakeDeps(fail_on_call=5)
+    with pytest.raises(RuntimeError):
+        run(deps0, env)
+    rows = _log_rows()
+    crashed = [r for r in rows if r["event"] == "unit_start"][-1]
+    assert not [r for r in rows if r["event"] == "unit_finish" and r["key"] == crashed["key"]]
+    deps = FakeDeps()
+    deps.retrieved = dict(deps0.retrieved)
+    assert run(deps, env).done is not None
+    assert ("run", crashed["system"], crashed["topic"], crashed["seed"]) in deps.calls
+
+
+def test_attempts_log_is_append_only_fsynced(env, monkeypatch):
+    ex.ATTEMPTS_LOG.parent.mkdir(parents=True, exist_ok=True)
+    prior = json.dumps({"event": "start", "frozen_state_sha256": "another-state"}) + "\n"
+    ex.ATTEMPTS_LOG.write_text(prior)
+    synced = []
+    real_fsync = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd))[1])
+    run(FakeDeps(), env)
+    assert ex.ATTEMPTS_LOG.read_text().startswith(prior)
+    assert len(synced) >= len(_log_rows()) - 1
+
+
+def test_budget_stop_logged(env):
+    deps = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=5, total_usd=5), unit_cost=1.0)
+    run(deps, env)
+    stop = [r for r in _log_rows() if r["event"] == "budget_stop"]
+    assert len(stop) == 1 and stop[0]["scope"] == "total"
+
+
+def test_attempts_log_path_is_fixed_under_repo_runs():
+    from navigator.systems.factory import ROOT as REPO
+    assert ex.REPO_ATTEMPTS_LOG == REPO / "runs" / "experiment_attempts.jsonl"
+
+
+# ---------------- code version (I-3) ----------------
+
+def _git(cwd, *a):
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=cwd, check=True,
+                   capture_output=True)
+
+
+def test_dirty_tree_refused(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "navigator").mkdir(parents=True)
+    (repo / "navigator" / "x.py").write_text("A = 1\n")
+    (repo / "notes.txt").write_text("n\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "init")
+    head = ex.checked_git_head(repo)
+    assert len(head) == 40
+    (repo / "notes.txt").write_text("outside the checked paths\n")
+    assert ex.checked_git_head(repo) == head
+    (repo / "navigator" / "x.py").write_text("A = 2\n")
+    with pytest.raises(ex.DirtyTree, match="navigator/x.py"):
+        ex.checked_git_head(repo)
+    (repo / "navigator" / "x.py").write_text("A = 1\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "new.py").write_text("")  # untracked counts as dirty
+    with pytest.raises(ex.DirtyTree):
+        ex.checked_git_head(repo)
+
+
+def test_git_unavailable_fails_closed(tmp_path):
+    with pytest.raises(ex.GitUnavailable):
+        ex.checked_git_head(tmp_path, git=str(tmp_path / "no-such-git"))
+    with pytest.raises(ex.GitUnavailable):
+        ex.checked_git_head(tmp_path)  # not a repository
+
+
+def test_head_change_refuses_resume(env):
+    deps = FakeDeps(fail_on_call=3)
+    with pytest.raises(RuntimeError):
+        run(deps, env)
+    assert json.loads((env / "test_eval/protocol.json").read_text())["git_head"] == "h1"
+    HEAD["sha"] = "h2"
+    deps2 = FakeDeps()
+    with pytest.raises(ProtocolChanged, match="git_head"):
+        run(deps2, env)
+    assert deps2.calls == []
+
+
+def test_source_file_hash_in_protocol(env):
+    deps = FakeDeps()
+    deps.guard_error = LeakDetected("stop")
+    with pytest.raises(LeakDetected):
+        run(deps, env)
+    src = json.loads((env / "test_eval/protocol.json").read_text())["source_sha256"]
+    want = {"scoring/metrics.py", "scoring/future_pool.py", "scoring/null_baselines.py", "scoring/judge.py",
+            "scoring/matcher.py", "systems/arc_runner.py", "systems/single_prompt.py", "experiment.py",
+            "experiment_deps.py", "search/timesplit.py"}
+    assert set(src) == {f"navigator/{w}" for w in want}
+    import hashlib
+    for rel, sha in src.items():
+        assert sha == hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), rel

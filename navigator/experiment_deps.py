@@ -50,7 +50,7 @@ class ExperimentDeps(Protocol):
     def run_system(self, system: str, topic_id: str, area: str, seed: int,
                    state: FrozenState) -> SystemOutput: ...  # state is used by C only
 
-    def build_pool(self, topic_id: str) -> list[Paper]: ...  # after every A seed of the topic has run
+    def build_pool(self, topic_id: str) -> tuple[list[Paper], dict]: ...  # system-independent; (pool, how built)
 
     def score(self, topic_id: str, gaps: list[Gap], pools: dict[str, list[Paper]]) -> Scores: ...
 
@@ -134,11 +134,11 @@ class RealExperimentDeps:
                       states_dir=self.runs_dir / "states")
         return kw
 
-    def _a_result(self, topic_id: str, seed: int):
+    def _a_result(self, topic_id: str, seed: int):  # A's result, for S
         from navigator.types import Phase1Result
         f = self.arc_dir("A", topic_id, seed) / "result.json"
         if not f.exists():
-            raise MissingInput(f"{f} missing: A must finish (topic, seed) before S or the pool use it")
+            raise MissingInput(f"{f} missing: A must finish (topic, seed) before S uses it")
         return Phase1Result.model_validate_json(f.read_text())
 
     def run_system(self, system: str, topic_id: str, area: str, seed: int, state: FrozenState) -> SystemOutput:
@@ -176,16 +176,13 @@ class RealExperimentDeps:
 
     # ---- scoring side ----
 
-    def build_pool(self, topic_id: str) -> list[Paper]:
-        """FuturePool.build over the topic area plus the 10 most frequent key terms of A's pre-T retrieved papers,
-        all seeds (seed order, first copy of an id kept); window T..scoring_date, cap 500 (FuturePool)."""
-        from navigator.search.timesplit import key_terms
+    def build_pool(self, topic_id: str) -> tuple[list[Paper], dict]:
+        """The topic's future pool through the dev loop's own path (future_pool.topic_pool): area plus the key terms
+        of PastSearch.search(area, limit=100), window T..scoring_date, cap 500. System-independent: built before
+        any system runs and shared by all systems and seeds."""
+        from navigator.scoring import future_pool
         from navigator.topics.loader import topic_area
-        papers: dict[str, Paper] = {}
-        for k in range(self.cfg.seeds):
-            for p in self._a_result(topic_id, k).retrieved:
-                papers.setdefault(p.id, p)
-        return self.future.build(topic_area(topic_id), key_terms(list(papers.values())))
+        return future_pool.topic_pool(self.future, self.past, topic_area(topic_id))
 
     def score(self, topic_id: str, gaps: list[Gap], pools: dict[str, list[Paper]]) -> Scores:
         """score_system, false_gap_rate and specificity, all with the FROZEN judge contract, threshold and mode
@@ -196,6 +193,7 @@ class RealExperimentDeps:
         if sc.excluded:
             return sc
         fg = metrics.false_gap_rate(gaps, self.past, self.judge_llm, embedder=self.embedder, require_frozen=True)
-        sp = metrics.specificity(gaps, {t: p for t, p in pools.items() if t != topic_id}, self.judge_llm,
+        others = {t: p for t, p in pools.items() if t != topic_id and len(p) >= metrics.MIN_POOL}  # excluded: never
+        sp = metrics.specificity(gaps, others, self.judge_llm,
                                  own_topic=topic_id, embedder=self.embedder, require_frozen=True)
         return sc.model_copy(update={"false_gap_rate": fg, "specificity": sp})
