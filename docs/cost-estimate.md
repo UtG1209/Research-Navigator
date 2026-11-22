@@ -47,3 +47,8 @@ Plan for roughly $65 realistic and $130 upper bound in total with gpt-oss-120b a
 ## Is a paid Groq tier required? Yes (most likely)
 
 The only per-model limits Groq publishes for gpt-oss-120b on the developer plan base are 8K TPM and 200K TPD. The realistic plan needs about 206M agent tokens: at 200K tokens/day that is over 1,000 days, and even at 8K TPM nonstop it is about 17 days with no daily cap. Run counts also need requests per day well beyond 1K RPD. The free and developer base limits are therefore insufficient by orders of magnitude. We need Groq's higher or enterprise limits (the limits page says enterprise limits are by contact), or a different host. I could not read the account-specific limits (login required), so the exact needed tier is unverified. Action for Task 2: check the console limits page and request a raise before any real run; the dry run (5 topics) is the budget probe. Also unverified: whether `llama-3.3-70b-versatile` is still callable at all.
+
+## Secondary metrics (Task 9, D35)
+
+- false_gap_rate: one extra array judge call per gap (top 20 pre-T papers), about the same as the main score: 8K in / 1K out per gap.
+- specificity: at most 3 other topics per gap, stopping at the first hit, so at most 3 array judge calls per gap (24K in / 3K out). With both metrics on every run the judge cost is at most about 5x the main-score judge cost above (realistic about $62, or $31 batched); computing them on a subset of runs keeps it lower.

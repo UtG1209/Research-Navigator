@@ -1,0 +1,154 @@
+import hashlib
+import re
+from datetime import date
+
+import numpy as np
+import pytest
+
+from navigator.scoring import matcher
+from navigator.scoring.metrics import false_gap_rate, score_system, specificity
+from navigator.scoring.null_baselines import null_gaps
+from navigator.search.sources import ForbiddenInAgent
+from navigator.types import Gap, Paper, Scores
+from tests.test_judge import FakeJudge, ids_titles
+
+
+class HashEmb:
+    model_key = "hash@1"
+
+    def embed(self, texts):
+        return np.array([[b + 1 for b in hashlib.sha256(t.encode()).digest()[:8]] for t in texts], dtype=float)
+
+
+@pytest.fixture(autouse=True)
+def _tmp_embed_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(matcher, "DEFAULT_CACHE", tmp_path / "emb.sqlite")
+
+
+def pool(prefix, n=20):
+    return [Paper(id=f"{prefix}{i}", title=f"{prefix} paper {i}", abstract="abs", published=date(2025, 9, 1),
+                  source="x") for i in range(n)]
+
+
+def gap_score_judge(score_for):
+    """Every candidate gets score_for(gap_text, title); None means reply garbage for that call."""
+    def reply(user):
+        gap = user.split("Gap:\n", 1)[1].split("\n", 1)[0]
+        pairs = ids_titles(user)
+        vals = [score_for(gap, t) for _, t in pairs]
+        if any(v is None for v in vals):
+            return "garbage"
+        return "{" + ", ".join(f'"{i}": {v}' for (i, _), v in zip(pairs, vals)) + "}"
+    return FakeJudge(reply)
+
+
+E = HashEmb()
+
+
+def test_failed_gaps_counted_not_zero():
+    gaps = [Gap(text="g4", rank=1), Gap(text="g8", rank=2), Gap(text="bad", rank=3)]
+    fake = gap_score_judge(lambda g, t: None if g == "bad" else int(g[1:]))
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    assert s.n_gaps == 3 and s.n_failed == 1
+    assert s.mean_match == 6.0  # failed gap excluded, never scored as 0
+    assert s.hit_rate == 0.5  # hits / ok gaps
+    assert len(fake.calls) == 4  # one per ok gap, two for the failed one
+
+
+def test_hit_rate_boundary_at_threshold():
+    gaps = [Gap(text="g7", rank=1), Gap(text="g6", rank=2)]
+    fake = gap_score_judge(lambda g, t: int(g[1:]))
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    assert s.hit_rate == 0.5 and s.mean_match == 6.5
+
+
+def test_best_is_max_over_candidates():
+    fake = gap_score_judge(lambda g, t: 9 if t == "t paper 3" else 2)
+    s = score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t", 25)}, fake, 7, embedder=E)["t"]
+    assert len(ids_titles(fake.calls[0]["user"])) == 20  # top 20 of 25
+    assert s.mean_match in (9.0, 2.0)  # depends on whether paper 3 is in the top 20; check it directly
+    shown = {t for _, t in ids_titles(fake.calls[0]["user"])}
+    assert s.mean_match == (9.0 if "t paper 3" in shown else 2.0)
+
+
+def test_pool_under_20_topic_excluded_no_llm_calls():
+    fake = gap_score_judge(lambda g, t: 5)
+    out = score_system({"small": [Gap(text="g", rank=1)], "ok": [Gap(text="g", rank=1)]},
+                       {"small": pool("s", 19), "ok": pool("o")}, fake, 7, embedder=E)
+    assert out["small"].excluded and "19" in out["small"].excluded_reason
+    assert out["small"].mean_match is None and out["small"].hit_rate is None
+    assert not out["ok"].excluded and len(fake.calls) == 1
+    assert all("s paper" not in c["user"] for c in fake.calls)
+
+
+def test_scores_optional_fields_none_when_not_computed():
+    fake = gap_score_judge(lambda g, t: 5)
+    s = score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E)["t"]
+    assert s.false_gap_rate is None and s.specificity is None and s.excluded is False
+    assert Scores(n_gaps=0, n_failed=0).mean_match is None
+
+
+def test_score_system_forbidden_in_agent(monkeypatch):
+    monkeypatch.setenv("NAVIGATOR_AGENT", "1")
+    fake = gap_score_judge(lambda g, t: 5)
+    for call in (lambda: score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E),
+                 lambda: false_gap_rate([Gap(text="g", rank=1)], None, fake, 7, embedder=E),
+                 lambda: specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, 7, embedder=E),
+                 lambda: null_gaps("t", [])):
+        with pytest.raises(ForbiddenInAgent):
+            call()
+    assert fake.calls == []
+
+
+class FakePast:
+    def __init__(self, papers):
+        self.papers, self.queries = papers, []
+
+    def search(self, query, limit=20, stage=None):
+        self.queries.append((query, limit, stage))
+        return self.papers[:limit]
+
+
+def test_false_gap_rate_counts_hits_over_gaps():
+    gaps = [Gap(text=f"g{s}", rank=i) for i, s in enumerate([8, 7, 3, 2], 1)]
+    past = FakePast(pool("old", 30))
+    fake = gap_score_judge(lambda g, t: int(g[1:]))
+    assert false_gap_rate(gaps, past, fake, 7, embedder=E) == 0.5
+    assert [q for q, _, _ in past.queries] == ["g8", "g7", "g3", "g2"]  # query is the gap text
+    assert all(st is None for _, _, st in past.queries)  # no agent trace events from scoring
+    assert len(fake.calls) == 4 and all(len(ids_titles(c["user"])) == 20 for c in fake.calls)
+
+
+def test_false_gap_rate_none_when_no_ok_gap():
+    fake = gap_score_judge(lambda g, t: None)
+    assert false_gap_rate([Gap(text="g", rank=1)], FakePast(pool("old")), fake, 7, embedder=E) is None
+
+
+def test_specificity_uses_other_topics_only_max_three():
+    pools = {t: pool(t) for t in ("a", "b", "c", "d", "e")}
+    # g_e hits only topic e (4th other, not used); g_d hits d; g_b hits only own topic b (excluded)
+    hit_in = {"g_e": "e", "g_d": "d", "g_b": "b"}
+    fake = gap_score_judge(lambda g, t: 9 if t.startswith(hit_in[g] + " ") else 2)
+    gaps = [Gap(text=g, rank=i) for i, g in enumerate(hit_in, 1)]
+    s = specificity(gaps, pools, fake, 7, embedder=E, own_topic="b")
+    assert s == pytest.approx(1 - 1 / 3)
+    seen = {t.split()[0] for c in fake.calls for _, t in ids_titles(c["user"])}
+    assert seen == {"a", "c", "d"}
+    # g_e: a, c, d (3 calls); g_d: a, c, d (stops at hit, 3 calls); g_b: 3 calls
+    assert len(fake.calls) == 9
+
+
+def test_specificity_stops_at_first_hit():
+    pools = {t: pool(t) for t in ("a", "c", "d")}
+    fake = gap_score_judge(lambda g, t: 9)
+    assert specificity([Gap(text="g", rank=1)], pools, fake, 7, embedder=E) == 0.0
+    assert len(fake.calls) == 1
+
+
+def test_null_baselines_built_from_other_topics():
+    other = [Gap(text=f"other {i}", rank=i) for i in range(1, 13)]
+    n = null_gaps("graph neural networks", other)
+    assert set(n) == {"other_topic", "restate_topic"}
+    assert n["other_topic"] == other[:10]
+    assert n["restate_topic"] == [Gap(text="Open problems in graph neural networks", rank=1)]
+    assert re.search("graph neural networks", n["restate_topic"][0].text)

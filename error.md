@@ -78,3 +78,8 @@ Entry format:
 - Cause: run_phase1 created the shim, then a ValueError (checkpoint identity) was raised before shim.start(); the finally called shim.stop(), and ThreadingHTTPServer.shutdown() waits forever for a serve_forever loop that never ran.
 - Fix: start the shim right after it binds, before anything that can raise.
 - Prevent: pair every socketserver shutdown() with a serve_forever that has already started; run new thread-using tests with `pytest -v` in the background and read the last PASSED line to find a hang.
+
+## E-T9. Hook-rewritten Bash rejected by the auto-mode classifier (recurrence of E-T1)
+- Symptom: a multi-file cat/tail Bash call was rewritten by the rtk hook and the classifier returned no verdict.
+- Fix: re-issued the exact rewritten command; it then ran.
+- Prevent: keep reads narrow (sed -n ranges, single files) as E-T1 says.

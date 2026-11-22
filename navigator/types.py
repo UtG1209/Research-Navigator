@@ -25,12 +25,15 @@ class StageScores(BaseModel):
 
 
 class Scores(BaseModel):
-    mean_match: float
-    hit_rate: float
-    false_gap_rate: float
-    specificity: float
-    n_gaps: int
-    n_failed: int
+    # None means not computed (no ok gap, topic excluded, or metric not run); never NaN
+    n_gaps: int  # all gaps, failed ones included
+    n_failed: int  # gaps the judge could not score (ok=False)
+    mean_match: float | None = None  # over ok gaps only
+    hit_rate: float | None = None  # hits / ok gaps
+    false_gap_rate: float | None = None
+    specificity: float | None = None
+    excluded: bool = False
+    excluded_reason: str | None = None
 
 
 class Decision(BaseModel):

@@ -1,0 +1,82 @@
+"""Main score and secondary metrics. Scoring only; every entry point refuses to run in the agent.
+
+Definitions (decisions.md D35):
+- Per gap: best = max judge score over the top-20 most similar candidates (matcher).
+- mean_match: mean best over ok gaps only. hit_rate: hits / ok gaps, hit = best >= threshold.
+  Failed gaps (judge ok=False) are never scored 0; they are counted in n_failed and n_gaps.
+- A topic whose future pool has fewer than 20 papers is excluded (excluded=True) with no LLM calls.
+- false_gap_rate: per gap, PastSearch.search(gap text, limit=PAST_LIMIT), top 20 by matcher, judged;
+  the gap is false if best >= threshold. Rate = false gaps / ok gaps.
+- specificity: 1 - share of gaps that hit (best >= threshold) against the pool of at least one of up to
+  3 other topics: sorted topic names, own topic and topics with pools under 20 papers skipped, first 3.
+  Stops at the first hit per gap. Gaps where no comparison was ok are left out of the denominator.
+- Any rate with an empty denominator is None (never NaN).
+"""
+from navigator.scoring.judge import judge_gap
+from navigator.scoring.matcher import top_k_similar
+from navigator.search.sources import ForbiddenInAgent, in_agent
+from navigator.types import Gap, Paper, Scores
+
+K = 20
+MIN_POOL = 20
+PAST_LIMIT = 100
+
+
+def _guard(name: str) -> None:
+    if in_agent():
+        raise ForbiddenInAgent(f"{name} must never run inside the agent process")
+
+
+def _best(gap, pool, llm, embedder, mode="array"):
+    return judge_gap(gap, top_k_similar(gap, pool, K, embedder=embedder), llm, mode)
+
+
+def _rate(flags: list[bool]) -> float | None:
+    return sum(flags) / len(flags) if flags else None
+
+
+def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Paper]], llm, threshold: int, *,
+                 embedder=None, mode="array") -> dict[str, Scores]:
+    _guard("score_system")
+    out = {}
+    for topic, gaps in gaps_by_topic.items():
+        pool = pools.get(topic, [])
+        if len(pool) < MIN_POOL:
+            out[topic] = Scores(n_gaps=len(gaps), n_failed=0, excluded=True,
+                                excluded_reason=f"future pool has {len(pool)} papers (< {MIN_POOL})")
+            continue
+        results = [_best(g, pool, llm, embedder, mode) for g in gaps]
+        bests = [r.best for r in results if r.ok and r.best is not None]
+        out[topic] = Scores(n_gaps=len(gaps), n_failed=sum(not r.ok for r in results),
+                            mean_match=sum(bests) / len(bests) if bests else None,
+                            hit_rate=_rate([b >= threshold for b in bests]))
+    return out
+
+
+def false_gap_rate(gaps: list[Gap], past_search, llm, threshold: int, *, embedder=None) -> float | None:
+    _guard("false_gap_rate")
+    flags = []
+    for g in gaps:
+        r = _best(g, past_search.search(g.text.strip(), limit=PAST_LIMIT), llm, embedder)
+        if r.ok:
+            flags.append(r.best is not None and r.best >= threshold)
+    return _rate(flags)
+
+
+def specificity(gaps: list[Gap], other_pools: dict[str, list[Paper]], llm, threshold: int, *, embedder=None,
+                max_other_topics: int = 3, own_topic: str | None = None) -> float | None:
+    _guard("specificity")
+    topics = [t for t in sorted(other_pools) if t != own_topic and len(other_pools[t]) >= MIN_POOL][:max_other_topics]
+    flags = []
+    for g in gaps:
+        hit, any_ok = False, False
+        for t in topics:
+            r = _best(g, other_pools[t], llm, embedder)
+            any_ok |= r.ok
+            if r.ok and r.best is not None and r.best >= threshold:
+                hit = True
+                break
+        if any_ok:
+            flags.append(hit)
+    rate = _rate(flags)
+    return None if rate is None else 1 - rate
