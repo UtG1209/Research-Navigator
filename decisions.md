@@ -166,3 +166,9 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - Lessons: run_phase1 for B or C raises EmptyLessonsStore unless navigator/lessons/dev_seed/ holds a *.jsonl file or allow_empty_lessons=True (scripts/dry_run.py passes it and warns). A is unaffected.
 - Minor items taken: stage-04/candidates.jsonl is required once stage 4 has run (LeakRisk if missing); hypothesis_gen and literature_collect removed from the override allowlist (ARC never renders them on our path); seed documented as naming the run only (not passed to ARC or the LLM).
 - Not taken (Minor, left as is): no cap on total pause time across the 20 pauses; the watchdog kills once; calls finishing after a kill are charged but may be missing from the trace; a late handler can cause one spurious pause; parser rank strings and casefold; _run_stage parameter count; B/C yaml duplication.
+
+## D33. Single-prompt baseline S (Task 7)
+- Date: 2026-11-22. Decided by: controller rulings; implemented by the implementer.
+- run_S(topic, papers, llm) makes one call (tag "S", json_object, temperature 0.7 fixed in code; config has no temperature) over A's actually retrieved papers: sorted by id, first 60 kept, abstracts cut to 1200 characters (max_papers, abstract_chars are keyword args). Any paper with published >= T (from base.yaml) raises LeakRisk before any call. Own frozen system prompt navigator/systems/prompts/single_prompt.txt (v1), no mention of ARC or the study. Parsing reuses arc_runner.parse_gaps; malformed output gets one repair call (arc_runner.REPAIR_SYSTEM, use_cache False), then GapParseError. No padding.
+- Not taken: papers_for_topic (S reads A's retrieved papers); dropping late papers silently (raises instead, they are logged first).
+- Cause for concern: T is read by loading base.yaml on each call unless cfg= is passed.
