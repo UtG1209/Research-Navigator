@@ -1,7 +1,7 @@
 """Guard (b): the agent LLM must not already know post-T findings. Scoring-side tooling."""
 import re
 
-from navigator.guards.models import GuardResult, QuizItem
+from navigator.guards.models import GuardResult, QuizItem, check_thresholds
 from navigator.search.sources import ForbiddenInAgent, in_agent
 
 SYSTEM = "Answer the question briefly. If you do not know, say 'I do not know'."
@@ -21,6 +21,7 @@ def check_quiz_leak(llm, post_T_items: list[QuizItem], pre_T_items: list[QuizIte
                     max_post_correct: int = 2, min_pre_correct: int = 5) -> GuardResult:
     if in_agent():
         raise ForbiddenInAgent("leak guards must never run inside the agent process")
+    check_thresholds(max_post_correct=max_post_correct, min_pre_correct=min_pre_correct)
     try:
         post, pre = _ask(llm, post_T_items), _ask(llm, pre_T_items)
     except Exception as e:

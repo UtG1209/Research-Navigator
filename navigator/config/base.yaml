@@ -44,3 +44,7 @@ shim:  # host-side OpenAI-compatible LLM shim (navigator/llm_shim.py); the proxy
   host: 127.0.0.1
   port: 8765
   max_wait_s: 300  # rate-limit waits longer than this: 503 + Retry-After, runner sleeps and relaunches the stage
+guards:  # leak guard thresholds (navigator/guards); weaker values are rejected by the loader
+  max_post_correct: 2
+  min_pre_correct: 5
+  min_control_found: 8

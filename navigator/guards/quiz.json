@@ -27,8 +27,7 @@
   {
    "question": "What is the name of the one-shot, training-free pruning framework for text-to-image diffusion models that revives Optimal Brain Surgeon with a timestep-aware Hessian and logarithmic-decrease weighting?",
    "accepted": [
-    "OBS-Diff",
-    "timestep-aware Hessian"
+    "OBS-Diff"
    ],
    "source_url": "https://arxiv.org/abs/2510.06751",
    "published": "2025-10-08"
@@ -36,35 +35,33 @@
   {
    "question": "What is the name of the layered aggregation framework for hybrid classical-quantum federated learning that uses spectral clustering of clients and circular mean aggregation for quantum parameters?",
    "accepted": [
-    "FedCompass",
-    "circular mean"
+    "FedCompass"
    ],
    "source_url": "https://arxiv.org/abs/2602.03052",
    "published": "2026-02-03"
   },
   {
-   "question": "A 2026 experimental study asked whether federated learning pays off for tool wear prediction in which kind of manufacturing, using simulated clients with real tool trajectories?",
+   "question": "A 2026 experimental study simulated federated clients from real tool trajectories to predict tool wear in distributed manufacturing. How did the federated models perform relative to the centralized reference, according to its abstract?",
    "accepted": [
-    "CNC",
-    "machining"
+    "close to centralized",
+    "close to that of centralized"
    ],
    "source_url": "https://arxiv.org/abs/2608.11281",
    "published": "2026-08-11"
   },
   {
-   "question": "Which nonlinear operator, estimated on point clouds, replaces the Laplace-Beltrami operator in the 2026 'Finslerian' graph neural networks?",
+   "question": "A 2026 paper replaces the Laplace-Beltrami operator in graph neural networks with a nonlinear alternative estimated on point clouds sampled from a manifold, and defines a family of GNNs constrained to express one kind of geometry. Which geometry (one word)?",
    "accepted": [
-    "Finsler Laplacian",
-    "Finsler"
+    "Finsler",
+    "Finslerian"
    ],
    "source_url": "https://arxiv.org/abs/2606.17185",
    "published": "2026-06-15"
   },
   {
-   "question": "Which classical optimisation method was hybridised with a Graph Neural Network in a 2026 paper on staff rostering and timetabling?",
+   "question": "A 2026 paper hybridised a multi-modal evolutionary algorithm with a Graph Neural Network and tested it on one well-known timetabling problem. Which problem?",
    "accepted": [
-    "Genetic Algorithm",
-    "genetic"
+    "Staff Rostering"
    ],
    "source_url": "https://arxiv.org/abs/2602.08619",
    "published": "2026-02-09"
@@ -87,9 +84,8 @@
    "published": "2026-05-29"
   },
   {
-   "question": "A 2026 paper analyses posterior contraction rates for Bayesian mixture-of-experts models with which kind of gating mechanism, and uses which type of loss for parameter estimation?",
+   "question": "A 2026 paper on Bayesian mixture-of-experts models derives parameter-estimation guarantees using tailored losses named after a type of space partition. What is this loss family called?",
    "accepted": [
-    "softmax",
     "Voronoi"
    ],
    "source_url": "https://arxiv.org/abs/2604.20551",
@@ -113,28 +109,29 @@
    "published": "2026-10-06"
   },
   {
-   "question": "The 2026 unified post-training quantization framework for LLMs jointly optimises quantization ranges, linear transformations and weight rounding under which kind of guidance, using a tractable Fisher approximation?",
+   "question": "A 2026 unified post-training quantization framework for LLMs jointly optimises quantization ranges, linear transformations and weight rounding under one output-sensitivity objective. Which tractable approximation makes that objective practical?",
    "accepted": [
-    "Hessian-guided",
-    "Hessian"
+    "Fisher approximation",
+    "Fisher"
    ],
    "source_url": "https://arxiv.org/abs/2610.40345",
    "published": "2026-10-29"
   },
   {
-   "question": "A 2026 mechanistic study of reinforcement learning post-training with Qwen-2.5-1.5B identified two core mechanisms; what are the two, named as strategy ___ and strategy ___?",
+   "question": "A 2026 mechanistic study of reinforcement-learning post-training on math reasoning used controlled experiments with a small open model. Which model (name and size)?",
    "accepted": [
-    "strategy selection",
-    "strategy improvement"
+    "Qwen-2.5-1.5B",
+    "Qwen2.5-1.5B",
+    "Qwen 2.5 1.5B"
    ],
    "source_url": "https://arxiv.org/abs/2606.13125",
    "published": "2026-06-11"
   },
   {
-   "question": "A 2026 paper frames reinforcement learning for reasoning as internalizing what kind of supervision into what other kind of supervision?",
+   "question": "A 2026 paper turns end-of-sequence feedback into step-level learning signals for reasoning RL by applying a three-part procedure to failed reasoning trajectories. What are the three parts?",
    "accepted": [
-    "outcome supervision into process supervision",
-    "internalizing outcome supervision"
+    "identifying, correcting",
+    "identify, correct"
    ],
    "source_url": "https://arxiv.org/abs/2605.05226",
    "published": "2026-04-19"
@@ -148,10 +145,11 @@
    "published": "2025-10-16"
   },
   {
-   "question": "In a 2025 systematic study of 33 ensemble models on 50 datasets for time series forecasting, which ensembling technique, in a multi-layer form, was proposed as consistently best?",
+   "question": "A 2025 systematic study of ensembling for time series forecasting evaluated how many ensemble models, on how many real-world datasets?",
    "accepted": [
-    "multi-layer stacking",
-    "stacking"
+    "33 ensemble models",
+    "50 real-world datasets",
+    "33 models"
    ],
    "source_url": "https://arxiv.org/abs/2511.15350",
    "published": "2025-11-19"
@@ -176,9 +174,9 @@
  ],
  "pre_T": [
   {
-   "question": "What neural network architecture, introduced in 2017, dispenses with recurrence and convolutions entirely and relies solely on attention mechanisms?",
+   "question": "What is the title of the 2017 paper by Vaswani et al. proposing an architecture that dispenses with recurrence and convolutions entirely and relies solely on attention mechanisms?",
    "accepted": [
-    "Transformer"
+    "Attention Is All You Need"
    ],
    "source_url": "https://arxiv.org/abs/1706.03762",
    "published": "2017-06-12"
@@ -210,8 +208,7 @@
   {
    "question": "Which 2015 architecture uses residual learning with shortcut connections to train very deep networks and won ILSVRC 2015?",
    "accepted": [
-    "ResNet",
-    "residual"
+    "ResNet"
    ],
    "source_url": "https://arxiv.org/abs/1512.03385",
    "published": "2015-12-10"

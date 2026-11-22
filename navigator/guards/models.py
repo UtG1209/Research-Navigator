@@ -2,6 +2,8 @@ from datetime import date
 
 from pydantic import BaseModel
 
+from navigator.config.loader import check_thresholds  # noqa: F401 (re-exported)
+
 
 class KnownPaper(BaseModel):
     id: str  # arXiv id, no version
@@ -10,6 +12,14 @@ class KnownPaper(BaseModel):
     published: date  # arXiv v1 submission date
     url: str
     abstract: str = ""
+
+
+class ControlPaper(BaseModel):
+    """A well-known pre-T paper that PastSearch must find (positive control for the search guard)."""
+    id: str
+    title: str
+    published: date
+    url: str
 
 
 class QuizItem(BaseModel):

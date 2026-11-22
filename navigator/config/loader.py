@@ -48,6 +48,28 @@ class ShimConfig(BaseModel):
     max_wait_s: float = 300.0  # longer rate-limit waits return 503 + Retry-After and the runner pauses
 
 
+def check_thresholds(*, max_post_correct=None, min_pre_correct=None, min_control_found=None) -> None:
+    """Refuse thresholds that weaken the defaults."""
+    if max_post_correct is not None and max_post_correct > 5:
+        raise ValueError(f"max_post_correct {max_post_correct} > 5 weakens the guard")
+    if min_pre_correct is not None and min_pre_correct < 1:
+        raise ValueError(f"min_pre_correct {min_pre_correct} < 1 weakens the guard")
+    if min_control_found is not None and min_control_found < 5:
+        raise ValueError(f"min_control_found {min_control_found} < 5 weakens the guard")
+
+
+class GuardsConfig(BaseModel):
+    max_post_correct: int = 2  # of 20 post-T quiz questions the agent LLM may answer
+    min_pre_correct: int = 5  # of 10 pre-T control questions it must answer, else the quiz is uninformative
+    min_control_found: int = 8  # of 10 pre-T control papers PastSearch must find
+
+    @model_validator(mode="after")
+    def _weak(self) -> "GuardsConfig":
+        check_thresholds(max_post_correct=self.max_post_correct, min_pre_correct=self.min_pre_correct,
+                         min_control_found=self.min_control_found)
+        return self
+
+
 class Config(BaseModel):
     T: date
     scoring_date: date
@@ -57,6 +79,7 @@ class Config(BaseModel):
     seeds: int = 3
     container: ContainerLimits = ContainerLimits()
     shim: ShimConfig = ShimConfig()
+    guards: GuardsConfig = GuardsConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "Config":
