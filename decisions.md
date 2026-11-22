@@ -80,3 +80,8 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 ## D18. Agent model: llama-3.3-70b-versatile is deprecated on Groq (shutdown 2026-08-16); candidate gpt-oss-120b
 - Date: 2026-11-21. Decided by: implementer call (flag only; team must confirm in Task 2).
 - Why: Groq deprecations page lists the shutdown for free/developer tiers. gpt-oss-120b cutoff is June 2024, still more than 3 months before T=2025-08-01. Not applied to config yet.
+
+## D19. Agent default is openai/gpt-oss-120b (Groq); LLM client design and placeholder budgets
+- Date: 2026-11-21. Decided by: implementer call (Task 2), per controller ruling.
+- Why: llama-3.3-70b-versatile is deprecated (D18). Id and price confirmed on Groq's model page; the June 2024 cutoff is from OpenAI's model card (Groq page omits it). Prices live in config per model. Budgets (1 / 30 / 100 USD per run / round / total) are placeholders from docs/cost-estimate.md, to be confirmed. scoring_date set to 2026-11-01. BudgetExceeded fires when spend is already at or above the cap before a call (a single call may overshoot once). Cache hits are free, bypass the cap, and are keyed on provider, model, system, user, seed. Live reachability of Groq/Anthropic is unverified (no keys).
+- Alternatives: pre-estimate cost and refuse before the call (needs token counts we do not have).

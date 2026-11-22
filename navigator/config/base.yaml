@@ -1,0 +1,29 @@
+# Verified 2026-11-21.
+# Agent: Groq model id and prices from https://console.groq.com/docs/model/openai/gpt-oss-120b
+#   ($0.15 in / $0.60 out per MTok). Cutoff 2024-06-01 is NOT on the Groq page; it comes from
+#   https://openai.com/index/gpt-oss-model-card and https://developers.openai.com/api/docs/models/gpt-oss-120b.
+#   llama-3.3-70b-versatile is deprecated on Groq (shutdown 2026-08-16): https://console.groq.com/docs/deprecations
+# Judge: https://platform.claude.com/docs/en/about-claude/models/overview and
+#   https://platform.claude.com/docs/en/about-claude/pricing ($0.10 in / $0.50 out per MTok, prompts up to 100K).
+# Rate limits (developer plan, gpt-oss-120b: 30 RPM, 8K TPM, 200K TPD): https://console.groq.com/docs/rate-limits
+#   Far too low for the study; a higher tier is needed. Account limits unverified (login required).
+# Budgets are placeholders sized from docs/cost-estimate.md (~$100 realistic cap); team to confirm.
+T: 2025-08-01
+scoring_date: 2026-11-01
+seeds: 3
+agent:
+  provider: groq
+  model: openai/gpt-oss-120b
+  training_cutoff: 2024-06-01
+  input_usd_per_mtok: 0.15
+  output_usd_per_mtok: 0.60
+judge:
+  provider: anthropic
+  model: claude-haiku-5-5
+  training_cutoff: 2026-06-01
+  input_usd_per_mtok: 0.10
+  output_usd_per_mtok: 0.50
+budgets:
+  per_run_usd: 1.0
+  per_round_usd: 30.0
+  total_usd: 100.0
