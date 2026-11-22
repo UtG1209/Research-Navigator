@@ -1,0 +1,35 @@
+{
+  "seed": 20261122,
+  "method": "per-group seeded shuffle, dealt dev,test,dev,test,dry",
+  "dev": [
+    "ML01",
+    "ML04",
+    "ML06",
+    "ML12",
+    "ML14",
+    "ML15",
+    "ML17",
+    "ML20",
+    "ML23",
+    "ML25"
+  ],
+  "test": [
+    "ML02",
+    "ML05",
+    "ML07",
+    "ML08",
+    "ML09",
+    "ML10",
+    "ML11",
+    "ML21",
+    "ML22",
+    "ML24"
+  ],
+  "dry": [
+    "ML03",
+    "ML13",
+    "ML16",
+    "ML18",
+    "ML19"
+  ]
+}

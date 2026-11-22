@@ -237,3 +237,10 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
   - I5: JudgeValidationConfig refuses human_positive_min < 7, min_human_kappa < 0.6, min_positives < 10, min_judge_spearman < 0.5; validate_judge applies the same validator to overrides.
   - I6: the judge contract hashes judge_prompt.txt and judge.py separately; scoring entry points check llm.spec.model and llm.spec.provider against the frozen ones (an llm without a spec never matches).
   - M1: at most 2 pairs per gap per score bin (seeded sample). M2: threshold.json and frozen.json are written through temp files and os.replace, with rollback, so the repo is never half-frozen. M5: labelers see judge_view text (gap 600 chars, abstract 1200 chars, angle brackets cleaned), the same function render uses. M6: validate names missing or unknown pair ids; a pair-scores subcommand builds the judge LLM from the config with a USD cap.
+
+## D40. Topics: 25 ARC-Bench ML topics, manifest titles as area names, seeded stratified split (Task 12b)
+- Date: 2026-11-22. Decided by: assistant call (team to confirm).
+- Decision: area name = the ARC-Bench ML manifest `title` (ML01-ML25) unedited; nothing else from the manifests is stored in navigator/. Split 10/10/5 from seed 20261122, stratified over 5 hand-made ML subareas (docs/topics.md), frozen by sha256 in split.lock.
+- Why: titles are the shortest official per-topic text; the topic sentences and syntheses name methods, datasets and metrics. The ARC repo had all 25 topics, so no Hugging Face fetch.
+- Alternatives: rewrite titles into shorter areas (more invented text, harder to audit); plain shuffle (can leave a subarea out of test).
+- Known limit: titles still name methods (for example "PC vs GES vs NOTEARS-linear"); they are ARC-Bench's own titles and not a later-paper hint, but the team may want shorter areas.

@@ -1,0 +1,102 @@
+[
+  {
+    "id": "ML01",
+    "area": "Dropout regularization strategies on shallow tabular MLPs"
+  },
+  {
+    "id": "ML02",
+    "area": "Bagging vs boosting vs stacking for noisy non-linear regression"
+  },
+  {
+    "id": "ML03",
+    "area": "CPU comparison of Nelder-Mead, Powell, and CMA-ES on non-convex functions"
+  },
+  {
+    "id": "ML04",
+    "area": "Effect of standard, min-max, and robust scaling on KNN classification"
+  },
+  {
+    "id": "ML05",
+    "area": "Dimensionality reduction methods for preserving cluster structure in synthetic high-dimensional data"
+  },
+  {
+    "id": "ML06",
+    "area": "Adaptive learning-rate schedules for logistic-regression convergence on binary classification"
+  },
+  {
+    "id": "ML07",
+    "area": "Text feature extraction trade-offs: TF-IDF vs count vs hashing with NB/SVM"
+  },
+  {
+    "id": "ML08",
+    "area": "Impact of imbalance-handling strategies on sklearn binary classifiers"
+  },
+  {
+    "id": "ML09",
+    "area": "Bayesian optimization vs grid vs random search for random-forest tuning"
+  },
+  {
+    "id": "ML10",
+    "area": "Cross-validation strategy reliability for small-sample model selection"
+  },
+  {
+    "id": "ML11",
+    "area": "Benchmarking classical unsupervised outlier detectors under controlled anomaly injection"
+  },
+  {
+    "id": "ML12",
+    "area": "Comparing clustering algorithms on synthetic non-convex and anisotropic shapes"
+  },
+  {
+    "id": "ML13",
+    "area": "Evaluating kernel choices for Gaussian Process regression on synthetic 1-D and 5-D functions"
+  },
+  {
+    "id": "ML14",
+    "area": "Comparing split-conformal, Mondrian conformal, and CQR-style intervals on heteroscedastic regression"
+  },
+  {
+    "id": "ML15",
+    "area": "Filter-based vs embedded L1 feature selection with injected noise features"
+  },
+  {
+    "id": "ML16",
+    "area": "Bandit algorithm robustness under stationary and drifting reward regimes"
+  },
+  {
+    "id": "ML17",
+    "area": "Topic-model comparison on small 20newsgroups subsets: LDA vs NMF vs LSA"
+  },
+  {
+    "id": "ML18",
+    "area": "Post-hoc calibration methods for sklearn classifiers on tabular benchmarks"
+  },
+  {
+    "id": "ML19",
+    "area": "Comparing graph- and pseudo-label-based semi-supervised learning on small tabular datasets"
+  },
+  {
+    "id": "ML20",
+    "area": "Classical forecaster robustness on synthetic seasonal time series"
+  },
+  {
+    "id": "ML21",
+    "area": "PC vs GES vs NOTEARS-linear for recovering small Gaussian linear-SEM DAGs"
+  },
+  {
+    "id": "ML22",
+    "area": "Active learning query strategies for logistic regression on small tabular pools"
+  },
+  {
+    "id": "ML23",
+    "area": "Pointwise vs pairwise vs listwise learning-to-rank on synthetic query-document benchmarks"
+  },
+  {
+    "id": "ML24",
+    "area": "Online binary classification under concept drift: SGD, PA, NB, and FTRL"
+  },
+  {
+    "id": "ML25",
+    "area": "Reservoir computing vs MLP vs GP for short-horizon Lorenz-63 forecasting"
+  }
+]
