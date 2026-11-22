@@ -25,6 +25,10 @@ class KeyPapersNotReviewed(Exception):
     pass
 
 
+class TopicNotAllowed(ValueError):
+    pass
+
+
 class Topic(BaseModel):
     id: str
     area: str
@@ -43,6 +47,25 @@ def load_topics() -> list[Topic]:
 def load_split() -> Split:
     d = json.loads(SPLIT_PATH.read_text())
     return Split(dev=d["dev"], test=d["test"], dry=d["dry"])
+
+
+def allowed_topic_set(dry_run: bool) -> frozenset[str]:
+    """Topics the loop (and the improver's view of it) may touch: dev, plus dry in a dry run. Never a test topic."""
+    sp = load_split()
+    out = frozenset(sp.dev) | (frozenset(sp.dry) if dry_run else frozenset())
+    if out & set(sp.test):
+        raise TopicNotAllowed(f"test topics in the allowed set: {sorted(out & set(sp.test))}")
+    return out
+
+
+def check_allowed(allowed: frozenset[str] | None) -> frozenset[str]:
+    """The allowed set a caller passed (default: dev only); it must lie inside dev UNION dry, so no test or unknown
+    id can be added through any argument."""
+    if allowed is None:
+        return frozenset(load_split().dev)
+    if not frozenset(allowed) <= allowed_topic_set(True):
+        raise TopicNotAllowed(f"allowed topics outside dev and dry: {sorted(set(allowed) - allowed_topic_set(True))}")
+    return frozenset(allowed)
 
 
 def topic_area(topic_id: str) -> str:

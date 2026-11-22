@@ -91,11 +91,17 @@ class JudgeValidationConfig(BaseModel):
 class LoopConfig(BaseModel):
     # keep/drop gate (spec section 7, decisions.md D47): k=2 is the spec's floor; only stricter values allowed
     gate_k: float = 2.0
+    max_new_cases_per_round: int = 5  # regression cases added per round, at most (decisions.md D49)
+    max_suite_cases: int = 40  # regression suite size, at most
 
     @model_validator(mode="after")
     def _weak(self) -> "LoopConfig":
         if not (math.isfinite(self.gate_k) and self.gate_k >= 2.0):
             raise ValueError(f"gate_k {self.gate_k} < 2.0 (or non-finite) weakens the keep/drop gate")
+        if not 1 <= self.max_new_cases_per_round <= 20:
+            raise ValueError("max_new_cases_per_round must be in 1..20")
+        if not 1 <= self.max_suite_cases <= 200 or self.max_suite_cases < self.max_new_cases_per_round:
+            raise ValueError("max_suite_cases must be in 1..200 and >= max_new_cases_per_round")
         return self
 
 

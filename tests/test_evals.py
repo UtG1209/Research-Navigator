@@ -216,3 +216,25 @@ def test_improver_view_refuses_suite_result():
         improver_view(sr, trace(), topic_id="ML01")
     with pytest.raises(TypeError):
         improver_view(scores(), trace(), topic_id="ML01", suite=sr)
+
+
+def test_improver_view_allowed_topics_admits_dry_but_never_test():
+    from navigator.topics.loader import allowed_topic_set
+    sp = load_split()
+    d = sp.dry[0]
+    v = view(topic_id=d, trace=trace(topic=d), allowed_topics=allowed_topic_set(True))
+    assert f"topic {d}" in v
+    with pytest.raises(ViewLeak):  # dev-only allowed set still refuses a dry topic
+        view(topic_id=d, trace=trace(topic=d), allowed_topics=allowed_topic_set(False))
+    for bad in (frozenset({sp.test[0]}), frozenset(sp.dev) | {sp.test[0]}, frozenset({"NOPE"})):
+        with pytest.raises(ViewLeak):  # no test id (or unknown id) can be added through the argument
+            view(topic_id=sp.test[0], trace=trace(topic=sp.test[0]), allowed_topics=bad)
+        with pytest.raises(ViewLeak):
+            view(allowed_topics=bad)
+
+
+def test_eval_run_without_key_papers_gives_recall_none_only_when_allowed():
+    s = eval_run(trace(), GAPS, [], [False, False], missing_key_papers_ok=True)
+    assert s.screening_recall is None and s.n_gaps == 2
+    with pytest.raises(EvalInputMissing):
+        eval_run(trace(), GAPS, [], [False, False])

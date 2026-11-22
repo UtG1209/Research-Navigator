@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from navigator.loop.trace import StageTrace
 from navigator.search.timesplit import identity
-from navigator.topics.loader import load_split, load_topics
+from navigator.topics.loader import TopicNotAllowed, check_allowed, load_topics
 from navigator.types import Gap, StageScores
 
 
@@ -120,13 +120,14 @@ def _share(flags: list[bool], gaps: list[Gap], name: str) -> float:
 
 
 def eval_run(trace: list[StageTrace], gaps: list[Gap], key_papers: list[str | dict], false_gap_flags: list[bool],
-             specific_flags: list[bool] | None = None) -> StageScores:
+             specific_flags: list[bool] | None = None, *, missing_key_papers_ok: bool = False) -> StageScores:
     """screening_recall: share of key_papers kept by stage 5 (see kept_papers, missed_key_papers).
     false_gap_rate / specific_rate: share of True flags, one flag per gap in gaps order; 0.0 for no gaps
-    (n_gaps = 0 tells it apart). specific_rate is None when specific_flags is not given."""
-    if not key_papers:
+    (n_gaps = 0 tells it apart). specific_rate is None when specific_flags is not given. No key papers raises
+    EvalInputMissing unless missing_key_papers_ok (a dry topic): then screening_recall is None."""
+    if not key_papers and not missing_key_papers_ok:
         raise EvalInputMissing("no key papers: screening recall has no denominator")
-    recall = 1 - len(missed_key_papers(trace, key_papers)) / len(key_papers)
+    recall = 1 - len(missed_key_papers(trace, key_papers)) / len(key_papers) if key_papers else None
     return StageScores(screening_recall=recall, false_gap_rate=_share(false_gap_flags, gaps, "false_gap_flags"),
                        specific_rate=None if specific_flags is None else _share(specific_flags, gaps, "specific_flags"),
                        n_gaps=len(gaps))
@@ -146,15 +147,21 @@ def _check_strict(text: str) -> None:
 
 def improver_view(stage_scores: StageScores, trace: list[StageTrace], *, topic_id: str,
                   missed_keys: list[str] | None = None,
-                  false_gaps: list[tuple[int, str, str | None]] | None = None) -> ImproverView:
+                  false_gaps: list[tuple[int, str, str | None]] | None = None,
+                  allowed_topics: frozenset[str] | None = None) -> ImproverView:
     """Plain text for the improver. missed_keys: doi:/arxiv: ids (ValueError otherwise). false_gaps: (gap rank,
     gap text, title of the pre-T paper that already addressed it or None), printed in rank order. Only dev topics
     (ViewLeak), only this topic's run (TopicMismatch); caller text with anything score-like raises ViewLeak.
-    Takes no SuiteResult: regression details are scoring-side."""
+    Takes no SuiteResult: regression details are scoring-side. allowed_topics (default dev only; the loop passes
+    topics.allowed_topic_set(dry_run)) must lie inside dev UNION dry: a test topic can never be admitted."""
     if not isinstance(stage_scores, StageScores):
         raise TypeError(f"improver_view takes StageScores, not {type(stage_scores).__name__}")
-    if topic_id not in load_split().dev:
-        raise ViewLeak(f"topic {topic_id!r} is not a dev topic; the improver may only see dev runs")
+    try:
+        allowed = check_allowed(allowed_topics)
+    except TopicNotAllowed as e:
+        raise ViewLeak(str(e)) from None
+    if topic_id not in allowed:
+        raise ViewLeak(f"topic {topic_id!r} is not an allowed (dev or dry-run) topic; the improver sees only those")
     check_run_topic(topic_id, trace)
     missed_keys, false_gaps = missed_keys or [], sorted(false_gaps or [], key=lambda g: g[0])
     check_ids(missed_keys)

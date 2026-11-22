@@ -21,7 +21,7 @@ from navigator.loop.allowlist import (
     load_config_text,
     safe_path,
 )
-from navigator.loop.evals import _COST, _FORBIDDEN, _ID, ImproverView, ViewLeak, _check_strict
+from navigator.loop.evals import _COST, _FORBIDDEN, _ID, ImproverView, ViewLeak, _check_strict, check_ids
 from navigator.systems.factory import ROOT, get_agent
 
 PROMPT_PATH = Path(__file__).with_name("improver_prompt.txt")
@@ -135,6 +135,10 @@ def _check_view(view) -> None:
         raise TypeError(f"the improver takes only the ImproverView from improver_view, not {type(view).__name__}")
     for line in view.splitlines():  # defence in depth: a forged ImproverView is re-checked
         if re.fullmatch(rf"  - (?:{_ID.pattern})", line):  # a missed key paper line: DOIs and arXiv ids hold decimals
+            try:
+                check_ids([line[4:]])  # still refuses judge/score words inside the id
+            except ValueError as e:
+                raise ViewLeak(f"forged id line in the improver view: {e}") from None
             continue
         _check_strict(_COST.sub("", line))
 

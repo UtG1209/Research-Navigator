@@ -140,3 +140,12 @@ def test_no_exact_same_subject_in_dev_and_test():
     s = load_split()
     for a, b in related:
         assert not (a in s.dev and b in s.test) and not (a in s.test and b in s.dev), (a, b)
+
+
+def test_allowed_topic_set_never_contains_test_topics():
+    from navigator.topics.loader import allowed_topic_set
+    sp = load_split()
+    assert allowed_topic_set(False) == frozenset(sp.dev)
+    assert allowed_topic_set(True) == frozenset(sp.dev) | frozenset(sp.dry)
+    for dry in (False, True):
+        assert not allowed_topic_set(dry) & set(sp.test)

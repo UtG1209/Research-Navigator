@@ -55,3 +55,5 @@ judge_validation:  # pre-registered judge freeze rules (navigator/labeling/agree
   min_judge_spearman: 0.5
 loop:  # keep/drop gate (navigator/loop/gate.py, decisions.md D47); values below 2.0 are rejected
   gate_k: 2.0
+  max_new_cases_per_round: 5  # regression cases added per round (1..20), deterministic order (D49)
+  max_suite_cases: 40  # total regression suite cap (1..200)

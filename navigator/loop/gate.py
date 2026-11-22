@@ -179,6 +179,12 @@ def log_decision(path: Path, round_index: int, decision: Decision, human: str | 
            "diff_sha256": hashlib.sha256(change_summary.encode()).hexdigest(),
            "timestamp": datetime.now(timezone.utc).isoformat()}
     path = Path(path)
+    # idempotent per (round, diff sha256): a resumed round never logs its decision twice; a conflicting one raises
+    same = [r for r in _rows(path) if (r["round"], r["diff_sha256"]) == (row["round"], row["diff_sha256"])]
+    if same:
+        if any((r["outcome"], r["human"]) != (outcome, human) for r in same):
+            raise ValueError(f"round {round_index} already logged with another outcome for the same diff")
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps(row) + "\n")
@@ -186,11 +192,15 @@ def log_decision(path: Path, round_index: int, decision: Decision, human: str | 
         os.fsync(f.fileno())
 
 
-def count_vetoes(path: Path) -> int:
+def _rows(path: Path) -> list[dict]:
     path = Path(path)
     if not path.exists():
-        return 0
-    return sum(json.loads(line)["human"] == "veto" for line in path.read_text().splitlines() if line.strip())
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def count_vetoes(path: Path) -> int:
+    return sum(r["human"] == "veto" for r in _rows(path))
 
 
 _CHECK_LABELS = {"main_gain": "main score rose beyond noise", "false_gap_rate": "false-gap rate not worse",

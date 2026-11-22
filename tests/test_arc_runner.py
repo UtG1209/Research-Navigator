@@ -705,7 +705,7 @@ def test_finished_run_dir_refuses_other_identity(tmp_path):
 def _c_yaml(tmp_path, threshold=6.0):
     c = yaml.safe_load((ROOT / "navigator/config/C.yaml").read_text())
     c["research"]["quality_threshold"] = threshold
-    p = tmp_path / "copy" / "C.yaml"
+    p = tmp_path / "states" / "round-1" / "C.yaml"  # config_path must be a loop state, a copy or the real C.yaml
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml.safe_dump(c, sort_keys=False))
     return p
@@ -804,3 +804,13 @@ def test_replay_stage_8_needs_a_gap_check(tmp_path):
     case = _case(tmp_path / "suite", check="gap_specific", target="gap 1")
     with pytest.raises(ValueError, match="check_gaps"):
         replay(StubArc(), tmp_path, case)
+
+
+def test_config_path_outside_allowed_dirs_refused(tmp_path):
+    bad = tmp_path / "elsewhere" / "C.yaml"
+    bad.parent.mkdir()
+    bad.write_text((ROOT / "navigator/config/C.yaml").read_text())
+    for p in (bad, tmp_path / "states" / "round-1" / "other.yaml"):
+        with pytest.raises(ValueError, match="config_path"):
+            run(StubArc(), tmp_path, system="C", config_path=p)
+    assert not (tmp_path / "run").exists() or not list((tmp_path / "run").glob("*__seed*"))

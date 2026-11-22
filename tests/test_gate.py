@@ -410,3 +410,15 @@ def test_decide_does_not_check_protocol_use_load_gate_noise():
     assert "does not check the noise protocol" in doc and "load_gate_noise" in doc
     assert not [n for n in inspect.signature(decide).parameters if "meta" in n or "path" in n]
     assert "load_gate_noise" in gate.__doc__
+
+
+def test_log_decision_idempotent_same_key(tmp_path):
+    p = tmp_path / "vetoes.jsonl"
+    log_decision(p, 1, run(human="veto"), "veto", _diff(1))
+    log_decision(p, 1, run(human="veto"), "veto", _diff(1))  # resume after a crash: same round, same diff
+    assert len(p.read_text().splitlines()) == 1 and count_vetoes(p) == 1
+    log_decision(p, 2, run(human="veto"), "veto", _diff(1))  # another round is another key
+    assert len(p.read_text().splitlines()) == 2
+    with pytest.raises(ValueError):  # same key, different outcome: never overwrite or add silently
+        log_decision(p, 1, run(), "approve", _diff(1))
+    assert len(p.read_text().splitlines()) == 2

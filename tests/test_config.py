@@ -48,3 +48,13 @@ def test_rejects_scoring_date_under_12_months_after_T(tmp_path):
 def test_config_rejects_per_run_above_per_round(tmp_path):
     with pytest.raises(ValidationError, match="per_run"):
         load_config(_cfg(tmp_path, budgets={"per_run_usd": 50.0, "per_round_usd": 30.0}))
+
+
+def test_loop_case_caps_defaults_and_validation():
+    from navigator.config.loader import LoopConfig
+    c = LoopConfig()
+    assert c.max_new_cases_per_round == 5 and c.max_suite_cases == 40
+    for bad in ({"max_new_cases_per_round": 0}, {"max_new_cases_per_round": 21}, {"max_suite_cases": 0},
+                {"max_suite_cases": 201}, {"max_new_cases_per_round": 10, "max_suite_cases": 5}):
+        with pytest.raises(ValueError):
+            LoopConfig(**bad)

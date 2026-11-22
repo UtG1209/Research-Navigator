@@ -140,3 +140,105 @@ def test_run_suite_corrupt_case_file_counts_failed(run_dir, tmp_path):
     (suite / "cases" / "broken.json").write_text("{not json")
     r = run_suite(suite, lambda c: CaseOutcome(passed=True, detail=""))
     assert not r.passed and r.failed == ["broken"] and r.n_cases == 3
+
+
+# ---- Task 16b fix round: allowed topics, re-raised stops, regression semantics ----
+
+def test_add_failures_allowed_topics_dry_but_never_test(run_dir, tmp_path):
+    from navigator.topics.loader import allowed_topic_set, load_split
+    sp = load_split()
+    d = sp.dry[0]
+    (run_dir / "checkpoint.json").write_text(json.dumps({"snapshot": "snap-A-ML01-0", "topic": d}))
+    write_trace(run_dir, d)
+    cases = add(run_dir, tmp_path / "suite", topic_id=d, missed=[], s=scores(screening_recall=None),
+                allowed_topics=allowed_topic_set(True))
+    assert [c.check for c in cases] == ["gap_not_already_addressed"]
+    for bad in (frozenset({sp.test[0]}), frozenset(sp.dev) | {sp.test[0]}):
+        with pytest.raises(ValueError):
+            add(run_dir, tmp_path / "suite2", topic_id=d, missed=[], allowed_topics=bad)
+
+
+def test_add_failures_recall_none_with_missed_keys_refused(run_dir, tmp_path):
+    with pytest.raises(ValueError):
+        add(run_dir, tmp_path / "suite", s=scores(screening_recall=None))
+
+
+def test_add_failures_limit_takes_first_in_order(run_dir, tmp_path):
+    suite = tmp_path / "suite"
+    cases = add(run_dir, suite, missed=["arxiv:1001.0001", "arxiv:1001.0002"], limit=1)
+    assert [c.target for c in cases] == ["arxiv:1001.0001"]
+    assert add(run_dir, suite, limit=0) == []
+
+
+def _stop(exc):
+    def fn(case):
+        raise exc
+    return fn
+
+
+def test_run_suite_reraises_budget_exceeded(run_dir, tmp_path):
+    from navigator.llm import BudgetExceeded
+    add(run_dir, tmp_path / "suite")
+    with pytest.raises(BudgetExceeded):
+        run_suite(tmp_path / "suite", _stop(BudgetExceeded("per_run cap hit")))
+
+
+def test_run_suite_reraises_leak_risk(run_dir, tmp_path):
+    from navigator.systems.arc_runner import LeakRisk
+    add(run_dir, tmp_path / "suite")
+    with pytest.raises(LeakRisk):
+        run_suite(tmp_path / "suite", _stop(LeakRisk("x")))
+
+
+def _regress(suite, accepted, copy):
+    from navigator.loop.regress import run_regression
+    calls = {"accepted": [], "copy": []}
+
+    def fn(kind, table):
+        def f(case):
+            calls[kind].append(case.check)
+            r = table[case.check]
+            if isinstance(r, BaseException):
+                raise r
+            return CaseOutcome(passed=r, detail="d")
+        return f
+    return run_regression(suite, fn("accepted", accepted), fn("copy", copy)), calls
+
+
+def test_case_failing_in_accepted_state_does_not_block(run_dir, tmp_path):
+    add(run_dir, tmp_path / "suite")
+    r, calls = _regress(tmp_path / "suite", {"key_paper_kept": False, "gap_not_already_addressed": True},
+                        {"key_paper_kept": False, "gap_not_already_addressed": True})
+    assert r.passed and r.failed == [] and r.unavailable == [] and r.n_cases == 2
+    assert calls["copy"] == ["gap_not_already_addressed"]  # a known failure is not replayed under the copy
+    k = next(c for c in r.cases if c["check"] == "key_paper_kept")
+    assert k["accepted"] == "fail" and k["copy"] == "not run"
+
+
+def test_case_passing_in_accepted_and_failing_in_copy_blocks(run_dir, tmp_path):
+    cases = add(run_dir, tmp_path / "suite")
+    r, _ = _regress(tmp_path / "suite", {"key_paper_kept": True, "gap_not_already_addressed": True},
+                    {"key_paper_kept": False, "gap_not_already_addressed": True})
+    bad = next(c.case_id for c in cases if c.check == "key_paper_kept")
+    assert not r.passed and r.failed == [bad] and r.unavailable == []
+
+
+def test_replay_error_marks_case_unavailable(run_dir, tmp_path):
+    add(run_dir, tmp_path / "suite")
+    for accepted, copy in (({"key_paper_kept": TimeoutError("x"), "gap_not_already_addressed": True},
+                            {"key_paper_kept": True, "gap_not_already_addressed": True}),
+                           ({"key_paper_kept": True, "gap_not_already_addressed": True},
+                            {"key_paper_kept": True, "gap_not_already_addressed": OSError("y")})):
+        r, _ = _regress(tmp_path / "suite", accepted, copy)
+        assert not r.passed and len(r.unavailable) == 1 and r.failed == []
+        assert any(c["error"] in ("TimeoutError", "OSError") for c in r.cases)
+
+
+def test_run_regression_reraises_budget_and_leak(run_dir, tmp_path):
+    from navigator.llm import BudgetExceeded
+    from navigator.systems.arc_runner import LeakRisk
+    add(run_dir, tmp_path / "suite")
+    for e in (BudgetExceeded("total cap hit"), LeakRisk("x")):
+        with pytest.raises(type(e)):
+            _regress(tmp_path / "suite", {"key_paper_kept": True, "gap_not_already_addressed": True},
+                     {"key_paper_kept": e, "gap_not_already_addressed": True})

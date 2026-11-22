@@ -291,3 +291,13 @@ def test_view_with_missed_doi_and_arxiv_keys_is_accepted(repo):
     assert "doi:10.1145/3292500" in t.calls[0][2]
     with pytest.raises(ViewLeak):  # only a whole id line is exempt
         propose_change(ImproverView(v + "  - doi:10.1145/x mean 7.5\n"), llm, round_index=1, repo_root=repo, cfg=CFG)
+
+
+def test_check_view_id_line_with_judge_word_refused(repo):
+    s = StageScores(screening_recall=0.5, false_gap_rate=0.0, specific_rate=None, n_gaps=2)
+    v = improver_view(s, [st(5), st(8)], topic_id="ML01", missed_keys=["doi:10.1145/3292500"])
+    llm, t = fake_llm()
+    for forged in ("  - doi:10.1234/judge7\n", "  - doi:10.1234/mean_score=7.5\n"):
+        with pytest.raises(ViewLeak):
+            propose_change(ImproverView(v + forged), llm, round_index=1, repo_root=repo, cfg=CFG)
+    assert t.calls == []

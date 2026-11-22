@@ -245,6 +245,20 @@ def arc_cmd(topic: str, stage: int) -> list[str]:
 
 # ---------------- run ----------------
 
+def _check_config_path(config_path: Path | None) -> None:
+    """config_path must be the real C.yaml, a loop state snapshot (states/round-<n>/C.yaml) or the C.yaml of a
+    registered improver copy; anything else raises ValueError (it is merged into ARC's config)."""
+    if config_path is None:
+        return
+    from navigator.loop.allowlist import _COPIES, C_CONFIG
+    p = Path(os.path.realpath(config_path))
+    ok = (p == Path(os.path.realpath(ROOT / C_CONFIG))
+          or (p.name == "C.yaml" and p.parent.name.startswith("round-") and p.parent.parent.name == "states")
+          or any(p == c / C_CONFIG for c in _COPIES))
+    if not ok:
+        raise ValueError(f"config_path {config_path} is not the real C.yaml, a loop state or an improver copy")
+
+
 def _check_lessons(system: str, allow_empty: bool) -> None:
     if system != "A" and not allow_empty and not list(_snapshot.DEV_SEED.glob("*.jsonl")):
         raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons file; {system} would equal A "
@@ -260,6 +274,7 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
     sampling noise alone, the same for every system. overrides_dir / config_path (default OVERRIDES_DIR and
     navigator/config/<system>.yaml) are read as data when the run is first prepared; a resumed run keeps the
     config its checkpoint was made with."""
+    _check_config_path(config_path)
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
     run_dir = Path(run_dir)
@@ -341,6 +356,7 @@ def replay_stage(case: RegressionCase, overrides_dir: Path, config_path: Path, r
     passed the proxy check in its original run; nothing else may add candidates)."""
     if case.stage == 8 and check_gaps is None:
         raise ValueError("stage-8 replays need check_gaps (the scoring-side check)")
+    _check_config_path(config_path)
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
     run_dir, done = Path(run_dir), Path(run_dir) / "outcome.json"
