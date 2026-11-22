@@ -106,3 +106,9 @@ Entry format:
 - Cause: `search=` is full-text (fulltext included), so with `sort=cited_by_count:desc` any huge-citation work mentioning the words wins. 429: plain httpx.get with no retry right after a burst.
 - Fix: `filter=title_and_abstract.search:<area>` plus `select=` of the needed fields (1.5 MB raw); requests go through navigator.search.sources._get with RateLimiter(1.0), which retries 429/5xx with backoff.
 - Prevent: never use OpenAlex `search=` with a citation sort for topic lists; always select fields; reuse _get for any API script.
+
+## E-T15. git apply refuses a zero-context hunk in the middle of a file
+- Symptom: a hand-written one-line C.yaml diff (`@@ -12 +12 @@`, no context lines) failed with "patch does not apply" although the old line matched.
+- Cause: git apply only accepts hunks without context at the start or end of a file unless --unidiff-zero is given.
+- Fix: test diffs carry one context line on each side; the improver prompt shows the C.yaml lines with one neighbour each side so proposals can do the same. --unidiff-zero is not used.
+- Prevent: write test diffs with context, or generate them with `git diff --no-index`.
