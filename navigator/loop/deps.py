@@ -7,6 +7,7 @@ Scoring happens here, on the host, with the frozen judge; FailureBundle carries 
 (boolean flags turned into missed key ids, false and generic gap texts), never a score.
 """
 import hashlib
+import logging
 import math
 import statistics
 from dataclasses import dataclass
@@ -22,6 +23,8 @@ from navigator.loop.noise import NoiseProtocolMismatch, NoiseResult
 from navigator.loop.regress import CaseOutcome, RegressionCase
 from navigator.loop.trace import StageTrace
 from navigator.types import Gap, Scores, StageScores
+
+log = logging.getLogger(__name__)
 
 
 class RunEval(BaseModel):
@@ -77,6 +80,10 @@ class LoopDeps(Protocol):
 
     def guards(self) -> None: ...  # leak guards; raise on failure (they spend agent LLM calls)
 
+    def check_inputs(self, topics: list[str]) -> None: ...  # cheap: topics allowed, key papers available
+
+    def protocol(self) -> dict: ...  # sha256 of base/A/B yaml, judge prompt and frozen.json (protocol.json)
+
     def judge_frozen(self) -> None: ...  # raise unless the judge contract matches frozen.json
 
     def noise(self) -> NoiseResult: ...  # load_gate_noise for the CURRENT dev protocol
@@ -88,7 +95,8 @@ class LoopDeps(Protocol):
 
     def stage_failures(self, ev: EvalResult) -> list[RunFailures]: ...
 
-    def replay_case(self, case: RegressionCase, overrides_dir: Path, config_path: Path) -> CaseOutcome: ...
+    def replay_case(self, case: RegressionCase, overrides_dir: Path, config_path: Path,
+                    tag: str) -> CaseOutcome: ...  # tag: "<protocol hash>/<state hash>", names the cache dir
 
 
 def noise_meta(cfg: Config, dev_topics: list[str], base_config: Path, judge_prompt: Path) -> dict:
@@ -114,8 +122,41 @@ class RealDeps:
         self.cfg, self.loop_dir, self.dry_run, self.topics = cfg, Path(loop_dir), dry_run, list(topics)
         self.agent, self.judge, self.past, self.future = agent, judge_llm, past_search, future_pool
         self.noise_path, self.embedder = Path(noise_path), embedder
-        self.spend = agent.tracker
+        from navigator.topics.loader import allowed_topic_set
+        self.allowed = allowed_topic_set(dry_run)
+        self._check_topics(self.topics)
+        self.spend = agent.tracker if agent is not None else None
         self._pools: dict[str, list] = {}
+
+    def _check_topics(self, topics) -> None:
+        from navigator.topics.loader import TopicNotAllowed
+        if not set(topics) <= self.allowed:
+            raise TopicNotAllowed(f"topics outside the allowed set: {sorted(set(topics) - self.allowed)}")
+
+    def _key_papers(self, topic: str) -> list[dict] | None:
+        """The topic's key papers; None for a topic absent from key_papers.json in a DRY run (warned). In a live
+        run a missing entry raises KeyError (fail closed)."""
+        from navigator.topics.loader import load_key_papers
+        try:
+            return load_key_papers(topic, allow_proposed=self.dry_run)
+        except KeyError:
+            if not self.dry_run:
+                raise
+            log.warning("dry run: %s has no key papers; its screening recall check is skipped", topic)
+            return None
+
+    def check_inputs(self, topics: list[str]) -> None:
+        self._check_topics(topics)
+        for t in topics:
+            self._key_papers(t)
+
+    def protocol(self) -> dict:
+        from navigator.scoring.freeze import FROZEN_PATH
+        from navigator.scoring.judge import PROMPT_PATH
+        from navigator.systems.factory import ROOT
+        files = {"base_yaml": ROOT / "navigator/config/base.yaml", "a_yaml": ROOT / "navigator/config/A.yaml",
+                 "b_yaml": ROOT / "navigator/config/B.yaml", "judge_prompt": PROMPT_PATH, "frozen_json": FROZEN_PATH}
+        return {f"{k}_sha256": hashlib.sha256(Path(v).read_bytes()).hexdigest() for k, v in files.items()}
 
     @classmethod
     def build(cls, cfg: Config, loop_dir: Path, *, dry_run: bool, topics: list[str],
@@ -185,7 +226,7 @@ class RealDeps:
                 self._pools[topic] = pool
         return self._pools[topic]
 
-    def _others(self, topic: str) -> dict:
+    def _others(self, topic: str) -> dict:  # other LOOP topics only: never a test topic's pool
         return {t: self._pool(t) for t in self.topics if t != topic}
 
     def _false_flags(self, gaps: list[Gap]) -> list[float | None]:
@@ -201,6 +242,7 @@ class RealDeps:
         from navigator.scoring.metrics import score_system
         from navigator.systems.arc_runner import run_phase1
         from navigator.topics.loader import topic_area
+        self._check_topics(topics)  # before any spend
         runs = []
         for t in topics:
             for s in seeds:
@@ -221,14 +263,15 @@ class RealDeps:
     def stage_failures(self, ev: EvalResult) -> list[RunFailures]:
         from navigator.loop.evals import eval_run, missed_key_papers
         from navigator.loop.trace import load_trace
-        from navigator.topics.loader import load_key_papers
+        self._check_topics({r.topic for r in ev.runs})
         out = []
         for r in ev.runs:
-            trace, kp = load_trace(Path(r.run_dir)), load_key_papers(r.topic, allow_proposed=self.dry_run)
-            scores = eval_run(trace, r.gaps, kp, r.false_gap_flags, r.specific_flags)
+            trace, kp = load_trace(Path(r.run_dir)), self._key_papers(r.topic)
+            scores = eval_run(trace, r.gaps, kp or [], r.false_gap_flags, r.specific_flags,
+                              missing_key_papers_ok=kp is None)
             out.append(RunFailures(
                 topic_id=r.topic, run_dir=Path(r.run_dir), trace=trace, stage_scores=scores,
-                missed_keys=missed_key_papers(trace, kp),
+                missed_keys=missed_key_papers(trace, kp) if kp else [],
                 false_gaps=[(g.rank, g.text, None) for g, f in zip(r.gaps, r.false_gap_flags) if f],
                 generic_gaps=[g.text for g, s in zip(r.gaps, r.specific_flags) if not s]))
         return out
@@ -244,12 +287,9 @@ class RealDeps:
             bad = [v == 0.0 for v in self._specific(gaps, case.topic_id)]
         return CaseOutcome(passed=not any(bad), detail=f"{sum(bad)} of {len(gaps)} replayed gaps flagged")
 
-    def replay_case(self, case, overrides_dir, config_path) -> CaseOutcome:
-        from navigator.loop.state import state_hash
+    def replay_case(self, case, overrides_dir, config_path, tag) -> CaseOutcome:
         from navigator.systems.arc_runner import replay_stage
-        from navigator.topics.loader import load_key_papers
-        tag = state_hash(overrides_dir, config_path)
+        self._check_topics([case.topic_id])  # before any spend
         return replay_stage(case, Path(overrides_dir), Path(config_path), self.loop_dir / "replays" / tag / case.case_id,
                             suite_dir=self.loop_dir / "suite", check_gaps=self._check_gaps,
-                            key_papers=load_key_papers(case.topic_id, allow_proposed=self.dry_run), cfg=self.cfg,
-                            agent=self.agent)
+                            key_papers=self._key_papers(case.topic_id) or [], cfg=self.cfg, agent=self.agent)

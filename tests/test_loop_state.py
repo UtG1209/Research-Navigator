@@ -128,3 +128,19 @@ def test_round_journal_and_eval_cache(tmp_path):
 def test_loop_dir_dry_is_separate(tmp_path):
     assert state.loop_dir(tmp_path, dry_run=True) == tmp_path / "dry"
     assert state.loop_dir(tmp_path, dry_run=False) == tmp_path
+
+
+def test_frozen_round_hand_edit_to_other_valid_state_detected(tmp_path):
+    _, ov, c = tree(tmp_path)
+    runs = tmp_path / "runs"
+    write_state(runs, 0, ov, c, {"mean_match": 5.0, "false_gap_rate": 0.1, "specificity": 0.9}, DEV[:2])
+    (ov / "synthesis.md").write_text("Better.\n")
+    s1 = write_state(runs, 1, ov, c, {"mean_match": 6.0, "false_gap_rate": 0.1, "specificity": 0.9}, DEV[:2])
+    write_frozen_round(runs, load_states(runs), {})
+    rec = json.loads((runs / "frozen_round.json").read_text())
+    s0 = load_states(runs)[0]
+    rec.update(round=0, sha256=s0["sha256"])  # points at another valid, untampered state
+    (runs / "frozen_round.json").write_text(json.dumps(rec))
+    with pytest.raises(FrozenStateMismatch):
+        load_frozen_state(runs)
+    assert s1["round"] == 1

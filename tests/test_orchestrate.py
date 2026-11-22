@@ -1,6 +1,7 @@
 """Loop orchestrator (Task 16b), with fakes only: no network, no Docker, no real LLM."""
 import ast
 import json
+from collections import Counter
 import math
 import re
 from pathlib import Path
@@ -77,8 +78,18 @@ class FakeDeps:
         self.failures = failures or (lambda i, run: ([], []))  # (missed keys, false gaps) per stage_failures call
         self.replay_pass = replay_pass
         self.eval_calls, self.replay_calls, self.events, self.n_failures = [], [], [], 0
-        self.guard_error = self.judge_error = self.noise_error = None
+        self.guard_error = self.judge_error = self.noise_error = self.input_error = None
         self.on_evaluate = None
+        self.proto = {"base_yaml_sha256": "b", "judge_prompt_sha256": "j", "frozen_json_sha256": "f"}
+        self.input_checks = []
+
+    def check_inputs(self, topics):
+        self.input_checks.append(list(topics))
+        if self.input_error:
+            raise self.input_error
+
+    def protocol(self):
+        return dict(self.proto)
 
     def guards(self):
         self.events.append("guards")
@@ -99,6 +110,7 @@ class FakeDeps:
         return self.llm
 
     def evaluate(self, overrides_dir, config_path, topics, seeds, tag):
+        self.spend.check("evaluate")
         self.eval_calls.append(tag)
         self.events.append(("evaluate", Path(config_path)))
         if self.on_evaluate:
@@ -122,9 +134,13 @@ class FakeDeps:
                                    missed_keys=missed, false_gaps=false, generic_gaps=[]))
         return out
 
-    def replay_case(self, case, overrides_dir, config_path):
-        self.replay_calls.append(case.case_id)
-        return CaseOutcome(passed=self.replay_pass, detail="fake")
+    def replay_case(self, case, overrides_dir, config_path, tag):
+        is_copy = "improver-" in str(config_path)
+        self.replay_calls.append((case.case_id, "copy" if is_copy else "accepted", tag))
+        r = self.replay_pass(case, is_copy) if callable(self.replay_pass) else self.replay_pass
+        if isinstance(r, BaseException):
+            raise r
+        return CaseOutcome(passed=r, detail="fake")
 
 
 @pytest.fixture
@@ -153,7 +169,8 @@ def ready(tmp_path, monkeypatch):
 
 def go(deps, repo, tmp_path, approver=None, **kw):
     kw.setdefault("dry_run", False)
-    kw.setdefault("topics", DEV1)
+    if "topics" not in kw:
+        kw.setdefault("_topics_override_for_tests", DEV1)
     kw.setdefault("rounds", 1)
     return run_loop(deps, approver=approver or ScriptedApprover([]), runs_dir=tmp_path / "runs", repo_root=repo, **kw)
 
@@ -237,12 +254,12 @@ def test_guards_run_last_among_preconditions(tmp_path, repo):
 
 def test_dry_run_uses_dry_topics_and_writes_under_dry_dir(tmp_path, repo):
     d = FakeDeps(tmp_path)
-    res = run_loop(d, rounds=5, approver=ScriptedApprover([]), runs_dir=tmp_path / "runs", repo_root=repo)
+    res = run_loop(d, rounds=5, approver=ScriptedApprover(["veto"]), runs_dir=tmp_path / "runs", repo_root=repo)
     assert res.dry_run and res.rounds_run == 1
-    ev = json.loads(next((tmp_path / "runs" / "dry" / "evals").glob("*/eval.json")).read_text())
+    ev = json.loads(next((tmp_path / "runs" / "dry" / "evals").glob("*/*/eval.json")).read_text())
     assert ev["topics"] == SPLIT.dry and ev["seeds"] == list(range(CFG.seeds))
     rows = done_rows(tmp_path, "dry")
-    assert len(rows) == 1 and rows[0]["outcome"] == "skipped" and rows[0]["reasons"] == ["proposal unusable"]
+    assert len(rows) == 1 and rows[0]["outcome"] == "dry"  # D50: dry topics reach the improver and the gate
     assert not (tmp_path / "runs" / "rounds.jsonl").exists()  # nothing outside dry/
 
 
@@ -287,12 +304,14 @@ def test_round_drops_when_gain_below_margin(tmp_path, repo):
 
 
 def test_round_drops_when_regression_case_fails(tmp_path, repo):
-    d = FakeDeps(tmp_path, failures=lambda i, r: (["doi:10.1234/x"], []), replay_pass=False)
+    # D49: a case blocks only if it passes under the accepted state and fails under the copy
+    d = FakeDeps(tmp_path, failures=lambda i, r: (["doi:10.1234/x"], []), replay_pass=lambda c, copy: not copy)
     approver = ScriptedApprover([])
     go(d, repo, tmp_path, approver=approver)
     row = done_rows(tmp_path)[0]
     assert row["outcome"] == "dropped" and "regression tests failed" in row["reasons"]
-    assert len(d.replay_calls) == 1 and not (repo / OVR).exists() and approver.asked == []
+    assert [k for _, k, _ in d.replay_calls] == ["accepted", "copy"]
+    assert not (repo / OVR).exists() and approver.asked == []
 
 
 def test_human_veto_logged_and_dropped(tmp_path, repo):
@@ -315,10 +334,10 @@ def test_budget_exceeded_stops_cleanly_and_cleans_copy(tmp_path, repo):
     d.on_evaluate = lambda ov, cp: (_ for _ in ()).throw(BudgetExceeded("total")) if "improver-" in str(cp) else None
     before = build_manifest(repo, [])
     res = go(d, repo, tmp_path, rounds=3)
-    assert res.stop_reason == "budget" and build_manifest(repo, []) == before
+    assert res.stop_reason == "budget" and res.stop_scope == "total" and build_manifest(repo, []) == before
     rows = read_rounds(tmp_path / "runs")
-    assert any(r["step"] == "stopped" and r["reason"] == "budget" for r in rows)
-    assert res.frozen["round"] == 0  # clean stop: the prior state (baseline) is frozen
+    assert any(r["step"] == "stopped" and r["reason"] == "budget" and r["round"] == 1 for r in rows)
+    assert res.frozen is None and not (tmp_path / "runs/frozen_round.json").exists()  # D51: never auto-freezes
     assert len(d.transport.calls) == 1  # stopped in round 1, nothing more spent
 
 
@@ -467,10 +486,13 @@ def test_rounds_jsonl_contains_scoring_details_but_improver_input_does_not(tmp_p
 
 def test_suite_accumulates_cases_across_rounds_and_dedups(tmp_path, repo):
     keys = {0: ["doi:10.1234/a"], 1: ["doi:10.1234/a", "doi:10.1234/b"]}
-    d = FakeDeps(tmp_path, failures=lambda i, r: (keys.get(i, keys[1]), []), replay_pass=False)
+    d = FakeDeps(tmp_path, failures=lambda i, r: (keys.get(i, keys[1]), []), replay_pass=lambda c, copy: not copy)
     go(d, repo, tmp_path, rounds=2)
     assert len(list((tmp_path / "runs/suite/cases").glob("*.json"))) == 2
-    assert len(d.replay_calls) == 1 + 2  # round 1 replays one case, round 2 both
+    kinds = Counter(k for _, k, _ in d.replay_calls)
+    # round 1: one case under both states; round 2 (same accepted state): the old case's accepted replay is
+    # cached, so only the new one is replayed under the accepted state, and both under the copy
+    assert kinds == {"accepted": 2, "copy": 3}
 
 
 def test_empty_suite_only_allowed_round_one(tmp_path, repo):
@@ -502,3 +524,309 @@ def test_cli_refuses_without_cap_and_confirm_live(monkeypatch, capsys):
     assert cli.main(["--run", "--confirm-live", "--cap-usd", "5", "--rounds", "3"]) == 0
     assert cli.main(["--cap-usd", "2"]) == 0
     assert [(c[1], c[2], c[3]) for c in called] == [(False, 5.0, 3), (True, 2.0, 1)]
+
+
+# ================= Task 16b fix round =================
+
+from navigator.config.loader import LoopConfig  # noqa: E402
+from navigator.loop.deps import RealDeps  # noqa: E402
+from navigator.loop.orchestrate import ProtocolChanged, finish_loop  # noqa: E402
+from navigator.loop.state import load_frozen_state  # noqa: E402
+from navigator.topics.loader import TopicNotAllowed as TNA, allowed_topic_set  # noqa: E402
+
+GAPFAIL = lambda i, r: ([], [(1, "gap one", None)])  # noqa: E731
+
+
+def _boom_on_copy(exc):
+    return lambda ov, cp: (_ for _ in ()).throw(exc) if "improver-" in str(cp) else None
+
+
+# ---- I-1 ----
+
+def _real_deps(tmp_path, dry):
+    sp = load_split()
+    return RealDeps(CFG, tmp_path / "loop", dry_run=dry, topics=sp.dry if dry else sp.dev, agent=None,
+                    judge_llm=None, past_search=None, future_pool=None, noise_path=tmp_path / "noise.json")
+
+
+def test_real_deps_dry_run_path_with_dry_topics_without_key_papers(tmp_path):
+    d = _real_deps(tmp_path, dry=True)
+    t = SPLIT.dry[0]
+    d.check_inputs([t])  # no key papers for a dry topic: warned, not raised
+    rd = make_run(tmp_path / "r", t, 0)
+    ev = EvalResult(state_hash="h", topics=[t], seeds=[0], runs=[RunEval(
+        topic=t, seed=0, run_dir=str(rd), n_gaps=2, metrics=BASE, gaps=[Gap(text="gap one", rank=1),
+                                                                         Gap(text="gap two", rank=2)],
+        false_gap_flags=[True, False], specific_flags=[True, False])])
+    (f,) = d.stage_failures(ev)
+    assert f.stage_scores.screening_recall is None and f.missed_keys == []
+    assert f.false_gaps == [(1, "gap one", None)] and f.generic_gaps == ["gap two"]
+    view = orchestrate._build_view([f], allowed_topic_set(True))
+    assert f"topic {t}" in view
+    n = orchestrate._add_cases([f], tmp_path / "suite", CFG, allowed_topic_set(True))
+    checks = sorted(json.loads(p.read_text())["check"] for p in (tmp_path / "suite/cases").glob("*.json"))
+    assert n == 2 and checks == ["gap_not_already_addressed", "gap_specific"]  # no key_paper_kept case
+
+
+def test_live_run_missing_key_papers_raises_before_any_spend(tmp_path, repo, monkeypatch):
+    import navigator.topics.loader as loader
+    d = FakeDeps(tmp_path)
+    d.input_error = KeyError(SPLIT.dev[0])
+    with pytest.raises(KeyError):
+        go(d, repo, tmp_path)
+    assert d.eval_calls == [] and d.transport.calls == [] and "guards" not in d.events
+    real = _real_deps(tmp_path, dry=False)
+    monkeypatch.setattr(loader, "load_key_papers", _raise(KeyError(SPLIT.dev[0])))
+    with pytest.raises(KeyError):  # live: a missing key-papers entry raises
+        real.check_inputs(SPLIT.dev[:1])
+
+
+def test_dry_run_reaches_apply_replay_gate_with_fakes(tmp_path, repo):
+    d = FakeDeps(tmp_path, failures=GAPFAIL)
+    approver = ScriptedApprover(["approve"])
+    run_loop(d, approver=approver, runs_dir=tmp_path / "runs", repo_root=repo)
+    row = done_rows(tmp_path, "dry")[0]
+    assert row["outcome"] == "dry" and row["would_keep"] is True and len(approver.asked) == 1
+    assert {k for _, k, _ in d.replay_calls} == {"accepted", "copy"} and row["cases"]
+    assert not (repo / OVR).exists()
+
+
+def test_evaluate_refuses_disallowed_topic_before_spend(tmp_path, monkeypatch):
+    import navigator.systems.arc_runner as ar
+    monkeypatch.setattr(ar, "run_phase1", _raise(AssertionError("spent")))
+    with pytest.raises(TNA):
+        RealDeps(CFG, tmp_path, dry_run=False, topics=[SPLIT.test[0]], agent=None, judge_llm=None,
+                 past_search=None, future_pool=None, noise_path=tmp_path / "n")
+    d = _real_deps(tmp_path, dry=False)
+    for bad in ([SPLIT.test[0]], [SPLIT.dry[0]]):
+        with pytest.raises(TNA):
+            d.evaluate(tmp_path, tmp_path / "C.yaml", bad, [0], "t")
+        with pytest.raises(TNA):
+            d.check_inputs(bad)
+    case = orchestrate.RegressionCase(case_id="c", topic_id=SPLIT.test[0], stage=5, check="key_paper_kept",
+                                      target="doi:10.1234/x", stage_input_path="i", created_from_run="r")
+    with pytest.raises(TNA):
+        d.replay_case(case, tmp_path, tmp_path / "C.yaml", "t")
+
+
+# ---- I-2 ----
+
+def test_orchestrator_persists_leak_event_and_aborts(tmp_path, repo):
+    from navigator.systems.arc_runner import LeakRisk
+    d = FakeDeps(tmp_path, failures=GAPFAIL, replay_pass=lambda c, copy: LeakRisk("candidate x") if copy else True)
+    with pytest.raises(LeakRisk):
+        go(d, repo, tmp_path)
+    ev = [json.loads(x) for x in (tmp_path / "runs/leak_events.jsonl").read_text().splitlines()]
+    assert ev[0]["round"] == 1 and ev[0]["error"] == "LeakRisk"
+    assert not done_rows(tmp_path) and not (tmp_path / "runs/frozen_round.json").exists()
+
+
+def test_budget_in_replay_stops_loop_not_a_failed_case(tmp_path, repo):
+    d = FakeDeps(tmp_path, failures=GAPFAIL,
+                 replay_pass=lambda c, copy: BudgetExceeded("per_round cap hit: x") if copy else True)
+    res = go(d, repo, tmp_path)
+    assert res.stop_reason == "budget" and res.stop_scope == "per_round" and not done_rows(tmp_path)
+    assert len(d.eval_calls) == 1  # no paid after-evaluation of a doomed round
+
+
+# ---- I-3 ----
+
+def test_protocol_json_written_once(tmp_path, repo):
+    d = FakeDeps(tmp_path, replies=[RuntimeError("crash")])
+    with pytest.raises(RuntimeError):
+        go(d, repo, tmp_path)
+    p = tmp_path / "runs/protocol.json"
+    first = p.read_text()
+    proto = json.loads(first)
+    assert proto["judge_prompt_sha256"] == "j" and proto["seeds_per_evaluation"] == CFG.seeds
+    assert proto["topics"] == DEV1 and proto["gate_k"] == CFG.loop.gate_k and proto["rounds_cap"] == 5
+    assert proto["agent"]["model"] == CFG.agent.model and proto["judge"]["model"] == CFG.judge.model
+    go(FakeDeps(tmp_path, metrics={None: BASE}), repo, tmp_path)
+    assert p.read_text() == first
+
+
+def test_resume_refuses_when_protocol_differs(tmp_path, repo):
+    with pytest.raises(RuntimeError):
+        go(FakeDeps(tmp_path, replies=[RuntimeError("crash")]), repo, tmp_path)
+    d = FakeDeps(tmp_path)
+    d.proto["frozen_json_sha256"] = "other"
+    with pytest.raises(ProtocolChanged, match="frozen_json_sha256"):
+        go(d, repo, tmp_path)
+    assert d.eval_calls == []
+
+
+def test_eval_cache_not_reused_after_judge_prompt_change(tmp_path, repo):
+    d1 = FakeDeps(tmp_path, replies=[RuntimeError("crash")])
+    with pytest.raises(RuntimeError):
+        go(d1, repo, tmp_path)
+    (tmp_path / "runs/protocol.json").unlink()  # even with the record gone, caches are keyed by the protocol
+    d2 = FakeDeps(tmp_path, replies=[RuntimeError("crash")])
+    d2.proto["judge_prompt_sha256"] = "changed"
+    with pytest.raises(RuntimeError):
+        go(d2, repo, tmp_path)
+    assert len(d2.eval_calls) == 1 and d2.eval_calls[0].split("/")[0] != d1.eval_calls[0].split("/")[0]
+
+
+# ---- I-4 ----
+
+def test_case_failing_in_accepted_state_does_not_block(tmp_path, repo):
+    d = FakeDeps(tmp_path, failures=GAPFAIL, replay_pass=False)  # a known failure, not a regression
+    go(d, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert done_rows(tmp_path)[0]["outcome"] == "kept"
+    assert [k for _, k, _ in d.replay_calls] == ["accepted"]  # the copy is not replayed for a known failure
+
+
+def test_replay_error_drops_round_with_fixed_reason(tmp_path, repo):
+    d = FakeDeps(tmp_path, failures=GAPFAIL, replay_pass=lambda c, copy: TimeoutError("x") if copy else True)
+    approver = ScriptedApprover([])
+    go(d, repo, tmp_path, approver=approver)
+    row = done_rows(tmp_path)[0]
+    assert row["outcome"] == "dropped" and row["reasons"] == ["regression replay unavailable"]
+    assert "regression replay unavailable" in FIXED_REASONS and approver.asked == []
+    assert len(d.eval_calls) == 1  # no after-evaluation once the suite is unavailable
+    assert not (tmp_path / "runs/vetoes.jsonl").exists()
+
+
+def test_per_case_results_logged_in_rounds_jsonl(tmp_path, repo):
+    d = FakeDeps(tmp_path, failures=GAPFAIL, replay_pass=lambda c, copy: not copy)
+    go(d, repo, tmp_path)
+    (case,) = done_rows(tmp_path)[0]["cases"]
+    assert case["check"] == "gap_not_already_addressed" and case["accepted"] == "pass" and case["copy"] == "fail"
+    assert set(case) == {"case_id", "check", "accepted", "copy", "error"}
+
+
+def _capped(tmp_path, new, total):
+    d = FakeDeps(tmp_path, metrics={None: BASE},  # no gain: every round drops, the suite keeps growing
+                 failures=lambda i, r: (["doi:10.1234/a", "doi:10.1234/b", "doi:10.1234/c"],
+                                        [(1, "gap one", None)]))
+    d.cfg = CFG.model_copy(update={"loop": LoopConfig(max_new_cases_per_round=new, max_suite_cases=total)})
+    return d
+
+
+def _targets(tmp_path):
+    return sorted(json.loads(p.read_text())["target"] for p in (tmp_path / "runs/suite/cases").glob("*.json"))
+
+
+def test_new_cases_per_round_capped_deterministically(tmp_path, repo):
+    go(_capped(tmp_path, 2, 40), repo, tmp_path)
+    assert _targets(tmp_path) == ["doi:10.1234/a", "doi:10.1234/b"]  # stage 5 first, then rank
+
+
+def test_total_suite_size_capped(tmp_path, repo):
+    go(_capped(tmp_path, 2, 3), repo, tmp_path, rounds=3)
+    assert _targets(tmp_path) == ["doi:10.1234/a", "doi:10.1234/b", "doi:10.1234/c"]
+
+
+def test_accepted_state_replay_cached_per_state_hash(tmp_path, repo):
+    d = FakeDeps(tmp_path, metrics={None: BASE}, failures=GAPFAIL)
+    go(d, repo, tmp_path, rounds=2)
+    kinds = [(k, tag) for _, k, tag in d.replay_calls]
+    acc = [t for k, t in kinds if k == "accepted"]
+    assert len(acc) == 1 and len([k for k, _ in kinds if k == "copy"]) == 2  # same accepted state: cached
+    assert acc[0].split("/")[1] == done_rows(tmp_path)[0]["before_state"]
+
+
+# ---- I-5 ----
+
+def test_budget_stop_does_not_freeze_and_is_resumable(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    d.on_evaluate = _boom_on_copy(BudgetExceeded("per_run cap hit: spent"))
+    res = go(d, repo, tmp_path)
+    assert res.stop_scope == "per_run" and res.frozen is None
+    d2 = FakeDeps(tmp_path, replies=["unused"])
+    res2 = go(d2, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert res2.frozen["round"] == 1 and d2.transport.calls == []  # stored proposal reused
+    assert len(d2.eval_calls) == 1  # only the copy evaluation that was cut off
+
+
+def test_budget_stop_in_baseline_is_resumable(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    d.on_evaluate = lambda ov, cp: (_ for _ in ()).throw(BudgetExceeded("total cap hit: x"))
+    res = go(d, repo, tmp_path)
+    assert res.stop_scope == "total" and res.frozen is None and not (tmp_path / "runs/states").exists()
+    res2 = go(FakeDeps(tmp_path), repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert res2.frozen is not None and res2.kept == [1]
+
+
+def test_finish_flag_freezes_best_state_so_far_and_refuses_rerun(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    d.on_evaluate = _boom_on_copy(BudgetExceeded("per_round cap hit: x"))
+    go(d, repo, tmp_path, rounds=3)
+    rec = finish_loop(tmp_path / "runs")
+    assert rec["round"] == 0 and load_frozen_state(tmp_path / "runs").round == 0
+    with pytest.raises(LoopAlreadyFrozen):
+        finish_loop(tmp_path / "runs")
+    with pytest.raises(LoopAlreadyFrozen):
+        go(FakeDeps(tmp_path), repo, tmp_path)
+
+
+def test_finish_requires_confirm_live(monkeypatch):
+    called = []
+    monkeypatch.setattr(cli, "finish_loop", lambda runs_dir: called.append(runs_dir) or {"round": 0})
+    assert cli.main(["--finish"]) == 2 and called == []
+    assert cli.main(["--finish", "--confirm-live"]) == 0 and called == [cli.RUNS_DIR]
+
+
+def test_per_run_cap_trip_message_names_scope(tmp_path, repo):
+    d = FakeDeps(tmp_path)
+    d.on_evaluate = _boom_on_copy(BudgetExceeded("per_run cap hit: spent 1.0 of 1.0 USD"))
+    msg = cli.stop_message(go(d, repo, tmp_path))
+    assert "per_run" in msg and "--finish" in msg and "raise" in msg
+
+
+# ---- folded-in ----
+
+def test_live_run_uses_full_dev_list(tmp_path, repo):
+    d = FakeDeps(tmp_path, replies=[RuntimeError("stop here")])
+    with pytest.raises(RuntimeError):
+        run_loop(d, dry_run=False, rounds=1, approver=ScriptedApprover([]), runs_dir=tmp_path / "runs",
+                 repo_root=repo)
+    assert json.loads((tmp_path / "runs/protocol.json").read_text())["topics"] == SPLIT.dev
+    with pytest.raises(TopicNotAllowed):  # a live run cannot take a dev subset
+        run_loop(d, dry_run=False, topics=DEV1, approver=ScriptedApprover([]), runs_dir=tmp_path / "x",
+                 repo_root=repo)
+
+
+def test_human_answer_stored_before_logging_and_not_asked_twice_after_crash(tmp_path, repo, monkeypatch):
+    real = orchestrate.log_decision
+    monkeypatch.setattr(orchestrate, "log_decision", _raise(RuntimeError("crash in log")))
+    with pytest.raises(RuntimeError):
+        go(FakeDeps(tmp_path), repo, tmp_path, approver=ScriptedApprover(["veto"]))
+    assert [r["answer"] for r in read_rounds(tmp_path / "runs") if r["step"] == "human"] == ["veto"]
+    monkeypatch.setattr(orchestrate, "log_decision", real)
+    approver = ScriptedApprover([])  # would raise if asked
+    go(FakeDeps(tmp_path), repo, tmp_path, approver=approver)
+    assert approver.asked == [] and done_rows(tmp_path)[0]["outcome"] == "vetoed"
+    assert len((tmp_path / "runs/vetoes.jsonl").read_text().splitlines()) == 1
+
+
+def test_total_cap_holds_across_resume(tmp_path, repo):
+    d1 = FakeDeps(tmp_path, replies=[reply(NEW_DIFF), RuntimeError("crash")], metrics={None: BASE})
+    with pytest.raises(RuntimeError):
+        go(d1, repo, tmp_path, rounds=2)
+    spent = json.loads((tmp_path / "runs/spend.json").read_text())["total_usd"]
+    assert spent == pytest.approx(d1.spend.total) and spent > 0
+    d2 = FakeDeps(tmp_path, metrics={None: BASE}, budgets=Budgets(per_run_usd=spent / 2, per_round_usd=spent / 2,
+                                                                  total_usd=spent / 2))
+    res = go(d2, repo, tmp_path, rounds=2)
+    assert res.stop_scope == "total" and d2.spend.total >= spent and d2.transport.calls == []
+
+
+def test_copy_changed_refuses_symlink_source(tmp_path, repo):
+    copy = tmp_path / "cp"
+    (copy / "navigator/loop/overrides").mkdir(parents=True)
+    (tmp_path / "secret.txt").write_text("outside\n")
+    (copy / OVR).symlink_to(tmp_path / "secret.txt")
+    with pytest.raises(allowlist.DisallowedChange, match="symlink"):
+        orchestrate._copy_changed([copy / OVR], copy, repo)
+    assert not (repo / OVR).exists()
+
+
+def test_copy_changed_rechecks_yaml_bounds(tmp_path, repo):
+    copy = tmp_path / "cp"
+    (copy / "navigator/config").mkdir(parents=True)
+    text = (repo / "navigator/config/C.yaml").read_text()
+    (copy / "navigator/config/C.yaml").write_text(text.replace("quality_threshold: 4.0", "quality_threshold: 9.5"))
+    with pytest.raises(allowlist.DisallowedChange, match="bounds"):
+        orchestrate._copy_changed([copy / "navigator/config/C.yaml"], copy, repo)
+    assert (repo / "navigator/config/C.yaml").read_text() == text

@@ -153,6 +153,8 @@ class FrozenState:
 def load_frozen_state(runs_dir: Path) -> FrozenState:
     """For Task 17: the frozen round's snapshot, verified against the stored sha256 (FrozenStateMismatch)."""
     rec = json.loads((Path(runs_dir) / "frozen_round.json").read_text())
+    if select_frozen_round(load_states(runs_dir)) != rec["round"]:  # a hand edit to another valid state (M-8)
+        raise FrozenStateMismatch("frozen_round.json does not name the round the selection rule picks")
     d = _state_dir(runs_dir, rec["round"])
     st = json.loads((d / "state.json").read_text())
     sha = state_hash(d / "overrides", d / "C.yaml")
