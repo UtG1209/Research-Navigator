@@ -610,3 +610,73 @@ def test_real_protocol_hashes_the_inputs(real):
         assert len(p1[k]) == 64, k
     (_snapshot.DEV_SEED / "more.jsonl").write_text("{}\n")
     assert deps.protocol()["lessons_sha256"] != p1["lessons_sha256"]
+
+
+# ---------------- CLI ----------------
+
+@pytest.mark.parametrize("argv", [
+    ["--total-cap", "10"],  # no --confirm-live
+    ["--confirm-live"],  # no cap
+    ["--confirm-live", "--total-cap", "inf"],
+    ["--confirm-live", "--total-cap", "0"],
+    ["--confirm-live", "--total-cap", "10", "--per-run-cap", "nan"],
+    ["--confirm-live", "--total-cap", "10", "--per-run-cap", "20"],  # per_run > total
+])
+def test_cli_requires_confirm_live_and_caps(argv, monkeypatch, capsys):
+    from navigator import experiment_cli as cli
+    built = []
+    monkeypatch.setattr(cli, "_make_deps", lambda cfg, runs_dir: built.append(cfg))
+    assert cli.main(argv) == 2
+    assert built == [] and "refusing" in capsys.readouterr().err
+
+
+def test_cli_budget_stop_exit_3_names_scope_and_caps_override(tmp_path, monkeypatch, capsys):
+    from navigator import experiment_cli as cli
+    seen = {}
+
+    class D:
+        spend = SpendTracker(CFG.budgets)
+
+    def fake_make(cfg, runs_dir):
+        seen["budgets"], seen["runs_dir"] = cfg.budgets, runs_dir
+        return D()
+
+    def fake_run(deps, *, runs_dir, seeds, break_lock):
+        seen["seeds"], seen["break_lock"] = seeds, break_lock
+        return ex.ExperimentResult(out=runs_dir / "test_eval", stop_reason="budget", stop_scope="per_run")
+    monkeypatch.setattr(cli, "_make_deps", fake_make)
+    monkeypatch.setattr(cli, "run_test_experiment", fake_run)
+    rc = cli.main(["--confirm-live", "--total-cap", "40", "--per-run-cap", "2", "--runs-dir", str(tmp_path),
+                   "--break-lock"])
+    err = capsys.readouterr().err
+    assert rc == 3 and "per_run" in err and "--per-run-cap" in err and "resumable" in err
+    assert seen["budgets"] == Budgets(per_run_usd=2, per_round_usd=30, total_usd=40)
+    assert seen["seeds"] == CFG.seeds and seen["break_lock"] is True and seen["runs_dir"] == tmp_path
+
+
+def test_cli_done_exit_0_prints_no_scores(tmp_path, monkeypatch, capsys):
+    from navigator import experiment_cli as cli
+
+    class D:
+        spend = SpendTracker(CFG.budgets)
+    done = {"counts": {"gap_units": 120}, "excluded_topics": ["ML09"], "protocol_hash": "abc"}
+    monkeypatch.setattr(cli, "_make_deps", lambda cfg, runs_dir: D())
+    monkeypatch.setattr(cli, "run_test_experiment",
+                        lambda deps, **kw: ex.ExperimentResult(out=tmp_path, done=done, units_run=3))
+    assert cli.main(["--confirm-live", "--total-cap", "40", "--runs-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "ML09" in out and "mean_match" not in out
+
+
+def test_cli_refuses_a_second_run(tmp_path, monkeypatch, capsys):
+    from navigator import experiment_cli as cli
+
+    class D:
+        spend = SpendTracker(CFG.budgets)
+
+    def again(deps, **kw):
+        raise ex.TestEvalAlreadyRun("DONE.json exists")
+    monkeypatch.setattr(cli, "_make_deps", lambda cfg, runs_dir: D())
+    monkeypatch.setattr(cli, "run_test_experiment", again)
+    assert cli.main(["--confirm-live", "--total-cap", "40", "--runs-dir", str(tmp_path)]) == 2
+    assert "never rerun" in capsys.readouterr().err

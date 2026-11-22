@@ -119,3 +119,9 @@ Entry format:
 - Cause: improver_view (Task 13) prints missed key ids, whose DOI prefix (10.NNNN) and arXiv ids (2101.00001) are decimals; the defence-in-depth re-check in _check_view (Task 15) stripped only the "cost USD" decimal. Unit tests of each task never put a missed key into the view they passed to propose_change.
 - Fix: _check_view skips a line only if it is exactly "  - <doi:/arxiv: id>" (the same id regex improver_view validates with); any other text on the line is still checked. Test test_view_with_missed_doi_and_arxiv_keys_is_accepted.
 - Prevent: test the producer and the consumer of a leak-checked text together (the orchestrator tests now do).
+
+## E-T17a. Production names starting with test_/Test get collected by pytest
+- Symptom: none hit, avoided by design: navigator.experiment defines `test_topics()` and `TestEvalAlreadyRun`, and the brief mandates those names. Imported by name into a test module, pytest would collect and call the function and try to collect the class.
+- Cause: pytest collects any `test_*` function and `Test*` class in a test module's namespace, imported or not.
+- Fix: both carry `__test__ = False`, and tests/test_experiment.py imports the module (`import navigator.experiment as ex`), never the names. Also hit the E-T1 hook rewrite once (retried the exact rewritten command).
+- Prevent: never `from module import test_x` in tests; mark production test_* names with `__test__ = False`.

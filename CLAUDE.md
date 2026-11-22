@@ -63,6 +63,7 @@ Filled in as tasks land. Planned:
 - Install: `uv sync`
 - Tests: `uv run pytest -v`
 - One test: `uv run pytest tests/test_x.py::test_name -v`
+- Test-topic experiment (once, after the loop is frozen): `uv run python -m navigator.experiment_cli --confirm-live --total-cap <usd>`
 
 Secrets (`GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`) live in `.env`, which is git-ignored. Never commit them.
 
