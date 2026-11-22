@@ -1,0 +1,384 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/S0DAFJazjVYO8yKsTyOFV92d3ug</id>
+  <title>arXiv Query: search_query=(abs:"mixture-of-experts" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=12</title>
+  <updated>2026-11-22T10:22:51Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22mixture-of-experts%22+AND+cat:cs.LG)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=12&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>12</opensearch:itemsPerPage>
+  <opensearch:totalResults>975</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2604.20551v1</id>
+    <title>On Bayesian Softmax-Gated Mixture-of-Experts Models</title>
+    <updated>2026-04-22T13:37:00Z</updated>
+    <link href="https://arxiv.org/abs/2604.20551v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2604.20551v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Mixture-of-experts models provide a flexible framework for learning complex probabilistic input-output relationships by combining multiple expert models through an input-dependent gating mechanism. These models have become increasingly prominent in modern machine learning, yet their theoretical properties in the Bayesian framework remain largely unexplored. In this paper, we study Bayesian mixture-of-experts models, focusing on the ubiquitous softmax-based gating mechanism. Specifically, we investigate the asymptotic behavior of the posterior distribution for three fundamental statistical tasks: density estimation, parameter estimation, and model selection. First, we establish posterior contraction rates for density estimation, both in the regimes with a fixed, known number of experts and with a random learnable number of experts. We then analyze parameter estimation and derive convergence guarantees based on tailored Voronoi-type losses, which account for the complex identifiability structure of mixture-of-experts models. Finally, we propose and analyze two complementary strategies for selecting the number of experts. Taken together, these results provide one of the first systematic theoretical analyses of Bayesian mixture-of-experts models with softmax gating, and yield several theory-grounded insights for practical model design.</summary>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-22T13:37:00Z</published>
+    <arxiv:primary_category term="stat.ML"/>
+    <author>
+      <name>Nicola Bariletto</name>
+    </author>
+    <author>
+      <name>Huy Nguyen</name>
+    </author>
+    <author>
+      <name>Nhat Ho</name>
+    </author>
+    <author>
+      <name>Alessandro Rinaldo</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2511.09567v2</id>
+    <title>Let the Experts Speak: Improving Survival Prediction &amp; Calibration via Mixture-of-Experts Heads</title>
+    <updated>2025-11-23T00:09:06Z</updated>
+    <link href="https://arxiv.org/abs/2511.09567v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2511.09567v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Deep mixture-of-experts models have attracted a lot of attention for survival analysis problems, particularly for their ability to cluster similar patients together. In practice, grouping often comes at the expense of key metrics such as calibration error and predictive accuracy. This is due to the restrictive inductive bias that mixture-of-experts imposes, that predictions for individual patients must look like predictions for the group they're assigned to. Might we be able to discover patient group structure, where it exists, while improving calibration and predictive accuracy? In this work, we introduce several discrete-time deep mixture-of-experts (MoE)-based architectures for survival analysis problems, one of which achieves all desiderata: clustering, calibration, and predictive accuracy. We show that a key differentiator between this array of MoEs is how expressive their experts are. We find that more expressive experts that tailor predictions per patient outperform experts that rely on fixed group prototypes.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-11-11T03:37:55Z</published>
+    <arxiv:comment>Accepted as a proceedings paper at the 2025 Machine Learning for Health Symposium and as a workshop paper at the Learning from Time Series for Health workshop at NeurIPS 2025</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Todd Morrill</name>
+    </author>
+    <author>
+      <name>Aahlad Puli</name>
+    </author>
+    <author>
+      <name>Murad Megjhani</name>
+    </author>
+    <author>
+      <name>Soojin Park</name>
+    </author>
+    <author>
+      <name>Richard Zemel</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.00162v1</id>
+    <title>FRAME: Learning the Adaptation Domain with a Mixture of Fractional-Fourier Experts</title>
+    <updated>2026-06-30T20:39:55Z</updated>
+    <link href="https://arxiv.org/abs/2607.00162v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.00162v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Parameter-efficient fine-tuning (PEFT) reparameterizes weight updates in a fixed basis: low-rank adapters operate in the spatial domain, while a recent line of spectral methods operates in a fixed Fourier domain. We argue that the choice of domain is itself a design degree of freedom that should be learned, and that no single basis is optimal across tasks, layers, or tokens. We introduce Fractional-Fourier Mixture of Experts, a mixture-of-experts adapter in which every expert carries a learnable fractional-Fourier order that continuously interpolates between the spatial domain (recovering vanilla LoRA) and the Fourier domain (recovering a spectral adapter). Routing tokens through experts that occupy different points on this spatial-spectral continuum lets the model place each low-rank update in the domain where it is most compact, and -- because fractional-Fourier operators of different orders are mutually incoherent -- makes the experts naturally decorrelated, which reduces interference and improves multi-task composition. The order is a single scalar per expert, trained with a separate optimizer, and the transform is computed with an $\mathcal{O}(d\log d)$ chirp--FFT surrogate, so Fractional-Fourier Mixture of Experts adds negligible cost over standard MoE-LoRA. Across commonsense, mathematical, code, and knowledge benchmarks on LLaMA-3.1-8B and Qwen2.5-7B, Fractional-Fourier Mixture of Experts improves over strong MoE-LoRA and spectral baselines -- including FlyLoRA, FourierMoE, and HMoRA -- while keeping the active-parameter budget small, and analysis shows that the learned orders specialize by task and layer in interpretable ways.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-30T20:39:55Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Tom Saliencro</name>
+    </author>
+    <author>
+      <name>Maya Lindqvist</name>
+    </author>
+    <author>
+      <name>Rohan Desai</name>
+    </author>
+    <author>
+      <name>Priya Nair</name>
+    </author>
+    <author>
+      <name>Daniel Whitmore</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.04058v1</id>
+    <title>MP-ISMoE: Mixed-Precision Interactive Side Mixture-of-Experts for Efficient Transfer Learning</title>
+    <updated>2026-04-10T08:00:28Z</updated>
+    <link href="https://arxiv.org/abs/2605.04058v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.04058v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Parameter-efficient transfer learning (PETL) has emerged as a pivotal paradigm for adapting pre-trained foundation models to downstream tasks, significantly reducing trainable parameters yet suffering from substantial memory overhead caused by gradient backpropagation during fine-tuning. While memory-efficient transfer learning (METL) circumvents this challenge by bypassing backbone gradient computation via lightweight small side networks, its stringent memory constraint severely limits learning capacity of side networks, thereby significantly compromising performance. To address these limitations, we propose a novel Mixed-Precision Interactive Side Mixture-of-Experts framework (MP-ISMoE). Specifically, we first propose a Gaussian Noise Perturbed Iterative Quantization (GNP-IQ) scheme to quantize weights into lower-bits while effectively decreasing quantization errors. By leveraging memory conserved from GNP-IQ, we subsequently employ Interactive Side Mixture-of-Experts (ISMoE) to scaling up side networks without sacrificing overall memory efficiency. Different from conventional mixture-of-experts, ISMoE learns to select optimal experts by interacting with salient features from frozen backbones, thus suppressing knowledge forgetting and boosting performance. Extensive experiments across diverse vision-language and language-only tasks demonstrate that MP-ISMoE remarkably promotes accuracy compared to state-of-the-art METL approaches, while maintaining comparable parameter and memory efficiency.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-10T08:00:28Z</published>
+    <arxiv:comment>AAAI2026 Accepted</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yutong Zhang</name>
+    </author>
+    <author>
+      <name>Zimeng Wu</name>
+    </author>
+    <author>
+      <name>Shangcai Liao</name>
+    </author>
+    <author>
+      <name>Shujiang Wu</name>
+    </author>
+    <author>
+      <name>Jiaxin Chen</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.09043v1</id>
+    <title>Horseshoe Mixtures-of-Experts (HS-MoE)</title>
+    <updated>2026-01-14T00:18:54Z</updated>
+    <link href="https://arxiv.org/abs/2601.09043v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.09043v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Horseshoe mixtures-of-experts (HS-MoE) models provide a Bayesian framework for sparse expert selection in mixture-of-experts architectures. We combine the horseshoe prior's adaptive global-local shrinkage with input-dependent gating, yielding data-adaptive sparsity in expert usage. Our primary methodological contribution is a particle learning algorithm for sequential inference, in which the filter is propagated forward in time while tracking only sufficient statistics. We also discuss how HS-MoE relates to modern mixture-of-experts layers in large language models, which are deployed under extreme sparsity constraints (e.g., activating a small number of experts per token out of a large pool).</summary>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-14T00:18:54Z</published>
+    <arxiv:primary_category term="stat.ML"/>
+    <author>
+      <name>Nick Polson</name>
+    </author>
+    <author>
+      <name>Vadim Sokolov</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2603.28115v1</id>
+    <title>Graph Vector Field: A Unified Framework for Multimodal Health Risk Assessment from Heterogeneous Wearable and Environmental Data Streams</title>
+    <updated>2026-03-30T07:26:44Z</updated>
+    <link href="https://arxiv.org/abs/2603.28115v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2603.28115v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Digital health research has advanced dynamic graph-based disease models, topological learning on simplicial complexes, and multimodal mixture-of-experts architectures, but these strands remain largely disconnected. We propose Graph Vector Field (GVF), a framework that models health risk as a vector-valued field on time-varying simplicial complexes, coupling discrete differential-geometric operators with modality-structured mixture-of-experts. Risk is represented as a vector-valued cochain whose evolution is parameterised with Hodge Laplacians and discrete exterior calculus operators, yielding a Helmholtz-Hodge decomposition into potential-driven (exact), circulation-like (coexact), and topologically constrained (harmonic) components linked to interpretable propagation, cyclic, and persistent risk mechanisms. Multimodal inputs from wearable sensors, behavioural/environmental context, and clinical/genomic data are incorporated through a bundle-structured mixture-of-experts in which modality-specific latent spaces are attached as fibres to the base complex. This separates modality-specific from shared contributions and offers a principled route toward modality-level identifiability. GVF integrates geometric dynamical systems, higher-order topology (enforced indirectly via geometric regularisation and Hodge decomposition), and structured multimodal fusion into a single framework for interpretable, modality-resolved risk modelling. This paper develops the mathematical foundations, architectural design, and formal guarantees; empirical validation is the subject of ongoing work.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-03-30T07:26:44Z</published>
+    <arxiv:comment>25 pages, 6 appendices. Theoretical framework; no empirical experiments</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Silvano Coletti</name>
+    </author>
+    <author>
+      <name>Francesca Fallucchi</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.06356v1</id>
+    <title>Monkey Jump : MoE-Style PEFT for Efficient Multi-Task Learning</title>
+    <updated>2026-01-09T23:42:08Z</updated>
+    <link href="https://arxiv.org/abs/2601.06356v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.06356v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Mixture-of-experts variants of parameter-efficient fine-tuning enable per-token specialization, but they introduce additional trainable routers and expert parameters, increasing memory usage and training cost. This undermines the core goal of parameter-efficient fine-tuning. We propose Monkey Jump, a method that brings mixture-of-experts-style specialization to parameter-efficient fine-tuning without introducing extra trainable parameters for experts or routers. Instead of adding new adapters as experts, Monkey Jump treats the adapters already present in each Transformer block (such as query, key, value, up, and down projections) as implicit experts and routes tokens among them. Routing is performed using k-means clustering with exponentially moving averaged cluster centers, requiring no gradients and no learned parameters. We theoretically show that token-wise routing increases expressivity and can outperform shared adapters by avoiding cancellation effects. Across multi-task experiments covering 14 text, 14 image, and 19 video benchmarks, Monkey Jump achieves competitive performance with mixture-of-experts-based parameter-efficient fine-tuning methods while using 7 to 29 times fewer trainable parameters, up to 48 percent lower memory consumption, and 1.5 to 2 times faster training. Monkey Jump is architecture-agnostic and can be applied to any adapter-based parameter-efficient fine-tuning method.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-09T23:42:08Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Nusrat Jahan Prottasha</name>
+    </author>
+    <author>
+      <name>Md Kowsher</name>
+    </author>
+    <author>
+      <name>Chun-Nam Yu</name>
+    </author>
+    <author>
+      <name>Chen Chen</name>
+    </author>
+    <author>
+      <name>Ozlem Garibay</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2512.17073v1</id>
+    <title>Bandwidth-Efficient Adaptive Mixture-of-Experts via Low-Rank Compensation</title>
+    <updated>2025-12-18T21:15:54Z</updated>
+    <link href="https://arxiv.org/abs/2512.17073v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2512.17073v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Mixture-of-Experts (MoE) models scale capacity via sparse activation but stress memory and bandwidth. Offloading alleviates GPU memory by fetching experts on demand, yet token-level routing causes irregular transfers that make inference I/O-bound. Static uniform quantization reduces traffic but degrades accuracy under aggressive compression by ignoring expert heterogeneity. We present Bandwidth-Efficient Adaptive Mixture-of-Experts via Low-Rank Compensation, which performs router-guided precision restoration using precomputed low-rank compensators. At inference time, our method transfers compact low-rank factors with Top-n (n&lt;k) experts per token and applies compensation to them, keeping others low-bit. Integrated with offloading on GPU and GPU-NDP systems, our method delivers a superior bandwidth-accuracy trade-off and improved throughput.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-12-18T21:15:54Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Zhenyu Liu</name>
+    </author>
+    <author>
+      <name>Yunzhen Liu</name>
+    </author>
+    <author>
+      <name>Zehao Fan</name>
+    </author>
+    <author>
+      <name>Garrett Gagnon</name>
+    </author>
+    <author>
+      <name>Yayue Hou</name>
+    </author>
+    <author>
+      <name>Nan Wu</name>
+    </author>
+    <author>
+      <name>Yangwook Kang</name>
+    </author>
+    <author>
+      <name>Liu Liu</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.12255v1</id>
+    <title>Understanding Structured Health Data through Interaction-Aware Mixture-of-Experts</title>
+    <updated>2026-07-14T01:45:56Z</updated>
+    <link href="https://arxiv.org/abs/2607.12255v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.12255v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We study interaction-aware mixture-of-experts for post-stroke rigidity prediction using multi-level views of structured health records. Despite minimal performance gains, routing attribution reveals systematic importance differences across views, underscoring view construction as key to interpretability.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-14T01:45:56Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Ji Hwan Park</name>
+    </author>
+    <author>
+      <name>Ying Ding</name>
+    </author>
+    <author>
+      <name>Tianjin Guo</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.08032v1</id>
+    <title>Variational Proximal Policy Optimization</title>
+    <updated>2026-06-06T07:50:50Z</updated>
+    <link href="https://arxiv.org/abs/2606.08032v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.08032v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Reinforcement Learning from Human Feedback via Proximal Policy Optimization often suffers from policy mode collapse, brittle exploration loops, and distribution drift. This paper introduces Variational Proximal Policy Optimization (\(\textsc{VP}_2\textsc{O}\)), a particle-based variational inference framework that maps policy optimization to Stein Variational Gradient Descent within a Mixture-of-Experts architecture. By leveraging functional kernels over localized expert prototypes alongside an expert orthogonalization loss, \(\textsc{VP}_2\textsc{O}\) introduces a geometry-based proximal-control mechanism that can reduce reliance on fixed clipping or KL schedules. Our results on a 33B/4B sparse Mixture-of-Experts model show several improvements across complex reasoning benchmarks, establishing a \(+\mathbf{179}\) ELO gain on Codeforces and a \(\mathbf{32\%}\) reduction in token count on AIME mathematical reasoning tasks.</summary>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-06T07:50:50Z</published>
+    <arxiv:primary_category term="stat.ML"/>
+    <author>
+      <name>Ousmane Amadou Dia</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.17004v1</id>
+    <title>Arcee Trinity Large Technical Report</title>
+    <updated>2026-02-19T01:58:50Z</updated>
+    <link href="https://arxiv.org/abs/2602.17004v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.17004v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We present the technical report for Arcee Trinity Large, a sparse Mixture-of-Experts model with 400B total parameters and 13B activated per token. Additionally, we report on Trinity Nano and Trinity Mini, with Trinity Nano having 6B total parameters with 1B activated per token, Trinity Mini having 26B total parameters with 3B activated per token. The models' modern architecture includes interleaved local and global attention, gated attention, depth-scaled sandwich norm, and sigmoid routing for Mixture-of-Experts. For Trinity Large, we also introduce a new MoE load balancing strategy titled Soft-clamped Momentum Expert Bias Updates (SMEBU). We train the models using the Muon optimizer. All three models completed training with zero loss spikes. Trinity Nano and Trinity Mini were pre-trained on 10 trillion tokens, and Trinity Large was pre-trained on 17 trillion tokens. The model checkpoints are available at https://huggingface.co/arcee-ai.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-19T01:58:50Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Varun Singh</name>
+    </author>
+    <author>
+      <name>Lucas Krauss</name>
+    </author>
+    <author>
+      <name>Sami Jaghouar</name>
+    </author>
+    <author>
+      <name>Matej Sirovatka</name>
+    </author>
+    <author>
+      <name>Charles Goddard</name>
+    </author>
+    <author>
+      <name>Fares Obied</name>
+    </author>
+    <author>
+      <name>Jack Min Ong</name>
+    </author>
+    <author>
+      <name>Jannik Straube</name>
+    </author>
+    <author>
+      <name> Fern</name>
+    </author>
+    <author>
+      <name>Aria Harley</name>
+    </author>
+    <author>
+      <name>Conner Stewart</name>
+    </author>
+    <author>
+      <name>Colin Kealty</name>
+    </author>
+    <author>
+      <name>Maziyar Panahi</name>
+    </author>
+    <author>
+      <name>Simon Kirsten</name>
+    </author>
+    <author>
+      <name>Anushka Deshpande</name>
+    </author>
+    <author>
+      <name>Anneketh Vij</name>
+    </author>
+    <author>
+      <name>Arthur Bresnu</name>
+    </author>
+    <author>
+      <name>Pranav Veldurthi</name>
+    </author>
+    <author>
+      <name>Raghav Ravishankar</name>
+    </author>
+    <author>
+      <name>Hardik Bishnoi</name>
+    </author>
+    <author>
+      <name>DatologyAI Team</name>
+    </author>
+    <author>
+      <name>Arcee AI Team</name>
+    </author>
+    <author>
+      <name>Prime Intellect Team</name>
+    </author>
+    <author>
+      <name>Mark McQuade</name>
+    </author>
+    <author>
+      <name>Johannes Hagemann</name>
+    </author>
+    <author>
+      <name>Lucas Atkins</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.02663v1</id>
+    <title>AdaWeather: Adaptively Mixing Probabilistic Weather Forecasts with Logarithmic Regret</title>
+    <updated>2026-06-01T09:46:26Z</updated>
+    <link href="https://arxiv.org/abs/2606.02663v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.02663v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Recent advances in machine learning have produced probabilistic weather forecasting models comparable to state-of-the-art numerical weather predictors. But no model consistently dominates spatio-temporally, and relative performance is highly context-dependent. This motivates adaptive methods for combining multiple forecasts to obtain improvements and robustness. While combined forecasts have been proposed in the literature, these are achieved either through supervised learning or through prediction with expert advice methods. We introduce AdaWeather, an adaptive framework that combines many probabilistic forecasts using both machine learning as well as mixture of experts to arrive at a unified improved probabilistic forecast. While traditional expert methods develop the regret bounds with respect to the best single expert in hindsight, we extend the algorithm and analysis to show our method has logarithmic regret compared to the best static mixture of experts in hindsight. Empirically, we focus on forecasting temperature, and observe improvements over existing methods.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-01T09:46:26Z</published>
+    <arxiv:comment>36 pages, 16 figures. Submitted to arXiv. Forecast aggregation for probabilistic weather prediction using offline supervised learning and online prediction with expert advice. Includes theoretical regret guarantees and empirical evaluation on temperature forecasting. Submitted to NeurIPS 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Saptarishi Dhanuka</name>
+      <arxiv:affiliation>Ashoka University</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Sarvesh Iyer</name>
+      <arxiv:affiliation>Ashoka University</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Manmeet Singh</name>
+      <arxiv:affiliation>Western Kentucky University</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Mihir More</name>
+      <arxiv:affiliation>Ashoka University</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Rushil Gupta</name>
+      <arxiv:affiliation>Ashoka University</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Dhruman Gupta</name>
+      <arxiv:affiliation>Ashoka University</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Parthasarathi Mukhopadhyay</name>
+      <arxiv:affiliation>Ashoka University</arxiv:affiliation>
+    </author>
+    <author>
+      <name>Sandeep Juneja</name>
+      <arxiv:affiliation>Ashoka University</arxiv:affiliation>
+    </author>
+  </entry>
+</feed>

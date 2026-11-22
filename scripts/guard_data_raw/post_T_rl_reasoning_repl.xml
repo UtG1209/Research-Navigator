@@ -1,0 +1,356 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/v20Pxcs/EkVMPonUkYKJ+gKlcxE</id>
+  <title>arXiv Query: search_query=(abs:"reinforcement learning" AND abs:"reasoning" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=12</title>
+  <updated>2026-11-22T10:22:48Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22reinforcement+learning%22+AND+(abs:%22reasoning%22+AND+cat:cs.LG))+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=12&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>12</opensearch:itemsPerPage>
+  <opensearch:totalResults>1492</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2606.13125v1</id>
+    <title>Select and Improve: Understanding the Mechanics of Post-Training for Reasoning</title>
+    <updated>2026-06-11T09:51:35Z</updated>
+    <link href="https://arxiv.org/abs/2606.13125v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.13125v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Reinforcement learning has rapidly emerged as a key component in the training of reasoning and coding models, yet it remains poorly understood from a mechanistic perspective. We study how and through what underlying processes capabilities are acquired or enhanced via reinforcement learning post-training. Our analysis, based on controlled math reasoning experiments with Qwen-2.5-1.5B, reveals two core mechanisms: strategy selection and strategy improvement. Our results highlight the role of SFT data and reinforcement learning data in activating these mechanisms, in particular showing how supervising the model on diverse reasoning strategies can enable strategy selection and how increasing difficulty in reinforcement learning data can enable strategy improvement. Taken together, our results provide mechanistic insight into RL training and suggest practical interventions to continue scaling reasoning capabilities.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-11T09:51:35Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Akshay Krishnamurthy</name>
+    </author>
+    <author>
+      <name>Audrey Huang</name>
+    </author>
+    <author>
+      <name>Nived Rajaraman</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.05226v2</id>
+    <title>Internalizing Outcome Supervision into Process Supervision: A New Paradigm for Reinforcement Learning for Reasoning</title>
+    <updated>2026-05-23T13:20:07Z</updated>
+    <link href="https://arxiv.org/abs/2605.05226v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.05226v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The central challenge of reinforcement learning for reasoning lies not only in the sparsity of outcome-level supervision, but more fundamentally in how to transform feedback provided only at the end of a sequence into fine-grained learning signals that can guide intermediate reasoning steps. Existing approaches either rely on outcome-level rewards for sequence-level optimization, which makes precise credit assignment difficult, or depend on externally constructed process supervision, which is costly and difficult to scale sustainably. To address this, we propose a new perspective: reinforcement learning for reasoning can be understood as the problem of internalizing outcome supervision into process supervision. From this perspective, we introduce a supervision-internalization method for reinforcement learning for reasoning, enabling the model to automatically extract process-level learning signals through identifying, correcting, and reusing failed reasoning trajectories, thereby achieving finer-grained policy optimization under outcome-only supervision. We further abstract this idea into a new training paradigm, in which the model continually generates and refines its own internal process supervision during reinforcement learning, opening a new path for fine-grained credit assignment in reinforcement learning for reasoning that differs from externally provided process supervision.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-19T10:33:19Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Fei Ding</name>
+    </author>
+    <author>
+      <name>Yongkang Zhang</name>
+    </author>
+    <author>
+      <name>Runhao Liu</name>
+    </author>
+    <author>
+      <name>Yuhao Liao</name>
+    </author>
+    <author>
+      <name>Zijian Zeng</name>
+    </author>
+    <author>
+      <name>Sibo wang</name>
+    </author>
+    <author>
+      <name>Huiming Yang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.01327v2</id>
+    <title>Segment-Aligned Policy Optimization for Multi-Modal Reasoning</title>
+    <updated>2026-05-07T08:09:44Z</updated>
+    <link href="https://arxiv.org/abs/2605.01327v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.01327v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Existing reinforcement learning approaches for Large Language Models typically perform policy optimization at the granularity of individual tokens or entire response sequences. However, such formulations often misalign with the natural step-wise structure of reasoning processes, leading to suboptimal credit assignment and unstable training in multi-modal reasoning tasks. To bridge this gap, we propose Segment-Aligned Policy Optimization (SAPO), a novel reinforcement learning paradigm that treats coherent reasoning steps, rather than tokens or full sequences as fundamental units of policy update. SAPO introduces a step-wise Markov decision process abstraction over reasoning segments, accompanied by segment-level value estimation, advantage computation, and importance sampling mechanisms that are semantically aligned with reasoning boundaries. Experiments on representative reasoning benchmarks demonstrate that SAPO consistently outperforms token-level and sequence-level policy optimization methods, achieving significant accuracy improvements while exhibiting better training stability and value estimation consistency. Our work underscores the importance of aligning reinforcement learning updates with the intrinsic structure of reasoning, paving the way for more efficient and semantically grounded policy optimization in complex reasoning tasks. Codes and models will be released to ensure full reproducibility.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-05-02T08:47:45Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Lei Gao</name>
+    </author>
+    <author>
+      <name>Zhuoming Li</name>
+    </author>
+    <author>
+      <name>Mengxi Jia</name>
+    </author>
+    <author>
+      <name>Jiakang Yuan</name>
+    </author>
+    <author>
+      <name>Hongbo Sun</name>
+    </author>
+    <author>
+      <name>Hao Sun</name>
+    </author>
+    <author>
+      <name>Xuelong Li</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2609.39220v1</id>
+    <title>Learning Process Rewards via Reasoning State Propagation</title>
+    <updated>2026-09-30T07:59:03Z</updated>
+    <link href="https://arxiv.org/abs/2609.39220v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2609.39220v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Process reward models (PRMs) have demonstrated notable effectiveness in test-time scaling and reinforcement learning by providing fine-grained signals for evaluating intermediate reasoning states, but their training relies heavily on costly process annotations. A natural way to alleviate this dependence is to complement limited process supervision with scalable outcome supervision. However, existing PRMs often model reasoning prefixes independently, providing no explicit mechanism for effectively using final outcome to guide the learning of intermediate reasoning states. We introduce Reasoning State Propagation (RSP), which represents each reasoning prefix with a binary validity state and models transitions between successive states across the reasoning trajectory. Specifically, RSP predicts a break probability that a valid state becomes invalid and a repair probability that an invalid state returns to valid. By propagating these transitions, RSP connects intermediate states to the final state, allowing process annotations to supervise intermediate states while outcome labels supervise the final state and can provide learning signals to preceding steps. Across reasoning search, response selection, and reinforcement learning, RSP consistently outperforms representative PRM baselines, with average improvements over Qwen2.5-Math-PRM of 5.6% in beam search and 2.1% in reinforcement learning.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-09-30T07:59:03Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Kai Gan</name>
+    </author>
+    <author>
+      <name>Zi-Hao Zhou</name>
+    </author>
+    <author>
+      <name>Bo Ye</name>
+    </author>
+    <author>
+      <name>Jian Zhao</name>
+    </author>
+    <author>
+      <name>Min-Ling Zhang</name>
+    </author>
+    <author>
+      <name>Tong Wei</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2609.35699v1</id>
+    <title>Distillation Defenses Easily Break After Reinforcement Learning</title>
+    <updated>2026-09-28T17:40:32Z</updated>
+    <link href="https://arxiv.org/abs/2609.35699v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2609.35699v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Distillation attacks copy the reasoning capabilities of closed-source large language models, allowing bad actors to replicate state-of-the-art performance at low cost. Attackers systematically collect a large volume of frontier model reasoning traces and then train (i.e., "distill") their own models on these traces. Existing defenses against distillation attacks are typically evaluated immediately after distillation, implicitly assuming attackers do not train their models any further. In this paper, we argue that a more realistic threat model includes further training with reinforcement learning after distillation. A misspecified threat model can give a false sense of security -- some defenses that seem effective after distillation can be broken after subsequent reinforcement learning. Practically, reinforcement learning lowers the bar for a distillation attack to be effective. We show that simple attacks can steal reasoning capabilities from existing closed-source language models using data easily obtainable from current APIs, yielding reasoning improvements equivalent to more sophisticated attacks that extract the full hidden traces. Results indicate that any distillation defense that leaks sufficient information to reconstruct approximate reasoning traces is likely ineffective. We conclude by discussing broader implications and batch-level distillation defenses which could be more effective.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-09-28T17:40:32Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Shidan Javaheri</name>
+    </author>
+    <author>
+      <name>Alexander Panfilov</name>
+    </author>
+    <author>
+      <name>Oliver Britton</name>
+    </author>
+    <author>
+      <name>Yarin Gal</name>
+    </author>
+    <author>
+      <name>Yonatan Gideoni</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.17937v1</id>
+    <title>UniRL-Zero: Reinforcement Learning on Unified Models with Joint Language Model and Diffusion Model Experts</title>
+    <updated>2025-10-20T16:02:16Z</updated>
+    <link href="https://arxiv.org/abs/2510.17937v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.17937v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We present UniRL-Zero, a unified reinforcement learning (RL) framework that boosts, multimodal language model understanding and reasoning, diffusion model multimedia generation, and their beneficial interaction capabilities within a unified model. Our work defines six scenarios for unified model reinforcement learning, providing systematic baselines for reinforcement learning of unified understanding and generation model. Our code is available at https://github.com/G-U-N/UniRL.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-20T16:02:16Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Fu-Yun Wang</name>
+    </author>
+    <author>
+      <name>Han Zhang</name>
+    </author>
+    <author>
+      <name>Michael Gharbi</name>
+    </author>
+    <author>
+      <name>Hongsheng Li</name>
+    </author>
+    <author>
+      <name>Taesung Park</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2610.14131v1</id>
+    <title>On physical implementability of reinforcement-learning-driven reasoning</title>
+    <updated>2026-10-09T12:12:39Z</updated>
+    <link href="https://arxiv.org/abs/2610.14131v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2610.14131v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In the machine learning community, the reinforcement-learning-driven reasoning process has been intensively studied since around 2025. In this article, we present a negative result on the hardware implementation of this reinforcement-learning-driven reasoning process in a physical neural network model in the presence of a reward external potential energy for a given reward. In this hardware implementation, the existence of a chain of thought in dynamics contradicts the Lyapunov stability of the system.</summary>
+    <category term="cond-mat.dis-nn" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-10-09T12:12:39Z</published>
+    <arxiv:comment>3 pages, revtex</arxiv:comment>
+    <arxiv:primary_category term="cond-mat.dis-nn"/>
+    <author>
+      <name>Eiji Konishi</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2512.18014v1</id>
+    <title>ReGal: A First Look at PPO-based Legal AI for Judgment Prediction and Summarization in India</title>
+    <updated>2025-12-19T19:13:41Z</updated>
+    <link href="https://arxiv.org/abs/2512.18014v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2512.18014v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper presents an early exploration of reinforcement learning methodologies for legal AI in the Indian context. We introduce Reinforcement Learning-based Legal Reasoning (ReGal), a framework that integrates Multi-Task Instruction Tuning with Reinforcement Learning from AI Feedback (RLAIF) using Proximal Policy Optimization (PPO). Our approach is evaluated across two critical legal tasks: (i) Court Judgment Prediction and Explanation (CJPE), and (ii) Legal Document Summarization. Although the framework underperforms on standard evaluation metrics compared to supervised and proprietary models, it provides valuable insights into the challenges of applying RL to legal texts. These challenges include reward model alignment, legal language complexity, and domain-specific adaptation. Through empirical and qualitative analysis, we demonstrate how RL can be repurposed for high-stakes, long-document tasks in law. Our findings establish a foundation for future work on optimizing legal reasoning pipelines using reinforcement learning, with broader implications for building interpretable and adaptive legal AI systems.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-12-19T19:13:41Z</published>
+    <arxiv:comment>Accepted in AILaw @ AAAI 2026 conference</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Shubham Kumar Nigam</name>
+    </author>
+    <author>
+      <name>Tanuj Tyagi</name>
+    </author>
+    <author>
+      <name>Siddharth Shukla</name>
+    </author>
+    <author>
+      <name>Aditya Kumar Guru</name>
+    </author>
+    <author>
+      <name>Balaramamahanthi Deepak Patnaik</name>
+    </author>
+    <author>
+      <name>Danush Khanna</name>
+    </author>
+    <author>
+      <name>Noel Shallum</name>
+    </author>
+    <author>
+      <name>Kripabandhu Ghosh</name>
+    </author>
+    <author>
+      <name>Arnab Bhattacharya</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.08489v1</id>
+    <title>Beyond Correctness: Learning Robust Reasoning via Transfer</title>
+    <updated>2026-02-09T10:41:44Z</updated>
+    <link href="https://arxiv.org/abs/2602.08489v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.08489v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Reinforcement Learning with Verifiable Rewards (RLVR) has recently strengthened LLM reasoning, but its focus on final answer correctness leaves a critical gap: it does not ensure the robustness of the reasoning process itself. We adopt a simple philosophical view, robust reasoning should remain useful beyond the mind that produced it, and treat reasoning as a form of meaning transfer that must survive truncation, reinterpretation, and continuation. Building on this principle, we introduce Reinforcement Learning with Transferable Reward (RLTR), which operationalizes robustness via transfer reward that tests whether a partial reasoning prefix from one model can guide a separate model to the correct answer. This encourages LLMs to produce reasoning that is stable, interpretable, and genuinely generalizable. Our approach improves sampling consistency while improving final answer accuracy, and it reaches comparable performance in substantially fewer training steps. For example, on MATH500, RLTR achieves a +3.6%p gain in Maj@64 compared to RLVR and matches RLVR's average accuracy with roughly 2.5x fewer training steps, providing both more reliable reasoning and significantly more sample efficient.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-09T10:41:44Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Hyunseok Lee</name>
+    </author>
+    <author>
+      <name>Soheil Abbasloo</name>
+    </author>
+    <author>
+      <name>Jihoon Tack</name>
+    </author>
+    <author>
+      <name>Jinwoo Shin</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.02892v1</id>
+    <title>RoiRL: Efficient, Self-Supervised Reasoning with Offline Iterative Reinforcement Learning</title>
+    <updated>2025-10-03T10:59:26Z</updated>
+    <link href="https://arxiv.org/abs/2510.02892v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.02892v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Reinforcement learning (RL) is central to improving reasoning in large language models (LLMs) but typically requires ground-truth rewards. Test-Time Reinforcement Learning (TTRL) removes this need by using majority-vote rewards, but relies on heavy online RL and incurs substantial computational cost. We propose RoiRL: Reasoning with offline iterative Reinforcement Learning, a family of lightweight offline learning alternatives that can target the same regularized optimal policies. Unlike TTRL, RoiRL eliminates the need to maintain a reference model and instead optimizes weighted log-likelihood objectives, enabling stable training with significantly lower memory and compute requirements. Experimental results show that RoiRL trains to 2.5x faster and consistently outperforms TTRL on reasoning benchmarks, establishing a scalable path to self-improving LLMs without labels.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-03T10:59:26Z</published>
+    <arxiv:comment>Accepted to the Efficient Reasoning Workshop at NeuRIPS 2025</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Aleksei Arzhantsev</name>
+    </author>
+    <author>
+      <name>Otmane Sakhi</name>
+    </author>
+    <author>
+      <name>Flavian Vasile</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.17275v1</id>
+    <title>Latent-Space Contrastive Reinforcement Learning for Stable and Efficient LLM Reasoning</title>
+    <updated>2026-01-24T03:18:22Z</updated>
+    <link href="https://arxiv.org/abs/2601.17275v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.17275v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>While Large Language Models (LLMs) demonstrate exceptional performance in surface-level text generation, their nature in handling complex multi-step reasoning tasks often remains one of ``statistical fitting'' rather than systematic logical deduction. Traditional Reinforcement Learning (RL) attempts to mitigate this by introducing a ``think-before-speak'' paradigm. However, applying RL directly in high-dimensional, discrete token spaces faces three inherent challenges: sample-inefficient rollouts, high gradient estimation variance, and the risk of catastrophic forgetting. To fundamentally address these structural bottlenecks, we propose \textbf{DeepLatent Reasoning (DLR)}, a latent-space bidirectional contrastive reinforcement learning framework. This framework shifts the trial-and-error cost from expensive token-level full sequence generation to the continuous latent manifold. Specifically, we introduce a lightweight assistant model to efficiently sample $K$ reasoning chain encodings within the latent space. These encodings are filtered via a dual reward mechanism based on correctness and formatting; only high-value latent trajectories are fed into a \textbf{frozen main model} for single-pass decoding. To maximize reasoning diversity while maintaining coherence, we design a contrastive learning objective to enable directed exploration within the latent space. Since the main model parameters remain frozen during optimization, this method mathematically eliminates catastrophic forgetting. Experiments demonstrate that under comparable GPU computational budgets, DLR achieves more stable training convergence, supports longer-horizon reasoning chains, and facilitates the sustainable accumulation of reasoning capabilities, providing a viable path toward reliable and scalable reinforcement learning for LLMs.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-24T03:18:22Z</published>
+    <arxiv:comment>12 pages,</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Lianlei Shan</name>
+    </author>
+    <author>
+      <name>Han Chen</name>
+    </author>
+    <author>
+      <name>Yixuan Wang</name>
+    </author>
+    <author>
+      <name>Zhenjie Liu</name>
+    </author>
+    <author>
+      <name>Wei Li</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.02173v2</id>
+    <title>Learning to Reason for Hallucination Span Detection</title>
+    <updated>2025-10-08T19:06:15Z</updated>
+    <link href="https://arxiv.org/abs/2510.02173v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.02173v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large language models (LLMs) often generate hallucinations -- unsupported content that undermines reliability. While most prior works frame hallucination detection as a binary task, many real-world applications require identifying hallucinated spans, which is a multi-step decision making process. This naturally raises the question of whether explicit reasoning can help the complex task of detecting hallucination spans. To answer this question, we first evaluate pretrained models with and without Chain-of-Thought (CoT) reasoning, and show that CoT reasoning has the potential to generate at least one correct answer when sampled multiple times. Motivated by this, we propose RL4HS, a reinforcement learning framework that incentivizes reasoning with a span-level reward function. RL4HS builds on Group Relative Policy Optimization and introduces Class-Aware Policy Optimization to mitigate reward imbalance issue. Experiments on the RAGTruth benchmark (summarization, question answering, data-to-text) show that RL4HS surpasses pretrained reasoning models and supervised fine-tuning, demonstrating the necessity of reinforcement learning with span-level rewards for detecting hallucination spans.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-02T16:24:28Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Hsuan Su</name>
+    </author>
+    <author>
+      <name>Ting-Yao Hu</name>
+    </author>
+    <author>
+      <name>Hema Swetha Koppula</name>
+    </author>
+    <author>
+      <name>Kundan Krishna</name>
+    </author>
+    <author>
+      <name>Hadi Pouransari</name>
+    </author>
+    <author>
+      <name>Cheng-Yu Hsieh</name>
+    </author>
+    <author>
+      <name>Cem Koc</name>
+    </author>
+    <author>
+      <name>Joseph Yitan Cheng</name>
+    </author>
+    <author>
+      <name>Oncel Tuzel</name>
+    </author>
+    <author>
+      <name>Raviteja Vemulapalli</name>
+    </author>
+  </entry>
+</feed>

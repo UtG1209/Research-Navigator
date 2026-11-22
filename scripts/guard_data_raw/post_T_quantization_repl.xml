@@ -1,0 +1,351 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/3ZOChqNnPKP8YDuW9KapEn/LqLg</id>
+  <title>arXiv Query: search_query=(abs:"quantization" AND abs:"language models" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=12</title>
+  <updated>2026-11-22T10:22:44Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22quantization%22+AND+(abs:%22language+models%22+AND+cat:cs.LG))+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=12&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>12</opensearch:itemsPerPage>
+  <opensearch:totalResults>580</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2610.07767v2</id>
+    <title>TRACE: Rollout-Guided Quantization-Aware Training for FP4 Reinforcement Learning of MoE Language Models</title>
+    <updated>2026-10-09T04:13:24Z</updated>
+    <link href="https://arxiv.org/abs/2610.07767v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2610.07767v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Reinforcement learning (RL) for post-training large language models (LLMs) incurs substantial computation and memory overhead during rollout generation, which motivates low-precision rollout for efficient RL training. However, existing FP4 RL methods suffer from a key limitation: they primarily optimize quantization accuracy on the training and rollout paths independently rather than directly reducing the discrepancy between the two quantized execution paths. In this work, we propose TRACE (Train-Rollout Quantization Alignment via Compact GuidancE), an FP4 quantization framework for RL training of Mixture-of-Experts (MoE) language models that addresses the limitation of existing FP4 RL methods. TRACE incorporates rollout-guided quantization-aware training that uses rollout-side quantization outcomes to guide training-side FP4 rounding decisions, directly reducing train-rollout discrepancy. Moreover, TRACE adopts an efficient quantization-information caching scheme that selectively retains mantissa and scale information from deeper layers to reduce the storage and communication overhead introduced by rollout guidance. We evaluate TRACE on four large-scale MoE language models across reasoning, coding, and long-horizon RL tasks. Our results demonstrate that TRACE enables joint FP4 weight/activation and FP4 KV-cache rollout with RL performance comparable to BF16 rollout, while achieving up to 5.4xrollout speedup and strong final FP4 performance compared with post-hoc FP4 quantization of BF16-trained policies.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-10-06T05:03:47Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Xin Wang</name>
+    </author>
+    <author>
+      <name>Hao Yu</name>
+    </author>
+    <author>
+      <name>Zhengyang Zhuge</name>
+    </author>
+    <author>
+      <name>Bochao Mao</name>
+    </author>
+    <author>
+      <name>Zheng Li</name>
+    </author>
+    <author>
+      <name>Junda Feng</name>
+    </author>
+    <author>
+      <name>Yuyan Luo</name>
+    </author>
+    <author>
+      <name>Yi Zhang</name>
+    </author>
+    <author>
+      <name>Yizhong Cao</name>
+    </author>
+    <author>
+      <name>Mi Zhang</name>
+    </author>
+    <author>
+      <name>Dayiheng Liu</name>
+    </author>
+    <author>
+      <name>Jianwei Zhang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2610.40345v1</id>
+    <title>A Unified Hessian-Guided Framework for Post-Training Quantization</title>
+    <updated>2026-10-29T16:06:01Z</updated>
+    <link href="https://arxiv.org/abs/2610.40345v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2610.40345v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Low-bit quantization enables efficient deployment of large language models by reducing memory footprint and computational cost. Achieving high accuracy at low precision requires selecting quantization ranges, linear transformations, and weight rounding decisions. Existing approaches typically optimize these components independently using local reconstruction objectives, which fail to account for the varying impact of quantization errors on downstream predictions. Direct optimization of task-level metrics would provide a more faithful objective, but is challenging due to the discontinuous nature of quantization operations and the high computational cost of evaluating their downstream effects.
+  In this work, we derive a Hessian-guided approximation of the output change induced by joint weight and activation quantization. Based on a tractable Fisher approximation, we formulate a unified post-training quantization framework that enables the joint optimization of quantization ranges, linear transformations, and weight rounding under a common output-sensitivity objective. The resulting method remains practical for modern large language models and consistently outperforms state-of-the-art transformation and rounding methods across both channel-wise and block-wise quantization settings.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-10-29T16:06:01Z</published>
+    <arxiv:comment>10 pages + 4 appendix</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Mads Toftrup</name>
+    </author>
+    <author>
+      <name>Marco Federici</name>
+    </author>
+    <author>
+      <name>Boris van Breugel</name>
+    </author>
+    <author>
+      <name>Paul Whatmough</name>
+    </author>
+    <author>
+      <name>Markus Nagel</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2511.13023v1</id>
+    <title>SLMQuant:Benchmarking Small Language Model Quantization for Practical Deployment</title>
+    <updated>2025-11-17T06:20:33Z</updated>
+    <link href="https://arxiv.org/abs/2511.13023v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2511.13023v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Despite the growing interest in Small Language Models (SLMs) as resource-efficient alternatives to Large Language Models (LLMs), their deployment on edge devices remains challenging due to unresolved efficiency gaps in model compression. While quantization has proven effective for LLMs, its applicability to SLMs is significantly underexplored, with critical questions about differing quantization bottlenecks and efficiency profiles. This paper introduces SLMQuant, the first systematic benchmark for evaluating LLM compression techniques when applied to SLMs. Through comprehensive multi-track evaluations across diverse architectures and tasks, we analyze how state-of-the-art quantization methods perform on SLMs. Our findings reveal fundamental disparities between SLMs and LLMs in quantization sensitivity, demonstrating that direct transfer of LLM-optimized techniques leads to suboptimal results due to SLMs' unique architectural characteristics and training dynamics. We identify key factors governing effective SLM quantization and propose actionable design principles for SLM-tailored compression. SLMQuant establishes a foundational framework for advancing efficient SLM deployment on low-end devices in edge applications, and provides critical insights for deploying lightweight language models in resource-constrained scenarios. </summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-11-17T06:20:33Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jiacheng Wang</name>
+    </author>
+    <author>
+      <name>Yejun Zeng</name>
+    </author>
+    <author>
+      <name>Jinyang Guo</name>
+    </author>
+    <author>
+      <name>Yuqing Ma</name>
+    </author>
+    <author>
+      <name>Aishan Liu</name>
+    </author>
+    <author>
+      <name>Xianglong Liu</name>
+    </author>
+    <arxiv:doi>10.1145/3746262.3761973</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1145/3746262.3761973" title="doi"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.22249v1</id>
+    <title>On the Expressive Power of Weight Quantization in Large Language Models</title>
+    <updated>2026-06-20T22:22:26Z</updated>
+    <link href="https://arxiv.org/abs/2606.22249v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.22249v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In recent years, weight quantization that encodes the learnable parameters of large language models in an $n$-bit format has garnered significant attention due to its potential for model compression and inference acceleration. Many practical techniques have been developed; however, the theoretical understanding of many aspects, especially the approximation and degradation of expressive power as the number of quantization bits decreases, remains unclear. In this paper, we provide a theoretical investigation into the expressive capability of large language models relative to the number of quantization bits. We argue that 1.58-bit is the limiting precision for weight quantization by establishing the universal approximation and expressive collapse properties of weight-quantized models with respect to the number of quantization bits. Additionally, we confirm that weight quantization leads to expressive degradation, in which the expressive capacity of weight-quantized models degrades polynomially as the number of quantization bits decreases. These theoretical findings provide a solid foundation for advancing weight quantization in the context of scaling laws and shed insights for future research in model compression and inference acceleration.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-20T22:22:26Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Shao-Qun Zhang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.04063v1</id>
+    <title>LLM Compression with Jointly Optimizing Architectural and Quantization choices</title>
+    <updated>2026-06-02T12:57:28Z</updated>
+    <link href="https://arxiv.org/abs/2606.04063v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.04063v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Deploying large language models (LLMs) is challenging due to their significant memory and computational requirements. While some methods address this by developing small or tiny language models from scratch, these approaches demand extensive GPU training. Compressing pre-trained LLMs for edge devices offers a compelling alternative. Beyond pruning and quantization, Neural Architecture Search (NAS) enables effective compression, yet prior NAS approaches often limit the search space and decouple architecture from quantization. We introduce a differentiable NAS framework that explores the entire space and jointly optimizes architectural configurations alongside mixed-precision quantization for linear layers of LLMs. Experiments demonstrate superior accuracy-latency trade-offs: our models achieve up to 1.4x faster inference than sequential NAS-then-quantization baselines at comparable accuracy, or up to 6% higher average accuracy across seven reasoning tasks at equivalent latency.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-02T12:57:28Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Hoang-Loc La</name>
+    </author>
+    <author>
+      <name>Truong-Thanh Le</name>
+    </author>
+    <author>
+      <name>Amir Taherkordi</name>
+    </author>
+    <author>
+      <name>Phuong Hoai Ha</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.16805v1</id>
+    <title>Mixed-Precision Quantization for Language Models: Techniques and Prospects</title>
+    <updated>2025-10-19T12:16:40Z</updated>
+    <link href="https://arxiv.org/abs/2510.16805v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.16805v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The rapid scaling of language models (LMs) has resulted in unprecedented computational, memory, and energy requirements, making their training and deployment increasingly unsustainable. Quantization has emerged as an essential compression technique to reduce model size, alleviate memory bottlenecks, and accelerate inference. However, while uniform low-bit quantization (e.g., INT8, INT4) provides significant efficiency gains, it can degrade accuracy in sensitive components of transformer-based LMs. Mixed-precision quantization offers a promising alternative by selectively allocating precision across layers or within tensors to balance efficiency and accuracy. This survey provides a comprehensive overview of Mixed-Precision quantization frameworks for LMs (MXPLMs). We first review quantization fundamentals, including uniform and non-uniform quantizers, quantization granularity, and methods widely used in post-training quantization. We then categorize and compare recent MXPLM frameworks according to their bit allocation strategies and precision configurations across weights, activations, and key-value caches. A comparative analysis highlights differences in perplexity, zero-shot task performance, and deployment trade-offs. Furthermore, we contrast MXPLMs with earlier mixed-precision quantization methods for deep neural networks, identifying strategies that transfer and those that face challenges in the LM setting. Finally, we summarize open issues and future directions, including hardware-aware design, activation quantization, and scalable optimization methods for billion-parameter models. By consolidating recent advances, this work serves as a reference for understanding the current landscape and research prospects of mixed-precision quantization for large-scale language models.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-19T12:16:40Z</published>
+    <arxiv:comment>46 pages, 6 figures, 5 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Mariam Rakka</name>
+    </author>
+    <author>
+      <name>Marios Fournarakis</name>
+    </author>
+    <author>
+      <name>Olga Krestinskaya</name>
+    </author>
+    <author>
+      <name>Jinane Bazzi</name>
+    </author>
+    <author>
+      <name>Khaled N. Salama</name>
+    </author>
+    <author>
+      <name>Fadi Kurdahi</name>
+    </author>
+    <author>
+      <name>Ahmed M. Eltawil</name>
+    </author>
+    <author>
+      <name>Mohammed E. Fouda</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.14277v1</id>
+    <title>Which Quantization Should I Use? A Unified Evaluation of llama.cpp Quantization on Llama-3.1-8B-Instruct</title>
+    <updated>2026-01-11T18:52:37Z</updated>
+    <link href="https://arxiv.org/abs/2601.14277v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.14277v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Quantization is a practical technique for making large language models easier to deploy by reducing the precision used to store and operate on model weights. This can lower memory use and improve runtime feasibility on constrained hardware, which is especially relevant for users running models locally. Quantization in llama.cpp enables large language models to run on commodity hardware, but available formats are often evaluated inconsistently, making it hard to choose among schemes. We present a unified empirical study of the llama.cpp quantization on a single modern model, Llama-3.1-8B-Instruct (FP16, GGUF), covering 3-8 bit K-quant and legacy formats. We evaluate downstream task performance across standard reasoning, knowledge, instruction-following, and truthfulness benchmarks, and also measure perplexity and CPU throughput (prefill/decoding) alongside model size, compression, and quantization time. Ultimately, this work is a practical guide for choosing a llama.cpp quantization scheme, helping readers make informed, context-aware decisions for their intended use and resource budget.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-11T18:52:37Z</published>
+    <arxiv:comment>17 pages, 6 tables, 1 figure</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Uygar Kurt</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.06213v2</id>
+    <title>Training Dynamics Impact Post-Training Quantization Robustness</title>
+    <updated>2026-01-30T09:50:22Z</updated>
+    <link href="https://arxiv.org/abs/2510.06213v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.06213v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>While post-training quantization is widely adopted for efficient deployment of large language models, the mechanisms underlying quantization robustness remain unclear. We conduct a comprehensive analysis of quantization degradation across open-source language model training trajectories up to 32B parameters and 15T training tokens to accurately assess the relationship between training dynamics and quantization performance. Our key finding is that quantization errors in large-scale training runs are driven by a complex interplay between learning rate and other training hyperparameters. Specifically, once learning rates decay, validation loss and quantization error diverge, largely independent of training data scale. To investigate interventions on the training dynamics and identify specific configurations that can modulate quantization robustness favorably, we train our own models in controlled experiments up to 100B tokens. Our results challenge the assumption that increasing dataset scale inherently compromises quantization effectiveness, demonstrating instead that strategic training hyperparameter interventions can improve quantization quality at scale.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-07T17:59:07Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Albert Catalan-Tatjer</name>
+    </author>
+    <author>
+      <name>Niccolò Ajroldi</name>
+    </author>
+    <author>
+      <name>Jonas Geiping</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2604.24273v1</id>
+    <title>BitRL: Reinforcement Learning with 1-bit Quantized Language Models for Resource-Constrained Edge Deployment</title>
+    <updated>2026-04-27T10:03:37Z</updated>
+    <link href="https://arxiv.org/abs/2604.24273v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2604.24273v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The deployment of intelligent reinforcement learning (RL) agents on resource-constrained edge devices remains a fundamental challenge due to the substantial memory, computational, and energy requirements of modern deep learning systems. While large language models (LLMs) have emerged as powerful architectures for decision-making agents, their multi-billion parameter scale confines them to cloud-based deployment, raising concerns about latency, privacy, and connectivity dependence.
+  We introduce BitRL, a framework for building RL agents using 1-bit quantized language models that enables practical on-device learning and inference under severe resource constraints. Leveraging the BitNet b1.58 architecture with ternary weights (-1, 0, +1) and an optimized inference stack, BitRL achieves 10-16x memory reduction and 3-5x energy efficiency improvements over full-precision baselines while maintaining 85-98 percent of task performance across benchmarks.
+  We provide theoretical analysis of quantization as structured parameter perturbation, derive convergence bounds for quantized policy gradients under frozen-backbone architectures, and identify the exploration-stability trade-off in extreme quantization. Our framework systematically integrates 1-bit quantized language models with reinforcement learning for edge deployment and demonstrates effectiveness on commodity hardware.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-27T10:03:37Z</published>
+    <arxiv:comment>6pages, 1 Figure, IEEE International Conference of Frontiers of Engineering and Emerging Technologies 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Md. Ashiq Ul Islam Sajid</name>
+    </author>
+    <author>
+      <name>Mohammad Sakib Mahmood</name>
+    </author>
+    <author>
+      <name>Md. Tareq Hasan</name>
+    </author>
+    <author>
+      <name>Md Abdur Rahim</name>
+    </author>
+    <author>
+      <name>Rafat Ara</name>
+    </author>
+    <author>
+      <name>Md. Arafat Hossain</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2610.07121v1</id>
+    <title>SoloQ: Calibration-Free Quantization for Diffusion Language Models</title>
+    <updated>2026-10-05T17:30:54Z</updated>
+    <link href="https://arxiv.org/abs/2610.07121v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2610.07121v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Diffusion large language models dLLMs) have emerged as a promising alternative to autoregressive language models through bidirectional diffusion-based token generation. However, their growing model sizes and high inference costs make efficient deployment challenging: full-sequence denoising repeatedly invokes compute-intensive forward passes, while block-diffusion models additionally introduce a memory-intensive KV-cache. Low-bit weight-activation quantization is therefore attractive, yet existing dLLM post-training quantization methods rely on calibration data despite activation distributions shifting across masking states and denoising steps. We present SoloQ, a calibration-free quantization framework that maps weights and activations into a normalized rotated basis with a predictable marginal distribution, enabling data-independent quantization. SoloQ combines a structured K-RPBH rotation with a lightweight rescaling correction for calibration-free quantization. Its predictable post-rotation distribution supports both distribution-matched codebooks and hardware-native NVFP4. For block-diffusion models, SoloQ further applies commit-time KV-cache quantization to compress persistent states without perturbing the actively denoised block. Across full-sequence dLLMs (LLaDA and Dream) and block-diffusion dLLMs(Fast-dLLM v2 and Nemotron-Labs-Diffusion), SoloQ retains accuracy under 4-bit quantization and outperforms calibration-based baselines on knowledge- and reasoning-intensive benchmarks. With NVFP4, SoloQ reduces peak memory by up to 2.61X and accelerates end-to-end inference by up to 2.24X.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-10-05T17:30:54Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Donghyun Lee</name>
+    </author>
+    <author>
+      <name>Arkapravo Ghosh</name>
+    </author>
+    <author>
+      <name>Varun Manjunath</name>
+    </author>
+    <author>
+      <name>Bumjoon Kyle Rhee</name>
+    </author>
+    <author>
+      <name>Hyunho Kook</name>
+    </author>
+    <author>
+      <name>Shiting Xiao</name>
+    </author>
+    <author>
+      <name>Youngeun Kim</name>
+    </author>
+    <author>
+      <name>Priyadarshini Panda</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.08376v1</id>
+    <title>OJBKQ: Objective-Joint Babai-Klein Quantization</title>
+    <updated>2026-02-09T08:20:12Z</updated>
+    <link href="https://arxiv.org/abs/2602.08376v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.08376v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Post-training quantization (PTQ) is widely used to compress large language models without retraining. However, many existing weight-only methods rely on heuristic objectives and greedy rounding, thus leading to noticeable degradation under low-bit quantization. In this work, we introduce OJBKQ (Objective-Joint Babai-Klein Quantization with K-Best Sampling), a layer-wise PTQ method that formulates weight quantization as a joint optimization problem over activations and weights. This formulation results in a multiple-right-hand-side box-constrained integer least squares (BILS) problem in each layer, which is NP-hard. For each column of the weight matrix, we apply an extended Babai nearest-plane algorithm and an extended version of Klein's randomized Babai algorithm to find the minimum-residual Babai-Klein point, a sub-optimal solution to the BILS problem. Experimental results on large language models show that OJBKQ achieves lower perplexity at 3-4 bits compared to existing PTQ approaches, while maintaining comparable computational cost.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-09T08:20:12Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Xinyu Wang</name>
+    </author>
+    <author>
+      <name>Ziyu Zhao</name>
+    </author>
+    <author>
+      <name>Peng Lu</name>
+    </author>
+    <author>
+      <name>Yu Gu</name>
+    </author>
+    <author>
+      <name>Xiao-Wen Chang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2608.20988v1</id>
+    <title>Jacobian-guided Noise Injection for Quantization Robustness in Large Language Models</title>
+    <updated>2026-08-21T11:16:40Z</updated>
+    <link href="https://arxiv.org/abs/2608.20988v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.20988v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Quantization of Large Language Models (LLMs) is often hindered by the sensitivity of the self-attention mechanism to discretization errors. We identify the softmax operator as a bottleneck for quantization stability due to its sensitivity to outliers and state-dependent Jacobian. We theoretically establish that suppressing the norm of this Jacobian helps in bounding quantization-induced performance degradation. Based on this, we propose Jacobian-Guided Noise Injection, a training strategy that injects zero-mean Gaussian noise into pre-attention logits, with variance derived directly from the Jacobian Frobenius norm. Unlike prior approaches that rely on heuristic or penalise jacobian directly, our method provides a way to identify the optimal noise variance based on the local attention sensitivity. We evaluate the method on SOTA LLM architectures, where it demonstrates improved robustness over popular PTQ methods. Empirical analysis reveals that the proposed method gives up to +37% relative gains on Top-1 accuracy on ImageNet-1K for SigLIP and improves relative perplexity by upto 40% on WikiText for language models in low bit quantisation settings, proving the efficacy of the approach.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-21T11:16:40Z</published>
+    <arxiv:comment>Accepted at AdaptFM: Resource-Adaptive Foundation Model Inference, ICML 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Deepanshu Pandey</name>
+    </author>
+    <author>
+      <name>Arnav Chavan</name>
+    </author>
+    <author>
+      <name>Nahush Lele</name>
+    </author>
+    <author>
+      <name>Sankalp Dayal</name>
+    </author>
+    <author>
+      <name>Deepak Gupta</name>
+    </author>
+  </entry>
+</feed>

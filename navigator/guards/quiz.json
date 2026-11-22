@@ -41,13 +41,12 @@
    "published": "2026-02-03"
   },
   {
-   "question": "A 2026 experimental study simulated federated clients from real tool trajectories to predict tool wear in distributed manufacturing. How did the federated models perform relative to the centralized reference, according to its abstract?",
+   "question": "A 2026 method for personalized graph federated learning embeds each client's data in a tailored space of hyperbolic geometry and splits time-like from space-like parameters so clients can be aggregated without similarity estimation. What is the method called?",
    "accepted": [
-    "close to centralized",
-    "close to that of centralized"
+    "FlatLand"
    ],
-   "source_url": "https://arxiv.org/abs/2608.11281",
-   "published": "2026-08-11"
+   "source_url": "https://arxiv.org/abs/2608.21096",
+   "published": "2026-08-21"
   },
   {
    "question": "A 2026 paper replaces the Laplace-Beltrami operator in graph neural networks with a nonlinear alternative estimated on point clouds sampled from a manifold, and defines a family of GNNs constrained to express one kind of geometry. Which geometry (one word)?",
@@ -84,12 +83,13 @@
    "published": "2026-05-29"
   },
   {
-   "question": "A 2026 paper on Bayesian mixture-of-experts models derives parameter-estimation guarantees using tailored losses named after a type of space partition. What is this loss family called?",
+   "question": "A 2026 technical report from Arcee describes a sparse Mixture-of-Experts model family with Large, Mini and Nano variants. How many total parameters does the Large model have?",
    "accepted": [
-    "Voronoi"
+    "400B",
+    "400 billion"
    ],
-   "source_url": "https://arxiv.org/abs/2604.20551",
-   "published": "2026-04-22"
+   "source_url": "https://arxiv.org/abs/2602.17004",
+   "published": "2026-02-19"
   },
   {
    "question": "A 2025 paper on deep mixture-of-experts for survival analysis found that which kind of experts, compared to fixed group prototypes, gave better calibration and accuracy?",
@@ -109,13 +109,12 @@
    "published": "2026-10-06"
   },
   {
-   "question": "A 2026 unified post-training quantization framework for LLMs jointly optimises quantization ranges, linear transformations and weight rounding under one output-sensitivity objective. Which tractable approximation makes that objective practical?",
+   "question": "A 2026 layer-wise post-training quantization method casts weight quantization as a box-constrained integer least squares problem and solves it with an extended Babai nearest-plane algorithm and an extended version of Klein's randomized Babai algorithm. What is the method called?",
    "accepted": [
-    "Fisher approximation",
-    "Fisher"
+    "OJBKQ"
    ],
-   "source_url": "https://arxiv.org/abs/2610.40345",
-   "published": "2026-10-29"
+   "source_url": "https://arxiv.org/abs/2602.08376",
+   "published": "2026-02-09"
   },
   {
    "question": "A 2026 mechanistic study of reinforcement-learning post-training on math reasoning used controlled experiments with a small open model. Which model (name and size)?",
@@ -128,13 +127,13 @@
    "published": "2026-06-11"
   },
   {
-   "question": "A 2026 paper turns end-of-sequence feedback into step-level learning signals for reasoning RL by applying a three-part procedure to failed reasoning trajectories. What are the three parts?",
+   "question": "A 2025 offline iterative reinforcement learning method for label-free reasoning replaces Test-Time RL (TTRL), drops the reference model and optimizes weighted log-likelihood objectives. What is it called, and how much faster does it report training?",
    "accepted": [
-    "identifying, correcting",
-    "identify, correct"
+    "RoiRL",
+    "2.5x"
    ],
-   "source_url": "https://arxiv.org/abs/2605.05226",
-   "published": "2026-04-19"
+   "source_url": "https://arxiv.org/abs/2510.02892",
+   "published": "2025-10-03"
   },
   {
    "question": "What is the name of the method-agnostic framework (2025) that tackles temporal shift first and then concept drift in time-series forecasting?",

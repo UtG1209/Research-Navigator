@@ -1,0 +1,354 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api//SDFHN9L2lH0dYw9o3Mwjbg9IWE</id>
+  <title>arXiv Query: search_query=(abs:"federated learning" AND cat:cs.LG) AND submittedDate:"202510010000 TO 202610312359"&amp;id_list=&amp;start=0&amp;max_results=12</title>
+  <updated>2026-11-22T10:22:41Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=(abs:%22federated+learning%22+AND+cat:cs.LG)+AND+submittedDate:%22202510010000+TO+202610312359%22&amp;start=0&amp;max_results=12&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>12</opensearch:itemsPerPage>
+  <opensearch:totalResults>1160</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2602.03052v1</id>
+    <title>Fedcompass: Federated Clustered and Periodic Aggregation Framework for Hybrid Classical-Quantum Models</title>
+    <updated>2026-02-03T03:28:49Z</updated>
+    <link href="https://arxiv.org/abs/2602.03052v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.03052v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Federated learning enables collaborative model training across decentralized clients under privacy constraints. Quantum computing offers potential for alleviating computational and communication burdens in federated learning, yet hybrid classical-quantum federated learning remains susceptible to performance degradation under non-IID data. To address this,we propose FEDCOMPASS, a layered aggregation framework for hybrid classical-quantum federated learning. FEDCOMPASS employs spectral clustering to group clients by class distribution similarity and performs cluster-wise aggregation for classical feature extractors. For quantum parameters, it uses circular mean aggregation combined with adaptive optimization to ensure stable global updates. Experiments on three benchmark datasets show that FEDCOMPASS improves test accuracy by up to 10.22% and enhances convergence stability under non-IID settings, outperforming six strong federated learning baselines.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-03T03:28:49Z</published>
+    <arxiv:comment>Accepted by the 2026 IEEE International Conference on Acoustics, Speech, and Signal Processing(ICASSP 2026)</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yueheng Wang</name>
+    </author>
+    <author>
+      <name>Xing He</name>
+    </author>
+    <author>
+      <name>Zinuo Cai</name>
+    </author>
+    <author>
+      <name>Rui Zhang</name>
+    </author>
+    <author>
+      <name>Ruhui Ma</name>
+    </author>
+    <author>
+      <name>Yuan Liu</name>
+    </author>
+    <author>
+      <name>Rajkumar Buyya</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2608.11281v3</id>
+    <title>Federated Learning for Distributed CNC Tool Wear Prediction</title>
+    <updated>2026-09-22T20:04:41Z</updated>
+    <link href="https://arxiv.org/abs/2608.11281v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.11281v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Tool wear prediction is an important task in CNC machining, where accurate monitoring of tool condition supports product quality and process reliability. Machine learning methods have shown potential for this task, but their use in industrial environments is limited by the distributed nature of machining data and by restrictions on data sharing between machines, sites, or organizations. Federated learning offers a suitable framework for this setting by enabling collaborative model training without transferring raw operational data. However, it is open if federated learning can lead to accuracy gains in CNC tool wear prediction that justify the increased complexity of such a system. In this experimental study, real tool trajectories are distributed across simulated clients to represent a federated learning scenario. The federated models are compared against centralized references and local client baselines. Results show that federated learning achieves performance close to centralized learning and improves significantly over local client models. These findings indicate that federated learning can support collaborative tool wear prediction in distributed CNC manufacturing environments and the increased complexity is justified.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-11T11:24:22Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Afsana Khan</name>
+    </author>
+    <author>
+      <name>Morris Stallmann</name>
+    </author>
+    <author>
+      <name>Marcin Pietrasik</name>
+    </author>
+    <author>
+      <name>Charalampos S. Kouzinopoulos</name>
+    </author>
+    <author>
+      <name>Anna Wilbik</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.14208v2</id>
+    <title>Incentive-Based Federated Learning: Architectural Elements and Future Directions</title>
+    <updated>2025-10-17T00:44:10Z</updated>
+    <link href="https://arxiv.org/abs/2510.14208v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.14208v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Federated learning promises to revolutionize machine learning by enabling collaborative model training without compromising data privacy. However, practical adaptability can be limited by critical factors, such as the participation dilemma. Participating entities are often unwilling to contribute to a learning system unless they receive some benefits, or they may pretend to participate and free-ride on others. This chapter identifies the fundamental challenges in designing incentive mechanisms for federated learning systems. It examines how foundational concepts from economics and game theory can be applied to federated learning, alongside technology-driven solutions such as blockchain and deep reinforcement learning. This work presents a comprehensive taxonomy that thoroughly covers both centralized and decentralized architectures based on the aforementioned theoretical concepts. Furthermore, the concepts described are presented from an application perspective, covering emerging industrial applications, including healthcare, smart infrastructure, vehicular networks, and blockchain-based decentralized systems. Through this exploration, this chapter demonstrates that well-designed incentive mechanisms are not merely optional features but essential components for the practical success of federated learning. This analysis reveals both the promising solutions that have emerged and the significant challenges that remain in building truly sustainable, fair, and robust federated learning ecosystems.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.DC" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-16T01:29:54Z</published>
+    <arxiv:comment>24 pages, 5 figures, chapter for edited book (Federated Learning: Foundations and Applications)</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Chanuka A. S. Hewa Kaluannakkage</name>
+    </author>
+    <author>
+      <name>Rajkumar Buyya</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.04203v1</id>
+    <title>Adaptive Federated Learning via Dynamical System Model</title>
+    <updated>2025-10-05T13:36:33Z</updated>
+    <link href="https://arxiv.org/abs/2510.04203v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.04203v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Hyperparameter selection is critical for stable and efficient convergence of heterogeneous federated learning, where clients differ in computational capabilities, and data distributions are non-IID. Tuning hyperparameters is a manual and computationally expensive process as the hyperparameter space grows combinatorially with the number of clients. To address this, we introduce an end-to-end adaptive federated learning method in which both clients and central agents adaptively select their local learning rates and momentum parameters. Our approach models federated learning as a dynamical system, allowing us to draw on principles from numerical simulation and physical design. Through this perspective, selecting momentum parameters equates to critically damping the system for fast, stable convergence, while learning rates for clients and central servers are adaptively selected to satisfy accuracy properties from numerical simulation. The result is an adaptive, momentum-based federated learning algorithm in which the learning rates for clients and servers are dynamically adjusted and controlled by a single, global hyperparameter. By designing a fully integrated solution for both adaptive client updates and central agent aggregation, our method is capable of handling key challenges of heterogeneous federated learning, including objective inconsistency and client drift. Importantly, our approach achieves fast convergence while being insensitive to the choice of the global hyperparameter, making it well-suited for rapid prototyping and scalable deployment. Compared to state-of-the-art adaptive methods, our framework is shown to deliver superior convergence for heterogeneous federated learning while eliminating the need for hyperparameter tuning both client and server updates.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="eess.SY" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-05T13:36:33Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Aayushya Agarwal</name>
+    </author>
+    <author>
+      <name>Larry Pileggi</name>
+    </author>
+    <author>
+      <name>Gauri Joshi</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.04338v1</id>
+    <title>Federated Learning for Multi-Center Sepsis Early Prediction with Privacy-Preserving</title>
+    <updated>2026-06-03T01:35:17Z</updated>
+    <link href="https://arxiv.org/abs/2606.04338v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.04338v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Privacy-sensitive and distributed characteristics of multi-center medical data bring severe obstacles to centralized modeling for accurate early prediction of sepsis. Federated learning (FL) has attracted growing attention as a promising framework for collaborative model development, as it allows multiple institutions to jointly train predictive models without directly sharing or centralizing raw data. Nevertheless, its practical performance, robustness, and privacy-preserving benefits remain insufficiently evaluated using real-world clinical datasets. To bridge this gap, this study systematically examines the application of federated learning to multi-center sepsis prediction. The experimental dataset consists of 648 clinically screened samples collected from three tertiary hospitals in China, with rigorous inclusion and exclusion criteria. We establish a centralized training paradigm as the performance baseline, and then implement a horizontal federated learning framework for distributed collaborative modeling. Extensive experimental results demonstrate that the federated learning-based model achieves highly comparable prediction accuracy to the centralized counterpart, while fundamentally avoiding privacy leakage. Further privacy security analysis verifies that malicious attackers cannot reconstruct the original patient data from the transmitted model parameters, indicating strong resistance against data reconstruction attacks. This work not only validates the practicality and security of federated learning in clinical sepsis prediction, but also provides a reliable and feasible solution for privacy-preserving multi-center medical collaboration.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-03T01:35:17Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Xixi Tian</name>
+    </author>
+    <author>
+      <name>Di Wu</name>
+    </author>
+    <author>
+      <name>Xiang Liu</name>
+    </author>
+    <author>
+      <name>Yiziting Zhu</name>
+    </author>
+    <author>
+      <name>Yujie Li</name>
+    </author>
+    <author>
+      <name>Xin Shu</name>
+    </author>
+    <author>
+      <name>Bin Yi</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.00526v1</id>
+    <title>Federated Customization of Large Models: Approaches, Experiments, and Insights</title>
+    <updated>2026-01-02T01:45:52Z</updated>
+    <link href="https://arxiv.org/abs/2601.00526v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.00526v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In this article, we explore federated customization of large models and highlight the key challenges it poses within the federated learning framework. We review several popular large model customization techniques, including full fine-tuning, efficient fine-tuning, prompt engineering, prefix-tuning, knowledge distillation, and retrieval-augmented generation. Then, we discuss how these techniques can be implemented within the federated learning framework. Moreover, we conduct experiments on federated prefix-tuning, which, to the best of our knowledge, is the first trial to apply prefix-tuning in the federated learning setting. The conducted experiments validate its feasibility with performance close to centralized approaches. Further comparison with three other federated customization methods demonstrated its competitive performance, satisfactory efficiency, and consistent robustness.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.DC" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-02T01:45:52Z</published>
+    <arxiv:comment>8 pages, 1 figure</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yuchuan Ye</name>
+    </author>
+    <author>
+      <name>Ming Ding</name>
+    </author>
+    <author>
+      <name>Youjia Chen</name>
+    </author>
+    <author>
+      <name>Peng Cheng</name>
+    </author>
+    <author>
+      <name>Dusit Niyato</name>
+    </author>
+    <arxiv:doi>10.1109/MNET.2025.3648812</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1109/MNET.2025.3648812" title="doi"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2511.01800v1</id>
+    <title>Bayesian Coreset Optimization for Personalized Federated Learning</title>
+    <updated>2025-11-03T17:58:14Z</updated>
+    <link href="https://arxiv.org/abs/2511.01800v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2511.01800v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In a distributed machine learning setting like Federated Learning where there are multiple clients involved which update their individual weights to a single central server, often training on the entire individual client's dataset for each client becomes cumbersome. To address this issue we propose $\methodprop$: a personalized coreset weighted federated learning setup where the training updates for each individual clients are forwarded to the central server based on only individual client coreset based representative data points instead of the entire client data. Through theoretical analysis we present how the average generalization error is minimax optimal up to logarithm bounds (upper bounded by $\mathcal{O}(n_k^{-\frac{2 β}{2 β+\boldsymbolΛ}} \log ^{2 δ^{\prime}}(n_k))$) and lower bounds of $\mathcal{O}(n_k^{-\frac{2 β}{2 β+\boldsymbolΛ}})$, and how the overall generalization error on the data likelihood differs from a vanilla Federated Learning setup as a closed form function ${\boldsymbol{\Im}}(\boldsymbol{w}, n_k)$ of the coreset weights $\boldsymbol{w}$ and coreset sample size $n_k$. Our experiments on different benchmark datasets based on a variety of recent personalized federated learning architectures show significant gains as compared to random sampling on the training data followed by federated learning, thereby indicating how intelligently selecting such training samples can help in performance. Additionally, through experiments on medical datasets our proposed method showcases some gains as compared to other submodular optimization based approaches used for subset selection on client's data.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-11-03T17:58:14Z</published>
+    <arxiv:comment>9 pages, 5 figures, ICLR 2024</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Prateek Chanda</name>
+    </author>
+    <author>
+      <name>Shrey Modi</name>
+    </author>
+    <author>
+      <name>Ganesh Ramakrishnan</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2603.16723v1</id>
+    <title>Federated Learning with Multi-Partner OneFlorida+ Consortium Data for Predicting Major Postoperative Complications</title>
+    <updated>2026-03-17T16:09:33Z</updated>
+    <link href="https://arxiv.org/abs/2603.16723v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2603.16723v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Background: This study aims to develop and validate federated learning models for predicting major postoperative complications and mortality using a large multicenter dataset from the OneFlorida Data Trust. We hypothesize that federated learning models will offer robust generalizability while preserving data privacy and security. Methods: This retrospective, longitudinal, multicenter cohort study included 358,644 adult patients admitted to five healthcare institutions, who underwent 494,163 inpatient major surgical procedures from 2012-2023. We developed and internally and externally validated federated learning models to predict the postoperative risk of intensive care unit (ICU) admission, mechanical ventilation (MV) therapy, acute kidney injury (AKI), and in-hospital mortality. These models were compared with local models trained on data from a single center and central models trained on a pooled dataset from all centers. Performance was primarily evaluated using area under the receiver operating characteristics curve (AUROC) and the area under the precision-recall curve (AUPRC) values. Results: Our federated learning models demonstrated strong predictive performance, with AUROC scores consistently comparable or superior performance in terms of AUROC and AUPRC across all outcomes and sites. Our federated learning models also demonstrated strong generalizability, with comparable or superior performance in terms of both AUROC and AUPRC compared to the best local learning model at each site. Conclusions: By leveraging multicenter data, we developed robust, generalizable, and privacy-preserving predictive models for major postoperative complications and mortality. These findings support the feasibility of federated learning in clinical decision support systems.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-03-17T16:09:33Z</published>
+    <arxiv:comment>1 figure, 6 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Yuanfang Ren</name>
+    </author>
+    <author>
+      <name>Varun Sai Vemuri</name>
+    </author>
+    <author>
+      <name>Zhenhong Hu</name>
+    </author>
+    <author>
+      <name>Benjamin Shickel</name>
+    </author>
+    <author>
+      <name>Ziyuan Guan</name>
+    </author>
+    <author>
+      <name>Tyler J. Loftus</name>
+    </author>
+    <author>
+      <name>Parisa Rashidi</name>
+    </author>
+    <author>
+      <name>Tezcan Ozrazgat-Baslanti</name>
+    </author>
+    <author>
+      <name>Azra Bihorac</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.03711v1</id>
+    <title>VR-VFL: Joint Rate and Client Selection for Vehicular Federated Learning Under Imperfect CSI</title>
+    <updated>2026-02-03T16:36:01Z</updated>
+    <link href="https://arxiv.org/abs/2602.03711v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.03711v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Federated learning in vehicular edge networks faces major challenges in efficient resource allocation, largely due to high vehicle mobility and the presence of imperfect channel state information. Many existing methods oversimplify these realities, often assuming fixed communication rounds or ideal channel conditions, which limits their effectiveness in real-world scenarios. To address this, we propose variable rate vehicular federated learning (VR-VFL), a novel federated learning method designed specifically for vehicular networks under imperfect channel state information. VR-VFL combines dynamic client selection with adaptive transmission rate selection, while also allowing round times to flex in response to changing wireless conditions. At its core, VR-VFL is built on a bi-objective optimization framework that strikes a balance between improving learning convergence and minimizing the time required to complete each round. By accounting for both the challenges of mobility and realistic wireless constraints, VR-VFL offers a more practical and efficient approach to federated learning in vehicular edge networks. Simulation results show that the proposed VR-VFL scheme achieves convergence approximately 40% faster than other methods in the literature.</summary>
+    <category term="eess.SP" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-03T16:36:01Z</published>
+    <arxiv:comment>This paper has been accepted for presentation at IEEE ICC 2026</arxiv:comment>
+    <arxiv:primary_category term="eess.SP"/>
+    <author>
+      <name>Metehan Karatas</name>
+    </author>
+    <author>
+      <name>Subhrakanti Dey</name>
+    </author>
+    <author>
+      <name>Christian Rohner</name>
+    </author>
+    <author>
+      <name>Jose Mairton Barros da Silva</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2608.21096v1</id>
+    <title>FlatLand: Personalized Graph Federated Learning via Tailored Lorentz Space</title>
+    <updated>2026-08-21T13:42:47Z</updated>
+    <link href="https://arxiv.org/abs/2608.21096v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.21096v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Federated learning enables privacy-preserving collaborative training, but highly heterogeneous client data remain challenging, especially in graph federated learning where clients possess structurally diverse graphs. Existing personalized federated learning (PFL) methods ignore the intrinsic geometric properties of diverse graph structures. We propose FlatLand, a novel personalized federated learning method that embeds different clients' data in tailored Lorentz space of hyperbolic geometry. Our key insight is that hyperbolic geometry naturally accommodates the intrinsic negative curvature prevalent in real-world graphs, while the time-like dimension in Lorentz space provides a principled way to encode client-specific heterogeneity. We develop a parameter decoupling strategy that separates heterogeneous information (captured in time-like parameters) from common knowledge (preserved in space-like parameters), enabling direct aggregation without requiring client similarity estimation and extra calculation modules. Empirical results on diverse federated graph learning tasks demonstrate that FlatLand achieves superior performance, particularly in low-dimensional settings.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-21T13:42:47Z</published>
+    <arxiv:comment>34 pages, 9 figures, 8 tables. Accepted at ICML 2026 (Oral)</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jiahong Liu</name>
+    </author>
+    <author>
+      <name>Ram Samarth B B</name>
+    </author>
+    <author>
+      <name>Xinyu Fu</name>
+    </author>
+    <author>
+      <name>Menglin Yang</name>
+    </author>
+    <author>
+      <name>Weixi Zhang</name>
+    </author>
+    <author>
+      <name>Rex Ying</name>
+    </author>
+    <author>
+      <name>Irwin King</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.20397v1</id>
+    <title>FedRD: Reducing Divergences for Generalized Federated Learning via Heterogeneity-aware Parameter Guidance</title>
+    <updated>2026-01-28T09:03:06Z</updated>
+    <link href="https://arxiv.org/abs/2601.20397v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.20397v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Heterogeneous federated learning (HFL) aims to ensure effective and privacy-preserving collaboration among different entities. As newly joined clients require significant adjustments and additional training to align with the existing system, the problem of generalizing federated learning models to unseen clients under heterogeneous data has become progressively crucial. Consequently, we highlight two unsolved challenging issues in federated domain generalization: Optimization Divergence and Performance Divergence. To tackle the above challenges, we propose FedRD, a novel heterogeneity-aware federated learning algorithm that collaboratively utilizes parameter-guided global generalization aggregation and local debiased classification to reduce divergences, aiming to obtain an optimal global model for participating and unseen clients. Extensive experiments on public multi-domain datasets demonstrate that our approach exhibits a substantial performance advantage over competing baselines in addressing this specific problem.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-28T09:03:06Z</published>
+    <arxiv:comment>Accepted by ICASSP 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Kaile Wang</name>
+    </author>
+    <author>
+      <name>Jiannong Cao</name>
+    </author>
+    <author>
+      <name>Yu Yang</name>
+    </author>
+    <author>
+      <name>Xiaoyin Li</name>
+    </author>
+    <author>
+      <name>Mingjin Zhang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2610.20264v1</id>
+    <title>FUSE: Fairness-aware Update Screening against Byzantine Exploitation in $q$-Fair Federated Learning</title>
+    <updated>2026-10-14T14:29:48Z</updated>
+    <link href="https://arxiv.org/abs/2610.20264v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2610.20264v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Client-level fair federated learning, in the form of $q$-fair federated learning ($q$-FFL), agnostic federated learning, or tilted empirical risk minimization, has emerged as an attractive solution to equalize utility across heterogeneous clients. This paradigm grants high-loss clients greater relative influence, while a central server aggregates their loss-weighted updates into a single shared model. Yet, the Byzantine robustness of $q$-fair federated learning has been largely neglected, leaving the server unable to tell legitimate fairness-induced amplification from malicious update scaling. To address this critical gap, we formalize the problem of Byzantine-robust $q$-fair federated learning under an \emph{update-only interface}, in which the server observes nothing but the fairness-scaled client updates. Our analysis under shared class-conditional label skew shows that fairness scaling preserves the nonnegative class-mixture structure of honest updates, while replacing their unit-sum constraint by a client-dependent radial scale. Moving beyond magnitude-based screening, we show that this warped geometry supplies two complementary tests, one radial and one structural, that a single norm cannot provide. We then introduce FUSE, a structure-aware robust aggregator that uses a small trusted labeled dataset for coefficient recovery, scale and cone-consistency screening, and post-screening step-size control. Across four benchmarks and seven Byzantine attacks, FUSE improves seed-wise worst-attack accuracy over the strongest baseline on each benchmark by 3.9--30.1 percentage points, while largely preserving the influence of the high-loss honest clients that fairness is meant to protect.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-10-14T14:29:48Z</published>
+    <arxiv:comment>36 pages, 12 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Tiantong Sun</name>
+    </author>
+    <author>
+      <name>Jinlin Liu</name>
+    </author>
+    <author>
+      <name>Xingru Wei</name>
+    </author>
+    <author>
+      <name>Zequan Fang</name>
+    </author>
+    <author>
+      <name>Wei Chen</name>
+    </author>
+    <author>
+      <name>Qiang Yang</name>
+    </author>
+    <author>
+      <name>Xiaojin Zhang</name>
+    </author>
+  </entry>
+</feed>

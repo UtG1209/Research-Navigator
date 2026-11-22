@@ -28,6 +28,9 @@ TOPICS = {
     "vlm": 'abs:"vision-language models" AND cat:cs.CV',
     "interpretability": 'abs:"sparse autoencoders" AND cat:cs.LG',
 }
+# Four weak papers were swapped afterwards (same subtopic) from the *_repl.xml responses
+# (same query, max_results 12): 2608.11281 -> 2608.21096, 2610.40345 -> 2602.08376,
+# 2605.05226 -> 2510.02892, 2604.20551 -> 2602.17004. known_later.json holds the result.
 PRE_T = ["1706.03762", "1810.04805", "1412.6980", "1207.0580", "1512.03385",
          "2005.14165", "1502.03167", "1406.2661", "2203.15556", "2106.09685"]
 

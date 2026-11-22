@@ -260,13 +260,13 @@ def test_build_script_output_schema_matches_committed_json():
     bgd = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bgd)
     committed = {p["id"]: p for p in json.loads((GUARDS / "known_later.json").read_text())}
-    n = 0
+    seen = set()
     for f in (ROOT / "scripts" / "guard_data_raw").glob("post_T_*.xml"):
         for e in bgd.entries(ET.parse(f).getroot()):
             if e["id"] in committed:
                 assert bgd.known_record(e) == committed[e["id"]]
-                n += 1
-    assert n == 20
+                seen.add(e["id"])
+    assert len(seen) == 20
     ctl = {p["id"]: p for p in json.loads((GUARDS / "search_control.json").read_text())}
     got = {e["id"]: bgd.control_record(e) for e in bgd.entries(ET.parse(ROOT / "scripts/guard_data_raw/search_control.xml").getroot())}
     assert got == ctl
