@@ -1,0 +1,197 @@
+"""Loop state snapshots, the frozen round and the resume journal (Task 16b, spec section 7 rev 2, hard rule 8).
+
+Layout of the loop dir (runs_dir, or runs_dir/dry for a dry run; a dry run never writes states/ or frozen_round.json):
+  rounds.jsonl             SCORING-SIDE journal, one JSON row per recorded step (never shown to the improver)
+  evals/<state-hash>/      dev evaluation of one state: eval.json plus the ARC run dirs under it
+  states/round-<n>/        overrides/*.md, C.yaml and state.json (sha256, dev metrics, topics): an accepted state
+  frozen_round.json        written once: the round chosen by dev mean_match alone, before any test run
+A state is the content of the override files (README.md excluded) and C.yaml; its sha256 names it.
+"""
+import hashlib
+import json
+import math
+import os
+import shutil
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from navigator.loop.allowlist import C_CONFIG, DEFAULT_ALLOWLIST, safe_path
+from navigator.loop.noise import METRICS
+from navigator.topics.loader import load_split
+
+RULE = "argmax dev mean_match, ties to earliest round"
+OVERRIDES_REL = "navigator/loop/overrides"
+
+
+class StateMismatch(RuntimeError):
+    pass
+
+
+class FrozenStateMismatch(RuntimeError):
+    pass
+
+
+class LoopAlreadyFrozen(RuntimeError):
+    pass
+
+
+def loop_dir(runs_dir: Path, dry_run: bool) -> Path:
+    return Path(runs_dir) / "dry" if dry_run else Path(runs_dir)
+
+
+def _override_files(overrides_dir: Path) -> list[Path]:
+    # every *.md but the README, like arc_runner.prepare_arc_config; an unknown key is part of the state (and refused
+    # by the runner), so it can never hide from the hash
+    return sorted(p for p in Path(overrides_dir).glob("*.md") if p.name != "README.md")
+
+
+def state_hash(overrides_dir: Path, config_path: Path) -> str:
+    h = hashlib.sha256()
+    for p in _override_files(overrides_dir):
+        h.update(b"override\0" + p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+    h.update(b"config\0" + Path(config_path).read_bytes())
+    return h.hexdigest()
+
+
+def _state_dir(runs_dir: Path, n: int) -> Path:
+    return Path(runs_dir) / "states" / f"round-{n}"
+
+
+def write_state(runs_dir: Path, round_index: int, overrides_dir: Path, config_path: Path, dev_metrics: dict,
+                topics: list[str]) -> dict:
+    """Snapshot one accepted state. Idempotent for the same content (resume); other content raises StateMismatch."""
+    d, sha = _state_dir(runs_dir, round_index), state_hash(overrides_dir, config_path)
+    if (d / "state.json").exists():
+        rec = json.loads((d / "state.json").read_text())
+        if rec["sha256"] != sha:
+            raise StateMismatch(f"{d} already holds a different state")
+        return rec
+    tmp = d.with_name(d.name + ".tmp")
+    for x in (tmp, d):  # leftovers of a crash before the rename
+        if x.exists():
+            shutil.rmtree(x)
+    (tmp / "overrides").mkdir(parents=True)
+    for p in _override_files(overrides_dir):
+        shutil.copyfile(p, tmp / "overrides" / p.name)
+    shutil.copyfile(config_path, tmp / "C.yaml")
+    rec = {"round": round_index, "sha256": sha, "dev_metrics": dev_metrics, "topics": list(topics),
+           "created": datetime.now(timezone.utc).isoformat()}
+    (tmp / "state.json").write_text(json.dumps(rec, indent=2))
+    if state_hash(tmp / "overrides", tmp / "C.yaml") != sha:
+        raise StateMismatch(f"snapshot of round {round_index} changed while it was copied")
+    os.replace(tmp, d)
+    return rec
+
+
+def load_states(runs_dir: Path) -> list[dict]:
+    files = Path(runs_dir).glob("states/round-*/state.json")
+    return sorted((json.loads(f.read_text()) for f in files), key=lambda r: r["round"])
+
+
+def apply_state(state_dir: Path, repo_root: Path) -> None:
+    """Make the real tree's allowlisted files equal the snapshot: every path re-checked with the allowlist."""
+    state_dir, repo_root = Path(state_dir), Path(repo_root)
+    want = {f"{OVERRIDES_REL}/{p.name}": p for p in _override_files(state_dir / "overrides")}
+    want[C_CONFIG] = state_dir / "C.yaml"
+    have = {f"{OVERRIDES_REL}/{p.name}" for p in _override_files(repo_root / OVERRIDES_REL)}
+    for rel in sorted(have - set(want)):
+        safe_path(rel, DEFAULT_ALLOWLIST, repo_root).unlink()
+    for rel, src in want.items():
+        shutil.copyfile(src, safe_path(rel, DEFAULT_ALLOWLIST, repo_root))
+    rec = json.loads((state_dir / "state.json").read_text())
+    if state_hash(repo_root / OVERRIDES_REL, repo_root / C_CONFIG) != rec["sha256"]:
+        raise StateMismatch(f"real tree does not equal {state_dir} after applying it")
+
+
+def _dev_mean(s: dict) -> float | None:
+    v = s["dev_metrics"].get("mean_match")
+    return v if isinstance(v, (int, float)) and math.isfinite(v) else None
+
+
+def select_frozen_round(states: list[dict]) -> int:
+    """Round with the highest dev mean_match; ties go to the earliest round. Dev data only: every state's topics
+    must be dev topics and its metrics only the gate's dev metrics, else ValueError."""
+    dev = set(load_split().dev)
+    for s in states:
+        if not set(s["topics"]) <= dev:
+            raise ValueError(f"round {s['round']} carries non-dev topics; the frozen round uses dev data only")
+        if not set(s["dev_metrics"]) <= set(METRICS):
+            raise ValueError(f"round {s['round']} carries an unknown metric: {sorted(set(s['dev_metrics']) - set(METRICS))}")
+    scored = [s for s in states if _dev_mean(s) is not None]
+    if not scored:
+        raise ValueError("no state has a dev mean_match: nothing to freeze")
+    best = max(_dev_mean(s) for s in scored)
+    return min(s["round"] for s in scored if _dev_mean(s) == best)
+
+
+def write_frozen_round(runs_dir: Path, states: list[dict], counts: dict) -> dict:
+    """Writes runs_dir/frozen_round.json once (FileExistsError if present)."""
+    path = Path(runs_dir) / "frozen_round.json"
+    if path.exists():
+        raise FileExistsError(f"refusing to overwrite {path}")
+    n = select_frozen_round(states)
+    s = next(x for x in states if x["round"] == n)
+    rec = {"round": n, "sha256": s["sha256"], "dev_mean_match": _dev_mean(s), "rule": RULE,
+           "created": datetime.now(timezone.utc).isoformat(), "counts": counts}
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(rec, indent=2))
+    os.link(tmp, path)  # fails if path appeared meanwhile: never overwrite
+    tmp.unlink()
+    return rec
+
+
+@dataclass
+class FrozenState:
+    round: int
+    sha256: str
+    overrides_dir: Path
+    config_path: Path
+    dev_metrics: dict
+
+
+def load_frozen_state(runs_dir: Path) -> FrozenState:
+    """For Task 17: the frozen round's snapshot, verified against the stored sha256 (FrozenStateMismatch)."""
+    rec = json.loads((Path(runs_dir) / "frozen_round.json").read_text())
+    d = _state_dir(runs_dir, rec["round"])
+    st = json.loads((d / "state.json").read_text())
+    sha = state_hash(d / "overrides", d / "C.yaml")
+    if not (sha == st["sha256"] == rec["sha256"]):
+        raise FrozenStateMismatch(f"{d} does not match the sha256 recorded in frozen_round.json")
+    return FrozenState(rec["round"], sha, d / "overrides", d / "C.yaml", st["dev_metrics"])
+
+
+# ---------------- resume journal ----------------
+
+def append_round(runs_dir: Path, row: dict) -> None:
+    path = Path(runs_dir) / "rounds.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(row) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def read_rounds(runs_dir: Path) -> list[dict]:
+    """Rows of rounds.jsonl; a trailing fragment from a crash mid-write is ignored (and trimmed)."""
+    path = Path(runs_dir) / "rounds.jsonl"
+    if not path.exists():
+        return []
+    data = path.read_bytes()
+    if data and not data.endswith(b"\n"):
+        data = data[:data.rfind(b"\n") + 1]
+        path.write_bytes(data)
+    return [json.loads(ln) for ln in data.decode().splitlines() if ln.strip()]
+
+
+def load_eval(runs_dir: Path, sha: str) -> dict | None:
+    p = Path(runs_dir) / "evals" / sha / "eval.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def save_eval(runs_dir: Path, sha: str, data: dict) -> None:
+    p = Path(runs_dir) / "evals" / sha / "eval.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name("eval.json.tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, p)
