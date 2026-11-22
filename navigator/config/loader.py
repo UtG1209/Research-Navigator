@@ -77,6 +77,15 @@ class JudgeValidationConfig(BaseModel):
     min_positives: int = 10
     min_judge_spearman: float = 0.5  # judge vs mean human score
 
+    @model_validator(mode="after")
+    def _weak(self) -> "JudgeValidationConfig":
+        # pre-registered floors: stricter values are allowed, weaker ones are refused (like GuardsConfig, D38)
+        for name, floor in (("human_positive_min", 7), ("min_human_kappa", 0.6), ("min_positives", 10),
+                            ("min_judge_spearman", 0.5)):
+            if getattr(self, name) < floor:
+                raise ValueError(f"{name} {getattr(self, name)} < {floor} weakens the pre-registered freeze rules")
+        return self
+
 
 class Config(BaseModel):
     T: date

@@ -6,10 +6,14 @@ Inputs: system_outputs[system][topic] = list of gaps; pools[topic] = future pool
   topics raise ValueError). If it does not exist yet, dev_topics must be passed and every topic must be in it.
 - Systems S, A and B only. C raises ValueError: C is tuned on dev judge scores, so its pairs would bias the threshold.
 - Candidates: for each gap, the matcher's top-20 shortlist of the pool (what the judge actually sees) that has a
-  judge score. Strata = (system, judge score bin); bins 1-3, 4-6, 7-8, 9-10. Each stratum is shuffled with
-  random.Random(seed), then strata are drawn round-robin, which gives equal quotas and hands any shortfall to the
-  strata that still have candidates. The result is shuffled again so file order reveals no stratum.
-- pair_id is an opaque sha256 prefix of (system, topic, gap rank, gap text, paper id).
+  judge score, at most 2 per gap per score bin (seeded choice), so a few gaps cannot fill the sparse high bins.
+  Strata = (system, judge score bin); bins 1-3, 4-6, 7-8, 9-10. Each stratum is shuffled with random.Random(seed),
+  then strata are drawn round-robin, which gives equal quotas and hands any shortfall to the strata that still have
+  candidates. The result is shuffled again so file order reveals no stratum.
+- pair_id = sha256(salt NUL index)[:12], index = position in the output: it encodes nothing about the pair. The salt
+  is a per-run random value kept only in the key file.
+- write_pair_files splits the output: pairs_blind.json (pair_id, gap_text, paper_title, paper_abstract) for the
+  labelers and pairs_key.json (salt; pair_id -> system, topic, paper_id, judge_score) for validation only.
 """
 import hashlib
 import json
@@ -59,12 +63,13 @@ def _bin(score: int) -> int:
 
 def make_pairs(system_outputs: dict[str, dict[str, list[Gap]]], pools: dict[str, list[Paper]],
                judge_scores: dict[str, dict[str, list[dict[str, int]]]], n: int = 100, seed: int = 0, *,
-               dev_topics: list[str] | None = None, split_path: Path | str = SPLIT_PATH,
-               embedder=None) -> list[Pair]:
+               salt: str, dev_topics: list[str] | None = None, split_path: Path | str = SPLIT_PATH,
+               embedder=None, per_gap_bin: int = 2) -> list[Pair]:
     _guard("make_pairs")
     if bad := sorted(set(system_outputs) - set(SYSTEMS)):
         raise ValueError(f"pairs come from systems S, A and B only; refused: {bad}")
     _check_topics({t for s in system_outputs.values() for t in s}, dev_topics, split_path)
+    rng = random.Random(seed)
     strata: dict[tuple[str, int], list[Pair]] = {}
     for system in sorted(system_outputs):
         for topic in sorted(system_outputs[system]):
@@ -72,14 +77,14 @@ def make_pairs(system_outputs: dict[str, dict[str, list[Gap]]], pools: dict[str,
             if len(gaps) != len(scores):
                 raise ValueError(f"{system}/{topic}: {len(gaps)} gaps but {len(scores)} judge score dicts")
             for gap, sc in zip(gaps, scores):
+                by_bin: dict[int, list[Pair]] = {}
                 for p in top_k_similar(gap, pools[topic], K, embedder=embedder):
-                    if p.id not in sc:
-                        continue
-                    key = "\0".join([system, topic, str(gap.rank), gap.text, p.id]).encode()
-                    strata.setdefault((system, _bin(sc[p.id])), []).append(Pair(
-                        pair_id=hashlib.sha256(key).hexdigest()[:16], topic=topic, system=system, gap_text=gap.text,
-                        paper_id=p.id, paper_title=p.title, paper_abstract=p.abstract, judge_score=sc[p.id]))
-    rng = random.Random(seed)
+                    if p.id in sc:
+                        by_bin.setdefault(_bin(sc[p.id]), []).append(Pair(
+                            pair_id="", topic=topic, system=system, gap_text=gap.text, paper_id=p.id,
+                            paper_title=p.title, paper_abstract=p.abstract, judge_score=sc[p.id]))
+                for b, cands in sorted(by_bin.items()):
+                    strata.setdefault((system, b), []).extend(rng.sample(cands, min(per_gap_bin, len(cands))))
     queues = []
     for k in sorted(strata):
         rng.shuffle(strata[k])
@@ -91,4 +96,43 @@ def make_pairs(system_outputs: dict[str, dict[str, list[Gap]]], pools: dict[str,
             if q and len(out) < n:
                 out.append(q.pop())
     rng.shuffle(out)
-    return out
+    return assign_ids(out, salt)
+
+
+def assign_ids(pairs: list[Pair], salt: str) -> list[Pair]:
+    return [p.model_copy(update={"pair_id": hashlib.sha256(f"{salt}\0{i}".encode()).hexdigest()[:12]})
+            for i, p in enumerate(pairs)]
+
+
+BLIND_FIELDS = ("pair_id", "gap_text", "paper_title", "paper_abstract")
+KEY_FIELDS = ("system", "topic", "paper_id", "judge_score")
+
+
+def _create(path: Path, obj) -> None:
+    with open(path, "x") as f:  # never overwrite pairs that may already be labeled
+        f.write(json.dumps(obj, indent=2) + "\n")
+
+
+def write_pair_files(pairs: list[Pair], salt: str, out_dir: Path | str) -> tuple[Path, Path]:
+    out_dir = Path(out_dir)
+    blind, key = out_dir / "pairs_blind.json", out_dir / "pairs_key.json"
+    if blind.exists() or key.exists():
+        raise FileExistsError(f"{blind} or {key} already exists")
+    _create(key, {"salt": salt, "pairs": {p.pair_id: {k: getattr(p, k) for k in KEY_FIELDS} for p in pairs}})
+    _create(blind, [{k: getattr(p, k) for k in BLIND_FIELDS} for p in pairs])
+    return blind, key
+
+
+def read_blind(path: Path | str) -> list[dict]:
+    """The labelers' file. Refuses any record with a key other than BLIND_FIELDS (system, topic, judge_score...)."""
+    rows = json.loads(Path(path).read_text())
+    for r in rows:
+        if extra := sorted(set(r) - set(BLIND_FIELDS)):
+            raise ValueError(f"{path} is not a blind pairs file: it has keys {extra}")
+        if missing := sorted(set(BLIND_FIELDS) - set(r)):
+            raise ValueError(f"{path} records lack {missing}")
+    return rows
+
+
+def read_key(path: Path | str) -> dict[str, dict]:
+    return json.loads(Path(path).read_text())["pairs"]

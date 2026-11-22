@@ -1,5 +1,6 @@
 import json
 import math
+import pathlib
 import os
 from collections import Counter
 from datetime import date
@@ -10,7 +11,7 @@ import pytest
 from navigator.labeling import cli
 from navigator.labeling.agreement import (Label, array_vs_pair_gap, binarize, cohens_kappa, count_positives,
                                           fit_threshold, validate_judge)
-from navigator.labeling.make_pairs import BINS, Pair, make_pairs
+from navigator.labeling.make_pairs import BINS, Pair, make_pairs, write_pair_files
 from navigator.scoring import judge, matcher
 from navigator.scoring.freeze import FrozenMismatch, JudgeNotFrozen, assert_frozen_matches, freeze_judge
 from navigator.types import Gap, Paper
@@ -151,12 +152,37 @@ def test_validate_judge_ok_to_freeze_rules():
     la, lb = L(low, "a"), L(low, "b")
     r = validate_judge(la, lb, {l.pair_id: l.score for l in la})
     assert r["n_positives"] == 3 and not r["ok_to_freeze"]
-    # thresholds are configurable
-    r = validate_judge(la, lb, {l.pair_id: l.score for l in la}, min_positives=3)
-    assert r["ok_to_freeze"]
+    # rules can be made stricter, never weaker
+    assert not validate_judge(a, b, js, min_positives=13)["ok_to_freeze"]
+    with pytest.raises(ValueError):
+        validate_judge(la, lb, {l.pair_id: l.score for l in la}, min_positives=3)
     # pair id sets must match
     with pytest.raises(ValueError):
         validate_judge(a, b[:-1], js)
+
+
+def test_validation_config_rejects_weaker_rules():
+    from navigator.config.loader import JudgeValidationConfig
+    for bad in ({"min_human_kappa": 0.59}, {"min_positives": 9}, {"min_judge_spearman": 0.49},
+                {"human_positive_min": 6}):
+        with pytest.raises(ValueError):
+            JudgeValidationConfig(**bad)
+    JudgeValidationConfig(min_human_kappa=0.7, min_positives=12, min_judge_spearman=0.6)  # stricter is fine
+
+
+def test_validate_refuses_same_labeler_name_in_two_files():
+    base = [1, 5, 9, 2]
+    with pytest.raises(ValueError, match="labeler"):
+        validate_judge(L(base, "a"), L([2, 5, 9, 1], "a"), {f"p{i}": 5 for i in range(4)})
+    mixed = L(base, "a")[:2] + L(base, "c")[2:]
+    with pytest.raises(ValueError, match="labeler"):
+        validate_judge(mixed, L(base, "b"), {f"p{i}": 5 for i in range(4)})
+
+
+def test_partial_pair_failure_lists_missing_ids():
+    base = [1, 5, 9, 2]
+    with pytest.raises(ValueError, match="p3"):
+        validate_judge(L(base, "a"), L(base, "b"), {f"p{i}": 5 for i in range(3)})
 
 
 # --- pairs ---
@@ -181,6 +207,7 @@ def fixture_inputs(topics=("t1", "t2"), systems=SYSTEMS, n_gaps=4, n_papers=30):
 def mk(outputs, pools, scores, **kw):
     kw.setdefault("dev_topics", sorted(pools))
     kw.setdefault("split_path", "/nonexistent/split.json")
+    kw.setdefault("salt", "testsalt")
     return make_pairs(outputs, pools, scores, embedder=HashEmb(), **kw)
 
 
@@ -245,50 +272,140 @@ def test_pairs_deterministic_for_seed():
     b = mk(*fixture_inputs(), n=30, seed=1)
     c = mk(*fixture_inputs(), n=30, seed=2)
     assert a == b and a != c
+    d = mk(*fixture_inputs(), n=30, seed=1, salt="other")
+    assert [p.paper_id for p in d] == [p.paper_id for p in a] and {p.pair_id for p in d}.isdisjoint(p.pair_id for p in a)
+
+
+def test_pairs_capped_per_gap_per_bin():
+    outputs, pools, scores = fixture_inputs(n_gaps=1)
+    pairs = mk(outputs, pools, scores, n=1000)
+    cells = Counter((p.system, p.topic, p.gap_text, _bin(p.judge_score)) for p in pairs)
+    assert max(cells.values()) == 2
+
+
+def test_make_pairs_writes_blind_and_key_files(tmp_path):
+    pairs = mk(*fixture_inputs(), n=24)
+    blind, key = write_pair_files(pairs, "testsalt", tmp_path)
+    assert blind == tmp_path / "pairs_blind.json" and key == tmp_path / "pairs_key.json"
+    b, k = json.loads(blind.read_text()), json.loads(key.read_text())
+    assert [r["pair_id"] for r in b] == [p.pair_id for p in pairs]
+    assert k["salt"] == "testsalt"
+    for p in pairs:
+        assert k["pairs"][p.pair_id] == {"system": p.system, "topic": p.topic, "paper_id": p.paper_id,
+                                         "judge_score": p.judge_score}
+    with pytest.raises(FileExistsError):  # never overwrite pairs that may already be labeled
+        write_pair_files(pairs, "testsalt", tmp_path)
+
+
+def test_blind_file_has_no_system_topic_score_or_encoding_pair_ids(tmp_path):
+    pairs = mk(*fixture_inputs(), n=24)
+    blind, _ = write_pair_files(pairs, "testsalt", tmp_path)
+    text = blind.read_text()
+    rows = json.loads(text)
+    assert all(set(r) == {"pair_id", "gap_text", "paper_title", "paper_abstract"} for r in rows)
+    for word in ("system", "topic", "judge", "score", "paper_id"):
+        assert word not in text
+    import hashlib
+    for i, (r, p) in enumerate(zip(rows, pairs)):
+        assert r["pair_id"] == hashlib.sha256(f"testsalt\0{i}".encode()).hexdigest()[:12]
+        assert p.paper_id not in r["pair_id"] and p.topic not in r["pair_id"]
 
 
 # --- freeze ---
 
-def test_freeze_writes_once_and_records_prompt_hash(tmp_path):
+def prompt_copy(tmp_path):
     prompt = tmp_path / "judge_prompt.txt"
     prompt.write_text("# judge_prompt v9\nrate things\n")
-    out = tmp_path / "frozen.json"
-    rec = freeze_judge(prompt_path=prompt, mode="pair", threshold=7, model="m", provider="anthropic", path=out)
-    got = json.loads(out.read_text())
+    jpy = tmp_path / "judge.py"
+    jpy.write_bytes(pathlib.Path(judge.__file__).read_bytes())
+    return prompt, jpy
+
+
+def freeze_kw(prompt, jpy, **kw):
+    return dict(dict(prompt_path=prompt, judge_py_path=jpy, mode="array", threshold=7, model="m",
+                     provider="anthropic"), **kw)
+
+
+def test_freeze_writes_once_and_records_prompt_hash(tmp_path):
     import hashlib
+    prompt, jpy = prompt_copy(tmp_path)
+    out = tmp_path / "frozen.json"
+    rec = freeze_judge(**freeze_kw(prompt, jpy, mode="pair"), path=out)
+    got = json.loads(out.read_text())
     assert got == rec and got["prompt_sha256"] == hashlib.sha256(prompt.read_bytes()).hexdigest()
+    assert got["judge_py_sha256"] == hashlib.sha256(jpy.read_bytes()).hexdigest()
     assert got["prompt_version"] == "v9" and got["mode"] == "pair" and got["threshold"] == 7 and got["model"] == "m"
     with pytest.raises(FileExistsError):
-        freeze_judge(prompt_path=prompt, mode="array", threshold=5, model="m", provider="anthropic", path=out)
+        freeze_judge(**freeze_kw(prompt, jpy, threshold=5), path=out)
     assert json.loads(out.read_text()) == got
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def check(prompt, jpy, out, **kw):
+    kw = dict(dict(threshold=7, model="m", provider="anthropic"), **kw)
+    mode = kw.pop("mode", "array")
+    return assert_frozen_matches(prompt, mode, judge_py_path=jpy, path=out, **kw)
 
 
 def test_assert_frozen_matches_detects_prompt_change(tmp_path):
-    prompt = tmp_path / "judge_prompt.txt"
-    prompt.write_text("# judge_prompt v9\nrate things\n")
+    prompt, jpy = prompt_copy(tmp_path)
     out = tmp_path / "frozen.json"
     with pytest.raises(JudgeNotFrozen):
-        assert_frozen_matches(prompt, "array", path=out)
-    freeze_judge(prompt_path=prompt, mode="array", threshold=7, model="m", provider="anthropic", path=out)
-    assert_frozen_matches(prompt, "array", path=out)
-    assert_frozen_matches(prompt, "array", threshold=7, path=out)
-    with pytest.raises(FrozenMismatch):
-        assert_frozen_matches(prompt, "pair", path=out)
-    with pytest.raises(FrozenMismatch):
-        assert_frozen_matches(prompt, "array", threshold=6, path=out)
+        check(prompt, jpy, out)
+    freeze_judge(**freeze_kw(prompt, jpy), path=out)
+    check(prompt, jpy, out)
+    for bad in ({"mode": "pair"}, {"threshold": 6}):
+        with pytest.raises(FrozenMismatch):
+            check(prompt, jpy, out, **bad)
     prompt.write_text("# judge_prompt v9\nrate things kindly\n")
     with pytest.raises(FrozenMismatch):
-        assert_frozen_matches(prompt, "array", path=out)
+        check(prompt, jpy, out)
+
+
+def test_changing_judge_py_constant_trips_frozen_check(tmp_path):
+    prompt, jpy = prompt_copy(tmp_path)
+    out = tmp_path / "frozen.json"
+    freeze_judge(**freeze_kw(prompt, jpy), path=out)
+    jpy.write_text(jpy.read_text().replace("ABSTRACT_CHARS = 1200", "ABSTRACT_CHARS = 1300"))
+    with pytest.raises(FrozenMismatch, match="judge.py"):
+        check(prompt, jpy, out)
+
+
+def test_configured_judge_model_must_match_frozen(tmp_path):
+    prompt, jpy = prompt_copy(tmp_path)
+    out = tmp_path / "frozen.json"
+    freeze_judge(**freeze_kw(prompt, jpy), path=out)
+    for bad in ({"model": "other"}, {"provider": "groq"}, {"model": None}):
+        with pytest.raises(FrozenMismatch):
+            check(prompt, jpy, out, **bad)
+
+
+def test_freeze_failure_leaves_nothing_frozen(tmp_path, monkeypatch):
+    from navigator.scoring import freeze
+    real, calls = os.replace, []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(src, dst)
+    monkeypatch.setattr(freeze.os, "replace", flaky)
+    a, b = tmp_path / "threshold.json", tmp_path / "frozen.json"
+    with pytest.raises(OSError):
+        freeze.write_records({a: {"x": 1}, b: {"y": 2}})
+    assert not a.exists() and not b.exists() and list(tmp_path.iterdir()) == []
 
 
 # --- CLI ---
 
-def pairs_file(tmp_path, n=3):
-    pairs = [Pair(pair_id=f"id{i}", topic="t1", system="SYSMARK", gap_text=f"gap text {i}", paper_id=f"x{i}",
-                  paper_title=f"title {i}", paper_abstract=f"abstract {i}", judge_score=9) for i in range(n)]
-    path = tmp_path / "pairs.json"
-    cli.write_pairs(pairs, path)
-    return path
+def blind_file(tmp_path, n=3, **over):
+    pairs = [Pair(pair_id="", topic="TOPICMARK", system="SYSMARK", gap_text=over.get("gap", f"gap text {i}"),
+                  paper_id=f"PAPERMARK{i}", paper_title=f"title {i}",
+                  paper_abstract=over.get("abstract", f"abstract {i}"), judge_score=9) for i in range(n)]
+    from navigator.labeling.make_pairs import assign_ids
+    pairs = assign_ids(pairs, "salt")
+    blind, key = write_pair_files(pairs, "salt", tmp_path)
+    return blind, key, pairs
 
 
 def feeder(answers):
@@ -297,10 +414,12 @@ def feeder(answers):
 
 
 def test_cli_label_blind_resume_and_separate_files(tmp_path):
-    path = pairs_file(tmp_path)
+    path, _, _ = blind_file(tmp_path)
     other = tmp_path / "labels_bob.jsonl"
     other.write_text('{"pair_id": "id0", "labeler": "bob", "score": 2}\n')
-    os.chmod(other, 0)  # any attempt to open the other labeler's file fails the test
+    key = tmp_path / "pairs_key.json"
+    os.chmod(other, 0)  # any attempt to open the other labeler's file (or the key) fails the test
+    os.chmod(key, 0)
     shown = []
     try:
         # bad inputs are re-asked; q stops after two labels
@@ -310,7 +429,6 @@ def test_cli_label_blind_resume_and_separate_files(tmp_path):
         rows = [json.loads(line) for line in own.read_text().splitlines()]
         assert [r["score"] for r in rows] == [4, 8] and all(r["labeler"] == "alice" for r in rows)
         text = "\n".join(map(str, shown))
-        assert "SYSMARK" not in text and "9" not in text and "judge" not in text.lower()
         assert "gap text" in text and "title" in text and "abstract" in text
         assert all(line in text for line in judge.RUBRIC)
         # resume: only the third pair is asked
@@ -321,17 +439,48 @@ def test_cli_label_blind_resume_and_separate_files(tmp_path):
         assert cli.label_session(path, "alice", input_fn=feeder([]), print_fn=shown.append) == 0
     finally:
         os.chmod(other, 0o600)
+        os.chmod(key, 0o600)
     assert other.read_text() == '{"pair_id": "id0", "labeler": "bob", "score": 2}\n'
     with pytest.raises(ValueError):
         cli.label_session(path, "../evil", input_fn=feeder([]), print_fn=shown.append)
 
 
+def test_cli_display_hides_pair_id_topic_and_system(tmp_path):
+    path, _, pairs = blind_file(tmp_path)
+    shown = []
+    cli.label_session(path, "alice", input_fn=feeder(["5"] * 3), print_fn=shown.append)
+    text = "\n".join(shown)
+    for secret in ("SYSMARK", "TOPICMARK", "PAPERMARK", "9", "judge", "score", *(p.pair_id for p in pairs)):
+        assert secret.lower() not in text.lower().replace("score 1-10", "")
+
+
+def test_cli_refuses_file_with_judge_score_or_system_keys(tmp_path):
+    for leak in ("system", "topic", "judge_score"):
+        p = tmp_path / f"{leak}.json"
+        p.write_text(json.dumps([{"pair_id": "a", "gap_text": "g", "paper_title": "t", "paper_abstract": "x",
+                                  leak: "S"}]))
+        with pytest.raises(ValueError, match=leak):
+            cli.label_session(p, "alice", input_fn=feeder([]), print_fn=lambda *_: None)
+        assert not (tmp_path / "labels_alice.jsonl").exists()
+
+
+def test_labeling_display_uses_judge_clipping(tmp_path):
+    long_gap, long_abs = "G" * 700 + "<b>", "A" * 1300
+    path, _, _ = blind_file(tmp_path, n=1, gap=long_gap, abstract=long_abs)
+    shown = []
+    cli.label_session(path, "alice", input_fn=feeder(["5"]), print_fn=shown.append)
+    text = "\n".join(shown)
+    assert "G" * 600 in text and "G" * 601 not in text
+    assert "A" * 1200 in text and "A" * 1201 not in text
+    g, t, a = judge.judge_view(long_gap, "title 0", long_abs)
+    assert g in text and a in text
+
+
 def test_cli_label_order_differs_per_labeler(tmp_path):
-    path = pairs_file(tmp_path, n=8)
+    path, _, _ = blind_file(tmp_path, n=8)
     order = {}
     for who in ("alice", "bob"):
-        shown = []
-        cli.label_session(path, who, input_fn=feeder(["5"] * 8), print_fn=shown.append)
+        cli.label_session(path, who, input_fn=feeder(["5"] * 8), print_fn=lambda *_: None)
         order[who] = [json.loads(line)["pair_id"] for line in (tmp_path / f"labels_{who}.jsonl").read_text().splitlines()]
     assert sorted(order["alice"]) == sorted(order["bob"]) and order["alice"] != order["bob"]
 
@@ -342,27 +491,103 @@ def test_rubric_text_shared_with_judge_prompt():
     assert cli.RUBRIC is judge.RUBRIC
 
 
-def test_cli_validate_and_freeze_end_to_end(tmp_path, monkeypatch, capsys):
+# --- validate / freeze end to end ---
+
+BASE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] * 3
+
+
+@pytest.fixture
+def labeled(tmp_path, monkeypatch):
     from navigator.labeling import agreement
     from navigator.scoring import freeze
     monkeypatch.setattr(freeze, "FROZEN_PATH", tmp_path / "frozen.json")
     monkeypatch.setattr(agreement, "THRESHOLD_PATH", tmp_path / "threshold.json")
-    base = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] * 3
-    pairs = [Pair(pair_id=f"p{i}", topic="t", system="S", gap_text="g", paper_id=f"x{i}", paper_title="t",
-                  paper_abstract="a", judge_score=s) for i, s in enumerate(base)]
-    path = tmp_path / "pairs.json"
-    cli.write_pairs(pairs, path)
-    for who in ("a", "b"):
-        (tmp_path / f"labels_{who}.jsonl").write_text(
-            "".join(json.dumps({"pair_id": f"p{i}", "labeler": who, "score": s}) + "\n" for i, s in enumerate(base)))
-    args = ["--pairs", str(path), "--labels-a", str(tmp_path / "labels_a.jsonl"),
-            "--labels-b", str(tmp_path / "labels_b.jsonl")]
-    assert cli.main(["validate", *args]) == 0 and not (tmp_path / "frozen.json").exists()
-    assert cli.main(["freeze", *args, "--mode", "pair"]) == 2  # pair mode needs pair scores
-    assert cli.main(["freeze", *args, "--mode", "array"]) == 0
-    rec = json.loads((tmp_path / "frozen.json").read_text())
+    from navigator.labeling.make_pairs import assign_ids
+    pairs = assign_ids([Pair(pair_id="", topic="t", system="S", gap_text=f"g{i}", paper_id=f"x{i}", paper_title="t",
+                             paper_abstract="a", judge_score=s) for i, s in enumerate(BASE)], "salt")
+    blind, key = write_pair_files(pairs, "salt", tmp_path)
+
+    def labels(who, scores):
+        f = tmp_path / f"labels_{who}.jsonl"
+        f.write_text("".join(json.dumps({"pair_id": p.pair_id, "labeler": who, "score": s}) + "\n"
+                             for p, s in zip(pairs, scores)))
+        return f
+
+    def pair_scores(scores, name="pair_scores.json"):
+        f = tmp_path / name
+        f.write_text(json.dumps({p.pair_id: s for p, s in zip(pairs, scores)}))
+        return f
+
+    def args(a="a", b="b", ps=True):
+        out = ["--blind", str(blind), "--key", str(key), "--labels-a", str(tmp_path / f"labels_{a}.jsonl"),
+               "--labels-b", str(tmp_path / f"labels_{b}.jsonl")]
+        return out + (["--pair-scores", str(pair_scores(BASE))] if ps else [])
+    labels("a", BASE)
+    labels("b", BASE)
+    return dict(tmp=tmp_path, pairs=pairs, blind=blind, key=key, labels=labels, pair_scores=pair_scores, args=args)
+
+
+def test_cli_validate_and_freeze_end_to_end(labeled):
+    t = labeled["tmp"]
+    assert cli.main(["validate", *labeled["args"]()]) == 0 and not (t / "frozen.json").exists()
+    assert cli.main(["freeze", *labeled["args"](), "--mode", "array"]) == 0
+    rec = json.loads((t / "frozen.json").read_text())
     assert rec["mode"] == "array" and rec["threshold"] == 7
-    assert json.loads((tmp_path / "threshold.json").read_text())["threshold"] == 7
-    assert_frozen_matches(judge.PROMPT_PATH, "array", threshold=7)
+    assert json.loads((t / "threshold.json").read_text())["threshold"] == 7
     with pytest.raises(FileExistsError):
-        cli.main(["freeze", *args, "--mode", "array"])
+        cli.main(["freeze", *labeled["args"](), "--mode", "array"])
+
+
+def test_validate_refuses_same_file_twice(labeled):
+    with pytest.raises(ValueError, match="same"):
+        cli.main(["validate", *labeled["args"]("a", "a")])
+    t = labeled["tmp"]
+    link = t / "labels_a2.jsonl"
+    os.symlink(t / "labels_a.jsonl", link)
+    with pytest.raises(ValueError, match="same"):
+        cli.main(["validate", *labeled["args"]("a", "a2")])
+
+
+def test_validate_refuses_identical_label_content(labeled):
+    t = labeled["tmp"]
+    (t / "labels_c.jsonl").write_bytes((t / "labels_a.jsonl").read_bytes())
+    with pytest.raises(ValueError, match="identical"):
+        cli.main(["validate", *labeled["args"]("a", "c")])
+
+
+def test_freeze_requires_pair_scores(labeled):
+    with pytest.raises(SystemExit):
+        cli.main(["freeze", *labeled["args"](ps=False), "--mode", "array"])
+    assert not (labeled["tmp"] / "frozen.json").exists()
+
+
+def test_freeze_refuses_array_when_pair_recommended(labeled, capsys):
+    a = labeled["args"](ps=False)
+    off = [min(10, s + 2) for s in BASE]  # pair mode differs by about 2 points
+    a += ["--pair-scores", str(labeled["pair_scores"](off, "off.json"))]
+    assert cli.main(["freeze", *a, "--mode", "array"]) == 2
+    assert "pair" in capsys.readouterr().err
+    assert not (labeled["tmp"] / "frozen.json").exists() and not (labeled["tmp"] / "threshold.json").exists()
+
+
+def test_frozen_json_records_report_rules_and_hashes(labeled):
+    import hashlib
+    t = labeled["tmp"]
+    assert cli.main(["freeze", *labeled["args"](), "--mode", "array"]) == 0
+    rec = json.loads((t / "frozen.json").read_text())
+    assert rec["validation"]["array"]["ok_to_freeze"] and "array_vs_pair" in rec["validation"]
+    assert rec["rules"] == {"human_positive_min": 7, "min_human_kappa": 0.6, "min_positives": 10,
+                            "min_judge_spearman": 0.5}
+    sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()  # noqa: E731
+    assert rec["files"]["pairs_blind"] == sha(labeled["blind"]) and rec["files"]["pairs_key"] == sha(labeled["key"])
+    assert rec["files"]["labels_a"] == sha(t / "labels_a.jsonl") and rec["files"]["labels_b"] == sha(t / "labels_b.jsonl")
+    assert rec["files"]["pair_scores"] == sha(t / "pair_scores.json")
+    assert len(rec["judge_py_sha256"]) == 64
+
+
+def test_pair_mode_scores_from_blind_and_key(labeled):
+    from tests.test_judge import FakeJudge
+    fake = FakeJudge(lambda user: '{"c1": 6}')
+    fake.spec = None
+    got = cli.pair_mode_scores(labeled["blind"], labeled["key"], fake)
+    assert got == {p.pair_id: 6 for p in labeled["pairs"]}

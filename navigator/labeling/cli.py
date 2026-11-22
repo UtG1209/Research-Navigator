@@ -1,15 +1,16 @@
 """Hand-labeling CLI (Task 12). See docs/labeling-howto.md.
 
-  python -m navigator.labeling.cli make-pairs --outputs O.json --pools P.json --judge-scores J.json --out pairs.json
-                                              [--dev-topics t1,t2] [--n 100] [--seed 0]
-  python -m navigator.labeling.cli label --labeler NAME --pairs pairs.json
-  python -m navigator.labeling.cli validate --pairs pairs.json --labels-a A.jsonl --labels-b B.jsonl [--pair-scores S.json]
-  python -m navigator.labeling.cli freeze --pairs pairs.json --labels-a A.jsonl --labels-b B.jsonl --mode array|pair
-                                          [--pair-scores S.json]
+  make-pairs  --outputs O.json --pools P.json --judge-scores J.json --out-dir DIR [--dev-topics t1,t2] [--n] [--seed]
+              writes DIR/pairs_blind.json (for labelers) and DIR/pairs_key.json (never given to labelers)
+  label       --labeler NAME --pairs DIR/pairs_blind.json
+  pair-scores --blind B --key K --out pair_scores.json --cap USD     (pair-mode judge scores, live LLM calls)
+  validate    --blind B --key K --labels-a A.jsonl --labels-b B.jsonl [--pair-scores S.json]
+  freeze      --blind B --key K --labels-a A.jsonl --labels-b B.jsonl --pair-scores S.json --mode array|pair
 
-label is blind: it shows only the gap, the paper title and abstract and the judge's rubric, never the judge score,
-the system or the topic. Order is a fixed shuffle per labeler. Each label is appended to labels_<NAME>.jsonl next to
-the pairs file at once (resume skips labeled pair ids). It never opens another labeler's file.
+label is blind: it accepts only a blind pairs file and shows only the gap, the paper title and abstract (exactly as
+the judge sees them) and the judge's rubric; never a pair id, judge score, system or topic. Order is a fixed shuffle
+per labeler. Each label is appended to labels_<NAME>.jsonl next to the pairs file at once (resume skips labeled
+pair ids). It never opens another labeler's file or the key file.
 """
 import argparse
 import hashlib
@@ -17,24 +18,19 @@ import json
 import os
 import random
 import re
+import secrets
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from navigator.labeling.agreement import Label, array_vs_pair_gap, fit_threshold, validate_judge
-from navigator.labeling.make_pairs import Pair, make_pairs
-from navigator.scoring.judge import PROMPT_PATH, RUBRIC, judge_gap
+from navigator.labeling import agreement
+from navigator.labeling.agreement import Label, array_vs_pair_gap, threshold_record, validate_judge
+from navigator.labeling.make_pairs import make_pairs, read_blind, read_key, write_pair_files
+from navigator.scoring import freeze
+from navigator.scoring.judge import PROMPT_PATH, RUBRIC, judge_gap, judge_view
 from navigator.types import Gap, Paper
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def write_pairs(pairs: list[Pair], path: Path | str) -> None:
-    Path(path).write_text(json.dumps([p.model_dump() for p in pairs], indent=2) + "\n")
-
-
-def read_pairs(path: Path | str) -> list[Pair]:
-    return [Pair(**d) for d in json.loads(Path(path).read_text())]
 
 
 def labels_path(pairs_path: Path | str, labeler: str) -> Path:
@@ -60,21 +56,21 @@ def _ask(input_fn, print_fn) -> int | None:
 def label_session(pairs_path: Path | str, labeler: str, *, input_fn=input, print_fn=print) -> int:
     """Label the remaining pairs; returns how many were labeled in this session."""
     out = labels_path(pairs_path, labeler)
+    pairs = sorted(read_blind(pairs_path), key=lambda p: p["pair_id"])  # refuses a non-blind file
     done = {x.pair_id for x in read_labels(out)} if out.exists() else set()
-    pairs = sorted(read_pairs(pairs_path), key=lambda p: p.pair_id)
     random.Random(hashlib.sha256(labeler.encode()).hexdigest()).shuffle(pairs)
-    todo = [p for p in pairs if p.pair_id not in done]
+    todo = [p for p in pairs if p["pair_id"] not in done]
     print_fn("Rate whether the paper works on THIS specific gap (1-10 scale):\n" + "\n".join(RUBRIC)
              + "\nUse the values in between when a paper falls between these anchors.")
     n = 0
     for p in todo:
-        print_fn(f"\n--- next pair ---\nGAP:\n{p.gap_text}\n\nPAPER TITLE:\n{p.paper_title}\n\n"
-                 f"PAPER ABSTRACT:\n{p.paper_abstract}\n")
+        gap, title, abstract = judge_view(p["gap_text"], p["paper_title"], p["paper_abstract"])
+        print_fn(f"\n--- next pair ---\nGAP:\n{gap}\n\nPAPER TITLE:\n{title}\n\nPAPER ABSTRACT:\n{abstract}\n")
         score = _ask(input_fn, print_fn)
         if score is None:
             break
         with open(out, "a") as f:  # append and sync each label so nothing is lost on a crash
-            f.write(json.dumps({"pair_id": p.pair_id, "labeler": labeler, "score": score,
+            f.write(json.dumps({"pair_id": p["pair_id"], "labeler": labeler, "score": score,
                                 "time": datetime.now(timezone.utc).isoformat()}) + "\n")
             f.flush()
             os.fsync(f.fileno())
@@ -83,34 +79,65 @@ def label_session(pairs_path: Path | str, labeler: str, *, input_fn=input, print
     return n
 
 
-def pair_mode_scores(pairs: list[Pair], llm) -> dict[str, int]:
-    """Judge score of each pair alone in pair mode, for array_vs_pair_gap (pairs that fail twice are left out)."""
-    out = {}
-    for p in pairs:
-        paper = Paper(id=p.paper_id, title=p.paper_title, abstract=p.paper_abstract, published=date.min, source="pair")
-        r = judge_gap(Gap(text=p.gap_text, rank=1), [paper], llm, mode="pair")
+def pair_mode_scores(blind_path: Path | str, key_path: Path | str, llm) -> dict[str, int]:
+    """Judge score of each pair alone in pair mode (pairs the judge fails on twice are left out; validate then
+    lists them, rerun for those)."""
+    key, out = read_key(key_path), {}
+    for p in read_blind(blind_path):
+        paper = Paper(id=key[p["pair_id"]]["paper_id"], title=p["paper_title"], abstract=p["paper_abstract"],
+                      published=date.min, source="pair")
+        r = judge_gap(Gap(text=p["gap_text"], rank=1), [paper], llm, mode="pair")
         if r.ok:
-            out[p.pair_id] = r.best
+            out[p["pair_id"]] = r.best
     return out
 
 
-def _mean_human(la: list[Label], lb: list[Label], ids: list[str]) -> list[float]:
-    a, b = {x.pair_id: x.score for x in la}, {x.pair_id: x.score for x in lb}
-    return [(a[i] + b[i]) / 2 for i in ids]
+def _independent(path_a: str, path_b: str) -> None:
+    a, b = Path(path_a), Path(path_b)
+    if a.resolve() == b.resolve():
+        raise ValueError("labels A and B are the same file; two independent labelers are required")
+    if freeze.sha256_file(a) == freeze.sha256_file(b):
+        raise ValueError("labels A and B have identical content; two independent labelers are required")
 
 
-def _report(a, rules: dict) -> tuple[dict, dict[str, dict[str, int]], list[float]]:
-    """Validation report for array mode (and pair mode, if pair scores are given); scores by mode; mean human."""
+def _report(a, rules: dict) -> tuple[dict, dict[str, dict[str, int]], list[float], list[str]]:
+    """Validation report per mode (pair mode if pair scores are given), scores by mode, mean human, pair ids."""
+    _independent(a.labels_a, a.labels_b)
     la, lb = read_labels(a.labels_a), read_labels(a.labels_b)
-    scores = {"array": {p.pair_id: p.judge_score for p in read_pairs(a.pairs)}}
+    key = read_key(a.key)
+    if sorted(key) != sorted(p["pair_id"] for p in read_blind(a.blind)):
+        raise ValueError("blind and key files do not hold the same pairs")
+    scores = {"array": {i: k["judge_score"] for i, k in key.items()}}
     if a.pair_scores:
         scores["pair"] = json.loads(Path(a.pair_scores).read_text())
     rep = {mode: validate_judge(la, lb, sc, **rules) for mode, sc in scores.items()}  # raises unless ids match
-    ids = sorted(scores["array"])
-    mean = _mean_human(la, lb, ids)
+    ids = sorted(key)
+    hb, hc = {x.pair_id: x.score for x in la}, {x.pair_id: x.score for x in lb}
+    mean = [(hb[i] + hc[i]) / 2 for i in ids]
     if "pair" in scores:
         rep["array_vs_pair"] = vars(array_vs_pair_gap(mean, *([scores[m][i] for i in ids] for m in ("array", "pair"))))
-    return rep, scores, mean
+    return rep, scores, mean, ids
+
+
+def _freeze(a, cfg, rep, scores, mean, ids) -> int:
+    if rep["array_vs_pair"]["recommend_pair_mode"] and a.mode == "array":
+        print("refusing to freeze array mode: the array-vs-pair check recommends pair mode", file=sys.stderr)
+        return 2
+    if not rep[a.mode]["ok_to_freeze"]:
+        print(f"refusing to freeze: the pre-registered rules fail for {a.mode} mode", file=sys.stderr)
+        return 2
+    rules = cfg.judge_validation
+    trec = threshold_record(mean, [scores[a.mode][i] for i in ids], rules.human_positive_min, mode=a.mode,
+                            model=cfg.judge.model, provider=cfg.judge.provider)
+    files = {"pairs_blind": a.blind, "pairs_key": a.key, "labels_a": a.labels_a, "labels_b": a.labels_b,
+             "pair_scores": a.pair_scores}
+    frec = freeze.frozen_record(prompt_path=PROMPT_PATH, mode=a.mode, threshold=trec["threshold"],
+                                model=cfg.judge.model, provider=cfg.judge.provider,
+                                evidence={"rules": rules.model_dump(), "validation": rep,
+                                          "files": {k: freeze.sha256_file(v) for k, v in files.items()}})
+    freeze.write_records({agreement.THRESHOLD_PATH: trec, freeze.FROZEN_PATH: frec})  # both or neither
+    print(json.dumps(frec, indent=2))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -120,57 +147,54 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--outputs", required=True, help="JSON: system -> topic -> [gap objects]")
     m.add_argument("--pools", required=True, help="JSON: topic -> [paper objects]")
     m.add_argument("--judge-scores", required=True, help="JSON: system -> topic -> [{paper_id: score} per gap]")
-    m.add_argument("--out", required=True)
+    m.add_argument("--out-dir", required=True)
     m.add_argument("--dev-topics", help="comma-separated; required until navigator/topics/split.json exists")
     m.add_argument("--n", type=int, default=100)
     m.add_argument("--seed", type=int, default=0)
     lab = sub.add_parser("label")
     lab.add_argument("--labeler", required=True)
-    lab.add_argument("--pairs", required=True)
+    lab.add_argument("--pairs", required=True, help="pairs_blind.json")
+    ps = sub.add_parser("pair-scores")
+    for arg in ("--blind", "--key", "--out"):
+        ps.add_argument(arg, required=True)
+    ps.add_argument("--cap", type=float, required=True, help="hard USD spend cap for these judge calls")
     for name in ("validate", "freeze"):
         v = sub.add_parser(name)
-        v.add_argument("--pairs", required=True)
-        v.add_argument("--labels-a", required=True)
-        v.add_argument("--labels-b", required=True)
-        v.add_argument("--pair-scores", help="JSON: pair_id -> pair-mode judge score (pair_mode_scores)")
+        for arg in ("--blind", "--key", "--labels-a", "--labels-b"):
+            v.add_argument(arg, required=True)
+        v.add_argument("--pair-scores", required=name == "freeze", help="JSON: pair_id -> pair-mode judge score")
         if name == "freeze":
             v.add_argument("--mode", required=True, choices=["array", "pair"])
     a = ap.parse_args(argv)
 
+    from navigator.config.loader import Budgets, load_config
+    cfg = load_config(ROOT / "navigator/config/base.yaml")
     if a.cmd == "make-pairs":
         load = lambda p: json.loads(Path(p).read_text())  # noqa: E731
         outputs = {s: {t: [Gap(**g) for g in gs] for t, gs in d.items()} for s, d in load(a.outputs).items()}
         pools = {t: [Paper(**p) for p in ps] for t, ps in load(a.pools).items()}
-        pairs = make_pairs(outputs, pools, load(a.judge_scores), n=a.n, seed=a.seed,
+        salt = secrets.token_hex(16)
+        pairs = make_pairs(outputs, pools, load(a.judge_scores), n=a.n, seed=a.seed, salt=salt,
                            dev_topics=a.dev_topics.split(",") if a.dev_topics else None)
-        write_pairs(pairs, a.out)
-        print(f"wrote {len(pairs)} pairs to {a.out}")
+        blind, key = write_pair_files(pairs, salt, a.out_dir)
+        print(f"wrote {len(pairs)} pairs: {blind} (give to labelers) and {key} (do not give to labelers)")
         return 0
     if a.cmd == "label":
         label_session(a.pairs, a.labeler)
         return 0
-    from navigator.config.loader import load_config
-    cfg = load_config(ROOT / "navigator/config/base.yaml")
-    rep, scores, mean = _report(a, cfg.judge_validation.model_dump())
-    print(json.dumps(rep, indent=2))
-    if a.cmd == "validate":
+    if a.cmd == "pair-scores":
+        from navigator.llm import LLM, SpendTracker
+        if Path(a.out).exists():
+            raise FileExistsError(f"{a.out} exists")
+        llm = LLM(cfg.judge, tracker=SpendTracker(Budgets(per_run_usd=a.cap, per_round_usd=a.cap, total_usd=a.cap)),
+                  cache_dir=ROOT / "cache" / "llm")
+        got = pair_mode_scores(a.blind, a.key, llm)
+        Path(a.out).write_text(json.dumps(got, indent=2) + "\n")
+        print(f"wrote {len(got)} pair-mode scores to {a.out}")
         return 0
-    if a.mode not in scores:
-        print("refusing to freeze pair mode without --pair-scores", file=sys.stderr)
-        return 2
-    if not rep[a.mode]["ok_to_freeze"]:
-        print(f"refusing to freeze: the pre-registered rules fail for {a.mode} mode", file=sys.stderr)
-        return 2
-    from navigator.labeling import agreement
-    from navigator.scoring import freeze
-    if existing := [p for p in (agreement.THRESHOLD_PATH, freeze.FROZEN_PATH) if p.exists()]:
-        raise FileExistsError(f"already frozen, refusing to overwrite: {existing}")  # check both before writing either
-    ids = sorted(scores[a.mode])
-    t = fit_threshold(mean, [scores[a.mode][i] for i in ids], cfg.judge_validation.human_positive_min,
-                      mode=a.mode, model=cfg.judge.model, provider=cfg.judge.provider)
-    print(json.dumps(freeze.freeze_judge(prompt_path=PROMPT_PATH, mode=a.mode, threshold=t, model=cfg.judge.model,
-                                  provider=cfg.judge.provider), indent=2))
-    return 0
+    rep, scores, mean, ids = _report(a, cfg.judge_validation.model_dump())
+    print(json.dumps(rep, indent=2))
+    return 0 if a.cmd == "validate" else _freeze(a, cfg, rep, scores, mean, ids)
 
 
 if __name__ == "__main__":

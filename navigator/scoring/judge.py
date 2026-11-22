@@ -81,16 +81,21 @@ def has_content(text: str) -> bool:
     return bool(clean(text))
 
 
+def judge_view(gap_text: str, title: str, abstract: str) -> tuple[str, str, str]:
+    """Exactly the gap, title and abstract text the judge is shown (clipped and cleaned); the labeling CLI uses it too."""
+    return clean(clip_gap(gap_text)), clean(title), clean(abstract)[:ABSTRACT_CHARS]
+
+
 def render(gap: Gap, candidates: list[Paper]) -> tuple[str, str]:
     """(system, user) for candidates in the given order, labelled c1..cN."""
     _guard("judge render")
     t = gap.text.strip()
     if len(t) > GAP_CHARS:
         log.warning("judge: gap text clipped from %d to %d chars", len(t), GAP_CHARS)
-    g = clean(clip_gap(gap.text))
-    blocks = [f'<paper id="c{i}">\n<title>{clean(p.title)}</title>\n'
-              f"<abstract>{clean(p.abstract)[:ABSTRACT_CHARS]}</abstract>\n</paper>"
-              for i, p in enumerate(candidates, 1)]
+    g = judge_view(gap.text, "", "")[0]
+    views = [judge_view("", p.title, p.abstract) for p in candidates]
+    blocks = [f'<paper id="c{i}">\n<title>{t}</title>\n<abstract>{a}</abstract>\n</paper>'
+              for i, (_, t, a) in enumerate(views, 1)]
     return SYSTEM.strip(), f"<gap>{g}</gap>\n\nCandidates:\n\n" + "\n\n".join(blocks)
 
 

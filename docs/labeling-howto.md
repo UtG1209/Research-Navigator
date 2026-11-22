@@ -11,66 +11,87 @@ the tool refuses both.
 ```
 python -m navigator.labeling.cli make-pairs \
   --outputs outputs.json --pools pools.json --judge-scores judge_scores.json \
-  --out labeling/pairs.json --n 100 --seed 0 \
+  --out-dir labeling --n 100 --seed 0 \
   --dev-topics topicA,topicB   # only needed until navigator/topics/split.json exists
 ```
 
-Check the printed count is 100. Commit `labeling/pairs.json`.
+This writes two files and refuses to overwrite either:
+
+- `labeling/pairs_blind.json`: what the labelers get. Only an opaque pair id, the gap, the paper title and abstract.
+- `labeling/pairs_key.json`: system, topic, paper id and judge score per pair, plus the random salt behind the ids.
+  Never give it to a labeler and do not open it until both people have finished labeling. Be honest about the limit:
+  whoever runs make-pairs can see the key. Ideally that person does not look at it; at most commit its sha256
+  (`shasum -a 256 labeling/pairs_key.json`) and commit the file itself only after labeling.
+
+Check the printed count is 100. Commit `labeling/pairs_blind.json`.
 
 ## 2. Label (each person separately)
 
-Each labeler runs this in their own terminal. Do not discuss pairs or scores with each other until both are done,
-and do not open the other person's labels file.
+Each labeler runs this in their own terminal, under their own name. Do not discuss pairs or scores with each other
+until both are done, and do not open the other person's labels file or the key file.
 
 ```
-python -m navigator.labeling.cli label --labeler shaurya --pairs labeling/pairs.json
-python -m navigator.labeling.cli label --labeler utkarsh --pairs labeling/pairs.json
+python -m navigator.labeling.cli label --labeler shaurya --pairs labeling/pairs_blind.json
+python -m navigator.labeling.cli label --labeler utkarsh --pairs labeling/pairs_blind.json
 ```
 
-- You see the gap, the paper title and abstract, and the same 1-10 rubric the judge uses. Rate whether the paper
-  works on THIS specific gap.
+- You see the gap, the paper title and abstract exactly as the judge sees them (gap cut to 600 characters, abstract
+  to 1200), and the same 1-10 rubric the judge uses. Rate whether the paper works on THIS specific gap.
 - Each answer is saved at once to `labeling/labels_<name>.jsonl`. Type `q` to stop; run the same command again to
   continue where you left off.
+- The tool refuses a pairs file that contains system, topic or judge score fields.
 
-## 3. Validate
+## 3. Pair-mode judge scores
 
-Optional but recommended: get pair-mode judge scores for the same pairs, to check array mode against pair mode.
-In Python, with the judge LLM from the config:
-
-```
-from navigator.labeling.cli import pair_mode_scores, read_pairs
-scores = pair_mode_scores(read_pairs("labeling/pairs.json"), judge_llm)   # json.dump to labeling/pair_scores.json
-```
-
-Then:
+Freezing needs the pair-mode check (each pair judged on its own), so array mode can be compared with pair mode.
+This makes about 100 live calls to the judge model in `navigator/config/base.yaml` (`judge:`). Put the key in the
+environment first (`export ANTHROPIC_API_KEY=...`), then:
 
 ```
-python -m navigator.labeling.cli validate --pairs labeling/pairs.json \
+python -m navigator.labeling.cli pair-scores --blind labeling/pairs_blind.json --key labeling/pairs_key.json \
+  --out labeling/pair_scores.json --cap 2
+```
+
+`--cap` is a hard USD limit. The judge LLM is built from the config with a spend tracker for that cap; responses are
+cached in `cache/llm`. If some pairs fail (the judge replied badly twice), they are left out of the file and step 4
+names the missing pair ids. Rerunning does not help: judge replies are cached, so a rerun replays the same bad reply.
+Validate and freeze refuse while any pair is missing, so stop and decide as a team what to do and record it in
+decisions.md before going on.
+
+## 4. Validate
+
+```
+python -m navigator.labeling.cli validate --blind labeling/pairs_blind.json --key labeling/pairs_key.json \
   --labels-a labeling/labels_shaurya.jsonl --labels-b labeling/labels_utkarsh.jsonl \
-  [--pair-scores labeling/pair_scores.json]
+  --pair-scores labeling/pair_scores.json
 ```
 
-It prints, per mode: human-human kappa (plain and quadratic), judge-vs-human Spearman and quadratic kappa, the number
-of positives (mean human score >= 7) and `ok_to_freeze`. The pre-registered rules are: human-human quadratic kappa
->= 0.6, at least 10 positives, judge-vs-human Spearman >= 0.5. With pair scores it also prints `array_vs_pair`; if
-`recommend_pair_mode` is true, freeze pair mode.
+It refuses if the two labels files are the same file, have identical content, or have the same labeler name. It
+prints, for array and pair mode: human-human kappa (plain and quadratic), judge-vs-human Spearman and quadratic
+kappa, the number of positives (mean human score >= 7) and `ok_to_freeze`, plus `array_vs_pair`. The pre-registered
+rules are: human-human quadratic kappa >= 0.6, at least 10 positives, judge-vs-human Spearman >= 0.5. They can be
+made stricter in base.yaml, never weaker (the loader refuses).
 
 If `ok_to_freeze` is false, stop and talk it through as a team. Do not relabel to pass, and do not change the rules
 after seeing the result.
 
-## 4. Freeze
+## 5. Freeze
 
 ```
-python -m navigator.labeling.cli freeze --pairs labeling/pairs.json \
-  --labels-a labeling/labels_shaurya.jsonl --labels-b labeling/labels_utkarsh.jsonl --mode array
+python -m navigator.labeling.cli freeze --blind labeling/pairs_blind.json --key labeling/pairs_key.json \
+  --labels-a labeling/labels_shaurya.jsonl --labels-b labeling/labels_utkarsh.jsonl \
+  --pair-scores labeling/pair_scores.json --mode array
 ```
 
-(`--mode pair --pair-scores labeling/pair_scores.json` for pair mode.) This fits the hit threshold, writes
-`navigator/scoring/threshold.json` and `navigator/scoring/frozen.json`, and refuses to run if either already exists.
-Commit both files and the labels.
+Use `--mode pair` if `array_vs_pair.recommend_pair_mode` is true; freezing array mode is then refused. This fits the
+hit threshold and writes `navigator/scoring/threshold.json` and `navigator/scoring/frozen.json` together (both or
+neither); it refuses if either already exists. frozen.json records the sha256 of judge_prompt.txt and judge.py, the
+mode, threshold, judge model and provider, the validation report, the rules and the sha256 of every input file.
+Commit both files, the labels, the key and the pair scores right away.
 
 ## After freezing
 
-Nothing may change in the judge prompt (`navigator/scoring/judge_prompt.txt`), the judge mode or the threshold.
-`score_system` checks the prompt's sha256, the mode and the threshold against `frozen.json` and refuses to run if any
-of them differ or the file is missing. Never delete or edit `frozen.json` or `threshold.json` to get past this.
+Nothing may change in the judge prompt (`navigator/scoring/judge_prompt.txt`), `navigator/scoring/judge.py`, the judge
+mode, the threshold or the judge model/provider. score_system, false_gap_rate and specificity check all of them
+against `frozen.json` and refuse to run if any differ or the file is missing. Never delete or edit `frozen.json` or
+`threshold.json` to get past this; before a test-topic run, `git status` should show both files and judge files clean.

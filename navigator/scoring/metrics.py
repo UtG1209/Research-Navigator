@@ -14,8 +14,10 @@ Definitions (decisions.md D35):
   3 other topics: sorted topic names, own topic and topics with pools under 20 papers skipped, first 3.
   Stops at the first hit per gap. Gaps where no comparison was ok are left out of the denominator.
 - Any rate with an empty denominator is None (never NaN).
-- score_system(require_frozen=True) refuses to run unless navigator/scoring/frozen.json matches the judge prompt
-  hash, mode and threshold (navigator/scoring/freeze.py). Dev-time tests pass require_frozen=False.
+- score_system, false_gap_rate and specificity (require_frozen=True by default) use the frozen mode and threshold
+  unless given and refuse to run unless navigator/scoring/frozen.json matches the judge contract: sha256 of
+  judge_prompt.txt and judge.py, mode, threshold, and the llm's spec.model / spec.provider (navigator/scoring/freeze.py).
+  Dev-time tests pass require_frozen=False, which then needs an explicit threshold (mode defaults to array).
 """
 from navigator.scoring import freeze
 from navigator.scoring.judge import PROMPT_PATH, empty_gap_result, has_content, judge_checked
@@ -40,6 +42,22 @@ def _best(gap, pool, llm, embedder, mode="array"):
     return judge_checked(gap, top_k_similar(gap, pool, K, embedder=embedder), llm, mode)
 
 
+def _gate(llm, mode, threshold, require_frozen: bool) -> tuple[str, int]:
+    """Mode and threshold to score with. With require_frozen (the default everywhere) they default to the frozen
+    ones and the whole judge contract must match frozen.json, including the llm's model and provider (D39)."""
+    if not require_frozen:
+        if threshold is None:
+            raise ValueError("threshold is required when the frozen judge is not used")
+        return mode or "array", threshold
+    rec = freeze.load_frozen()
+    mode = rec["mode"] if mode is None else mode
+    threshold = rec["threshold"] if threshold is None else threshold
+    spec = getattr(llm, "spec", None)  # no spec: model unknown, never matches
+    freeze.assert_frozen_matches(PROMPT_PATH, mode, threshold=threshold, model=getattr(spec, "model", None),
+                                 provider=getattr(spec, "provider", None))
+    return mode, threshold
+
+
 def _rate(flags: list[bool]) -> float | None:
     return sum(flags) / len(flags) if flags else None
 
@@ -50,11 +68,11 @@ def _penalized(results, expected_gaps: int) -> float | None:
     return sum(vals) / len(vals) if vals else None
 
 
-def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Paper]], llm, threshold: int, *,
-                 embedder=None, mode="array", expected_gaps: int = 10, require_frozen: bool = True) -> dict[str, Scores]:
+def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Paper]], llm, threshold: int | None = None,
+                 *, embedder=None, mode: str | None = None, expected_gaps: int = 10,
+                 require_frozen: bool = True) -> dict[str, Scores]:
     _guard("score_system")
-    if require_frozen:  # test-topic scoring only with the frozen prompt, mode and threshold (D39)
-        freeze.assert_frozen_matches(PROMPT_PATH, mode, threshold=threshold)
+    mode, threshold = _gate(llm, mode, threshold, require_frozen)
     out = {}
     for topic, gaps in gaps_by_topic.items():
         pool = pools.get(topic, [])
@@ -72,25 +90,29 @@ def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Pape
     return out
 
 
-def false_gap_rate(gaps: list[Gap], past_search, llm, threshold: int, *, embedder=None) -> float | None:
+def false_gap_rate(gaps: list[Gap], past_search, llm, threshold: int | None = None, *, embedder=None,
+                   mode: str | None = None, require_frozen: bool = True) -> float | None:
     _guard("false_gap_rate")
+    mode, threshold = _gate(llm, mode, threshold, require_frozen)
     flags = []
     for g in gaps:
-        r = _best(g, past_search.search(g.text.strip(), limit=PAST_LIMIT), llm, embedder)
+        r = _best(g, past_search.search(g.text.strip(), limit=PAST_LIMIT), llm, embedder, mode)
         if r.ok:
             flags.append(r.best is not None and r.best >= threshold)
     return _rate(flags)
 
 
-def specificity(gaps: list[Gap], other_pools: dict[str, list[Paper]], llm, threshold: int, *, own_topic: str,
-                embedder=None, max_other_topics: int = 3) -> float | None:
+def specificity(gaps: list[Gap], other_pools: dict[str, list[Paper]], llm, threshold: int | None = None, *,
+                own_topic: str, embedder=None, max_other_topics: int = 3, mode: str | None = None,
+                require_frozen: bool = True) -> float | None:
     _guard("specificity")
+    mode, threshold = _gate(llm, mode, threshold, require_frozen)
     topics = [t for t in sorted(other_pools) if t != own_topic and len(other_pools[t]) >= MIN_POOL][:max_other_topics]
     flags = []
     for g in gaps:
         hit, any_ok = False, False
         for t in topics:
-            r = _best(g, other_pools[t], llm, embedder)
+            r = _best(g, other_pools[t], llm, embedder, mode)
             any_ok |= r.ok
             if r.ok and r.best is not None and r.best >= threshold:
                 hit = True

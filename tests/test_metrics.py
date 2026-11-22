@@ -92,8 +92,8 @@ def test_score_system_forbidden_in_agent(monkeypatch):
     monkeypatch.setenv("NAVIGATOR_AGENT", "1")
     fake = gap_score_judge(lambda g, t: 5)
     for call in (lambda: score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False),
-                 lambda: false_gap_rate([Gap(text="g", rank=1)], None, fake, 7, embedder=E),
-                 lambda: specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, 7, own_topic="t", embedder=E),
+                 lambda: false_gap_rate([Gap(text="g", rank=1)], None, fake, 7, embedder=E, require_frozen=False),
+                 lambda: specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, 7, own_topic="t", embedder=E, require_frozen=False),
                  lambda: null_gaps("t", [])):
         with pytest.raises(ForbiddenInAgent):
             call()
@@ -113,7 +113,7 @@ def test_false_gap_rate_counts_hits_over_gaps():
     gaps = [Gap(text=f"g{s}", rank=i) for i, s in enumerate([8, 7, 3, 2], 1)]
     past = FakePast(pool("old", 30))
     fake = gap_score_judge(lambda g, t: int(g[1:]))
-    assert false_gap_rate(gaps, past, fake, 7, embedder=E) == 0.5
+    assert false_gap_rate(gaps, past, fake, 7, embedder=E, require_frozen=False) == 0.5
     assert [q for q, _, _ in past.queries] == ["g8", "g7", "g3", "g2"]  # query is the gap text
     assert all(st is None for _, _, st in past.queries)  # no agent trace events from scoring
     assert len(fake.calls) == 4 and all(len(ids_titles(c["user"])) == 20 for c in fake.calls)
@@ -121,7 +121,7 @@ def test_false_gap_rate_counts_hits_over_gaps():
 
 def test_false_gap_rate_none_when_no_ok_gap():
     fake = gap_score_judge(lambda g, t: None)
-    assert false_gap_rate([Gap(text="g", rank=1)], FakePast(pool("old")), fake, 7, embedder=E) is None
+    assert false_gap_rate([Gap(text="g", rank=1)], FakePast(pool("old")), fake, 7, embedder=E, require_frozen=False) is None
 
 
 def test_specificity_uses_other_topics_only_max_three():
@@ -130,7 +130,7 @@ def test_specificity_uses_other_topics_only_max_three():
     hit_in = {"g_e": "e", "g_d": "d", "g_b": "b"}
     fake = gap_score_judge(lambda g, t: 9 if t.startswith(hit_in[g] + " ") else 2)
     gaps = [Gap(text=g, rank=i) for i, g in enumerate(hit_in, 1)]
-    s = specificity(gaps, pools, fake, 7, embedder=E, own_topic="b")
+    s = specificity(gaps, pools, fake, 7, embedder=E, own_topic="b", require_frozen=False)
     assert s == pytest.approx(1 - 1 / 3)
     seen = {t.split()[0] for c in fake.calls for _, t in ids_titles(c["user"])}
     assert seen == {"a", "c", "d"}
@@ -141,7 +141,7 @@ def test_specificity_uses_other_topics_only_max_three():
 def test_specificity_stops_at_first_hit():
     pools = {t: pool(t) for t in ("a", "c", "d")}
     fake = gap_score_judge(lambda g, t: 9)
-    assert specificity([Gap(text="g", rank=1)], pools, fake, 7, own_topic="z", embedder=E) == 0.0
+    assert specificity([Gap(text="g", rank=1)], pools, fake, 7, own_topic="z", embedder=E, require_frozen=False) == 0.0
     assert len(fake.calls) == 1
 
 
@@ -215,18 +215,72 @@ def test_has_content_computed_once_per_gap(monkeypatch):
     assert sorted(calls) == sorted(g.text for g in gaps) and len(fake.calls) == 2
 
 
-def test_score_system_requires_frozen_by_default(tmp_path, monkeypatch):
+@pytest.fixture
+def frozen(tmp_path, monkeypatch):
+    """A frozen record for the real judge files in a temp path; returns a fake judge whose spec matches it."""
+    from types import SimpleNamespace
+
     from navigator.scoring import freeze, judge
     monkeypatch.setattr(freeze, "FROZEN_PATH", tmp_path / "frozen.json")
+
+    def make(mode="pair", threshold=7):
+        freeze.freeze_judge(prompt_path=judge.PROMPT_PATH, mode=mode, threshold=threshold, model="m",
+                            provider="anthropic")
     fake = gap_score_judge(lambda g, t: 5)
+    fake.spec = SimpleNamespace(model="m", provider="anthropic")
+    return make, fake
+
+
+def test_score_system_requires_frozen_by_default(frozen):
+    from navigator.scoring import freeze
+    make, fake = frozen
     args = ({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7)
     with pytest.raises(freeze.JudgeNotFrozen):
         score_system(*args, embedder=E)
-    freeze.freeze_judge(prompt_path=judge.PROMPT_PATH, mode="pair", threshold=7, model="m", provider="anthropic")
+    make("pair", 7)
     with pytest.raises(freeze.FrozenMismatch):
-        score_system(*args, embedder=E)  # default mode "array" differs from the frozen "pair"
+        score_system(*args, embedder=E, mode="array")  # differs from the frozen "pair"
     with pytest.raises(freeze.FrozenMismatch):
-        score_system(*args[:3], 6, embedder=E, mode="pair")  # threshold differs from the frozen 7
+        score_system(*args[:3], 6, embedder=E)  # threshold differs from the frozen 7
+    fake.spec.model = "other"
+    with pytest.raises(freeze.FrozenMismatch):
+        score_system(*args, embedder=E)  # judge model differs
+    fake.spec.model = "m"
     assert fake.calls == []
-    s = score_system(*args, embedder=E, mode="pair")["t"]
-    assert s.mean_match == 5.0
+    assert score_system(*args, embedder=E)["t"].mean_match == 5.0
+
+
+def test_false_gap_rate_requires_frozen_by_default(frozen):
+    from navigator.scoring import freeze
+    make, fake = frozen
+    with pytest.raises(freeze.JudgeNotFrozen):
+        false_gap_rate([Gap(text="g", rank=1)], FakePast(pool("old")), fake, 7, embedder=E)
+    make("array", 7)
+    with pytest.raises(freeze.FrozenMismatch):
+        false_gap_rate([Gap(text="g", rank=1)], FakePast(pool("old")), fake, 7, embedder=E, mode="pair")
+    assert fake.calls == []
+
+
+def test_specificity_requires_frozen_by_default(frozen):
+    from navigator.scoring import freeze
+    make, fake = frozen
+    with pytest.raises(freeze.JudgeNotFrozen):
+        specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, 7, own_topic="t", embedder=E)
+    make("array", 7)
+    with pytest.raises(freeze.FrozenMismatch):
+        specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, 6, own_topic="t", embedder=E)
+    assert fake.calls == []
+
+
+def test_metrics_use_frozen_mode_and_threshold_by_default(frozen):
+    make, fake = frozen
+    make("pair", 5)  # judge always says 5: a hit only at the frozen threshold 5
+    s = score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, embedder=E)["t"]
+    assert s.hit_rate == 1.0
+    assert len(fake.calls) == 20  # pair mode: one call per candidate
+    n = len(fake.calls)
+    assert false_gap_rate([Gap(text="g", rank=1)], FakePast(pool("old")), fake, embedder=E) == 1.0
+    assert specificity([Gap(text="g", rank=1)], {"a": pool("a")}, fake, own_topic="t", embedder=E) == 0.0
+    assert len(fake.calls) == n + 40
+    with pytest.raises(ValueError):  # unfrozen dev use must say which threshold
+        score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, embedder=E, require_frozen=False)
