@@ -94,3 +94,8 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 ## D21. Free API tiers for the study; throttle and resume instead of paying
 - Date: 2026-11-21. Decided by: team (Utkarsh).
 - Why: no paid budget. Consequence: Groq free-tier token limits are far below the planned load, so the LLM client needs a token-per-minute and token-per-day limiter and runs must pause and resume. Full scale (4 systems, 25 topics, 3 seeds, up to 5 rounds) may take days; any cut to topics or seeds is a design change and needs the team's approval.
+
+## D22. Tracer design: buffered LLM and tool calls folded into record(); no judge fields
+- Date: 2026-11-21. Decided by: implementer call (Task 3).
+- Why: `Tracer.llm_hook(stage)` is passed as `LLM(on_call=...)`; calls and their cost buffer per stage and merge into the next `record(stage, ...)`, so cost_usd is caller cost plus LLM cost. PastSearch (Task 4) calls `emit_tool_call(stage, {...})`, routed to the tracer set by `with tracer.active():`, no-op otherwise. trace.jsonl is opened in append mode so a second Tracer on a run_dir never truncates. StageTrace has no score or judge fields (rule 3). Caller must not also pass LLM cost in cost_usd (double count).
+- Alternatives: record() flushing LLM calls immediately as separate lines (more lines, harder to read per stage).
