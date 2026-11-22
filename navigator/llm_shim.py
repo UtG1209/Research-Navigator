@@ -3,12 +3,14 @@
 The caller's Authorization header is never read. Request logging is off so nothing sensitive is echoed."""
 import json
 import logging
+import math
 import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from navigator.llm import LLM, PARAMS, BudgetExceeded
+from navigator.ratelimit import WaitTooLong
 
 MAX_BODY = 20 * 1024 * 1024
 UNSUPPORTED = ("tools", "tool_choice", "functions")
@@ -17,8 +19,12 @@ log = logging.getLogger(__name__)
 
 
 class LLMShim:
-    def __init__(self, llm: LLM, allowed_models: set[str], host: str, port: int):
-        self.llm, self.allowed = llm, frozenset(allowed_models)
+    def __init__(self, llm: LLM, allowed_models: set[str], host: str, port: int, max_wait_s: float | None = None):
+        """max_wait_s: a rate-limit wait longer than this returns 503 + Retry-After instead of blocking (ARC's
+        own timeout is 600 s). The runner watches budget_hit and retry_after to stop or pause the run."""
+        self.llm, self.allowed, self.max_wait_s = llm, frozenset(allowed_models), max_wait_s
+        self.budget_hit = threading.Event()
+        self.retry_after: float | None = None
         self._server = ThreadingHTTPServer((host, port), self._handler())
         self._server.daemon_threads = True
         self._thread: threading.Thread | None = None
@@ -65,9 +71,14 @@ class LLMShim:
         params = {k: req[k] for k in PARAMS if req.get(k) is not None}
         try:
             # no cache: an ARC retry of the same prompt must get a fresh sample (stage resume guards spend, D29)
-            c = self.llm.complete(system, user, tag="arc", seed=seed, params=params, use_cache=False)
+            c = self.llm.complete(system, user, tag="arc", seed=seed, params=params, use_cache=False,
+                                  max_wait=self.max_wait_s)
         except BudgetExceeded as e:
+            self.budget_hit.set()
             return 429, _err(str(e), "budget_exceeded")
+        except WaitTooLong as e:
+            self.retry_after = e.wait_s
+            return 503, _err(str(e), "rate_limit_wait"), {"Retry-After": str(math.ceil(e.wait_s))}
         except Exception:  # provider text stays host-side
             log.warning("upstream LLM call failed", exc_info=True)
             return 502, _err("upstream provider error", "upstream_error")
@@ -85,9 +96,11 @@ class LLMShim:
         class H(BaseHTTPRequestHandler):
             timeout = 120  # a short body under a long Content-Length cannot pin a thread forever
 
-            def _send(self, code: int, obj: dict):
+            def _send(self, code: int, obj: dict, headers: dict | None = None):
                 body = json.dumps(obj).encode()
                 self.send_response(code)
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()

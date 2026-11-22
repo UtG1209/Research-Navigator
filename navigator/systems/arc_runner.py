@@ -8,7 +8,13 @@ Layout of run_dir (one call = one run):
   evolution_seed/      pristine lessons copied back into the snapshot before every stage launch
   <snapshot>/          ARC's working dir, mounted as /work (snapshot_for); ARC can write only here
 Each stage is its own container launch (--from-stage X --to-stage X), so ARC never runs stage 9+.
+
+Budget and rate limits: ARC only sees HTTP errors from the shim and would keep retrying, so a watchdog thread
+polls the shim. On a budget stop (shim.budget_hit) it kills the container and run_phase1 raises BudgetExceeded
+with the checkpoint saved. On a long rate-limit wait (shim answered 503 + Retry-After) it kills the container,
+sleeps the Retry-After and relaunches the stage from the checkpoint; the killed attempt's spend is not refunded.
 """
+import itertools
 import json
 import os
 import re
@@ -23,6 +29,7 @@ import yaml
 from navigator.config.loader import Config, load_config
 from navigator.isolation.container import ExitInfo, kill_arc, run_in_container
 from navigator.isolation.snapshot import build_arc_config, snapshot_for
+from navigator.llm import BudgetExceeded
 from navigator.llm_shim import LLMShim
 from navigator.loop.trace import Tracer
 from navigator.systems.factory import ROOT, Agent, get_agent
@@ -192,7 +199,7 @@ def arc_cmd(topic: str, stage: int) -> list[str]:
 
 def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config | None = None,
                agent: Agent | None = None, launch=docker_launch, kill=kill_arc, sleep=time.sleep,
-               poll_s: float = 1.0, stage_timeout_s: int = 3600) -> Phase1Result:
+               poll_s: float = 1.0, stage_timeout_s: int = 3600, max_pauses: int = 20) -> Phase1Result:
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
     run_dir = Path(run_dir)
@@ -206,14 +213,20 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
         tracer = Tracer(run_dir)  # trims a fragment left by a crash mid-write (6a fix)
         agent.tracker.new_run()
         agent.tracker.run = ck["spent_usd"]  # per-run cap counts spend from before a resume
-        shim = LLMShim(agent.llm, {cfg.agent.model}, cfg.shim.host, cfg.shim.port)
+        shim = LLMShim(agent.llm, {cfg.agent.model}, cfg.shim.host, cfg.shim.port, max_wait_s=cfg.shim.max_wait_s)
         shim.start()
         try:
             for stage in STAGE_NAMES:
                 if stage in ck["completed"]:
                     continue
                 agent.tracker.check(f"arc stage {stage}")
-                _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, stage_timeout_s)
+                try:
+                    _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s,
+                               stage_timeout_s, max_pauses)
+                except BudgetExceeded:
+                    ck["spent_usd"] = agent.tracker.run
+                    _save(run_dir, ck)  # partial state: completed stages and the spend so far
+                    raise
                 check_no_leak(snap, log)
                 ck["completed"].append(stage)
                 ck["spent_usd"] = agent.tracker.run
@@ -225,24 +238,56 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
         return result
 
 
-def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, timeout_s) -> None:
-    cmd = arc_cmd(topic, stage)
-    _reset_lessons(snap, run_dir)
-    n0 = len(_log_entries(log))
-    old, agent.llm.on_call = agent.llm.on_call, tracer.llm_hook(stage)
+def _launch_watched(launch, kill, shim, poll_s, **kw) -> tuple[ExitInfo, str | None]:
+    """Run one container launch while a watchdog kills it on a budget stop or a long rate-limit wait."""
+    tag, stop, why = uuid.uuid4().hex[:12], threading.Event(), []
+
+    def watch():
+        while not stop.wait(poll_s):
+            if shim.budget_hit.is_set() or shim.retry_after is not None:
+                why.append("budget" if shim.budget_hit.is_set() else "pause")
+                kill(tag)
+                return
+    w = threading.Thread(target=watch, daemon=True)
+    w.start()
     try:
-        info = launch(cmd, snap, tag=uuid.uuid4().hex[:12], proxy_log_dir=log.parent,
-                      shim_port=shim._server.server_address[1], timeout_s=timeout_s)
+        info = launch(tag=tag, **kw)
     finally:
-        agent.llm.on_call = old
+        stop.set()
+        w.join()
+    return info, (why[0] if why else None)
+
+
+def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s, timeout_s,
+               max_pauses) -> None:
+    cmd = arc_cmd(topic, stage)
+    for attempt in itertools.count():
+        _reset_lessons(snap, run_dir)
+        n0 = len(_log_entries(log))
+        shim.retry_after = None
+        old, agent.llm.on_call = agent.llm.on_call, tracer.llm_hook(stage)
+        try:
+            info, why = _launch_watched(launch, kill, shim, poll_s, cmd=cmd, workdir=snap, proxy_log_dir=log.parent,
+                                        shim_port=shim._server.server_address[1], timeout_s=timeout_s)
+        finally:
+            agent.llm.on_call = old
+        if shim.budget_hit.is_set():
+            agent.tracker.check(f"arc stage {stage}")  # raises with the scope that was hit
+            raise BudgetExceeded(f"budget stop during arc stage {stage}")
+        if shim.retry_after is not None and (why == "pause" or info.returncode):
+            if attempt >= max_pauses:
+                raise ArcStageFailed(f"stage {stage}: still rate limited after {max_pauses} pauses")
+            sleep(shim.retry_after)
+            continue
+        break
     if info.returncode:
         raise ArcStageFailed(f"stage {stage} exited {info.returncode}: {info.stderr[-2000:]}")
     calls = [{"kind": "search", "query": e["q"], "n": len(e["papers"]), "ids": [p["id"] for p in e["papers"]],
               "cost_usd": 0.0} for e in _log_entries(log)[n0:]]
     d = snap / f"stage-{stage:02d}"
     files = sorted(p.name for p in d.iterdir()) if d.is_dir() else []
-    tracer.record(stage, {"topic": topic, "cmd": cmd}, {"files": files, "returncode": info.returncode},
-                  calls, 0.0)
+    tracer.record(stage, {"topic": topic, "cmd": cmd},
+                  {"files": files, "returncode": info.returncode, "relaunches": attempt}, calls, 0.0)
 
 
 def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer) -> Phase1Result:

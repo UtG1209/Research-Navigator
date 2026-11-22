@@ -38,5 +38,9 @@ container:
   memory: 4g
   pids_limit: 256
 shim:  # host-side OpenAI-compatible LLM shim (navigator/llm_shim.py); the proxy forwards /llm/v1/* here
+  # host 127.0.0.1 works on macOS (Docker Desktop forwards host.docker.internal to host loopback). On Linux
+  # host-gateway is the docker bridge, so set host to the bridge gateway (docker network inspect bridge,
+  # usually 172.17.0.1); 127.0.0.1 there is unreachable from the proxy container. No auto-detection.
   host: 127.0.0.1
   port: 8765
+  max_wait_s: 300  # rate-limit waits longer than this: 503 + Retry-After, runner sleeps and relaunches the stage

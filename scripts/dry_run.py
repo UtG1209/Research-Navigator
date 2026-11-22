@@ -1,0 +1,63 @@
+"""One real phase-1 ARC run on a dry topic under a hard spend cap (plan Task 6, step 5).
+
+Needs: GROQ_API_KEY in .env, Docker running, the image built (navigator.isolation.container.build_image).
+Usage: uv run python scripts/dry_run.py --cap 2.0 [--system A] [--topic "..."]
+Refuses to run without --cap. Prints the spend; record it in docs/cost-estimate.md by hand.
+"""
+import argparse
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+
+def load_env(path: Path) -> None:
+    for ln in path.read_text().splitlines() if path.exists() else []:
+        ln = ln.strip()
+        if ln and not ln.startswith("#") and "=" in ln:
+            k, v = ln.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cap", type=float, help="hard USD cap for this run (required)")
+    ap.add_argument("--system", default="A", choices=["A", "B", "C"])
+    ap.add_argument("--topic", default="efficient fine-tuning of small language models")
+    ap.add_argument("--build", action="store_true", help="build the container image first")
+    a = ap.parse_args()
+    if a.cap is None or a.cap <= 0:
+        print("refusing to run: pass --cap USD (a positive spend cap)", file=sys.stderr)
+        return 2
+    load_env(ROOT / ".env")
+    if not os.environ.get("GROQ_API_KEY"):
+        print("refusing to run: GROQ_API_KEY missing (put it in .env)", file=sys.stderr)
+        return 2
+
+    from navigator.config.loader import Budgets, load_config
+    from navigator.isolation.container import build_image
+    from navigator.llm import BudgetExceeded
+    from navigator.systems.arc_runner import run_phase1
+    from navigator.systems.factory import get_agent
+
+    cfg = load_config(ROOT / "navigator/config/base.yaml")
+    cfg = cfg.model_copy(update={"budgets": Budgets(per_run_usd=a.cap, per_round_usd=a.cap, total_usd=a.cap)})
+    agent = get_agent(cfg)
+    if a.build:
+        build_image()
+    run_dir = ROOT / "runs" / "dry" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    try:
+        r = run_phase1(a.system, a.topic, 0, run_dir, cfg=cfg, agent=agent)
+        print(f"gaps: {len(r.gaps)} (dropped {r.n_dropped}, parse_ok {r.parse_ok}), retrieved: {len(r.retrieved)}")
+    except BudgetExceeded as e:
+        print(f"stopped by budget: {e}")
+    finally:
+        print(f"spent: {agent.tracker.total:.4f} USD of cap {a.cap}; run dir: {run_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

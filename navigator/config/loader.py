@@ -43,8 +43,9 @@ class ContainerLimits(BaseModel):
 
 
 class ShimConfig(BaseModel):
-    host: str = "127.0.0.1"
+    host: str = "127.0.0.1"  # macOS (Docker Desktop); Linux needs the docker bridge gateway, e.g. 172.17.0.1
     port: int = 8765
+    max_wait_s: float = 300.0  # longer rate-limit waits return 503 + Retry-After and the runner pauses
 
 
 class Config(BaseModel):

@@ -115,7 +115,8 @@ class LLM:
         return None
 
     def complete(self, system: str, user: str, *, tag: str, use_cache: bool = True,
-                 seed: int | None = None, params: dict | None = None) -> Completion:
+                 seed: int | None = None, params: dict | None = None, max_wait: float | None = None) -> Completion:
+        """max_wait: raise ratelimit.WaitTooLong instead of blocking longer than this on the limiter."""
         params = dict(params or {})
         if bad := set(params) - PARAMS:
             raise ValueError(f"unsupported LLM params: {sorted(bad)}")
@@ -129,7 +130,7 @@ class LLM:
         estimate = (len(system) + len(user)) // 4 + 1  # rough chars-per-token; record() corrects it
         for attempt in range(self.max_retries + 1):
             if self.limiter:
-                self.limiter.acquire(estimate)
+                self.limiter.acquire(estimate, max_wait=max_wait)
             try:
                 text, i, o, finish = self.transport(self.spec, system, user, seed, params)
             except BaseException as e:

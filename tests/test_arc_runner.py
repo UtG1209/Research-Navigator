@@ -363,3 +363,68 @@ def test_factory_builds_one_agent_per_process(monkeypatch):
     a, b = factory.get_agent(CFG), factory.get_agent()
     assert a is b and a.llm.limiter is a.limiter and a.llm.tracker is a.tracker
     assert a.limiter is not None and a.limiter.tpm == CFG.agent.tpm
+
+
+# ---- budget stop and pause/resume ----
+
+def test_budget_stop_kills_container_and_raises(tmp_path):
+    from navigator.llm import BudgetExceeded
+    seen = []
+
+    def spend_forever(stage, stub, port, wd):
+        if stage != 3:
+            return None
+        for _ in range(100):  # ARC keeps retrying on 429 until the runner kills it (bounded so RED cannot hang)
+            if stub.kill_event.wait(0.02):
+                break
+            seen.append(shim_post(port)[0])
+        return ExitInfo(137, False, "", "killed")
+    agent, t = make_agent(budgets=Budgets(per_run_usd=1e-9, per_round_usd=1.0, total_usd=1.0))
+    stub = StubArc(on_stage=spend_forever)
+    with pytest.raises(BudgetExceeded):
+        run(stub, tmp_path, agent=agent)
+    assert seen[0] == 200 and 429 in seen and len(t.calls) == 1
+    assert stub.killed == [stub.calls[-1]["tag"]] and stub.calls[-1]["stage"] == 3
+    ck = json.loads((tmp_path / "run" / "checkpoint.json").read_text())
+    assert ck["completed"] == [1, 2] and ck["spent_usd"] > 0  # partial state kept
+    assert not (tmp_path / "run" / "result.json").exists()
+
+
+def test_budget_checked_between_stages_without_launch(tmp_path):
+    from navigator.llm import BudgetExceeded
+    agent, _ = make_agent()
+    agent.tracker.charge(CFG.budgets.total_usd)
+    stub = StubArc()
+    with pytest.raises(BudgetExceeded):
+        run(stub, tmp_path, agent=agent)
+    assert stub.calls == []
+
+
+def test_pause_resume_on_503_retry_after(tmp_path):
+    from navigator.ratelimit import RateLimiter
+    from tests.test_ratelimit import Clock
+    c = Clock()
+    limiter = RateLimiter(None, 1000, None, now=c.now, sleep=c.sleep)
+    limiter.acquire(1000)
+    limiter.record(1000)  # daily window full: the next call would wait a day
+    codes = []
+
+    def call_llm(stage, stub, port, wd):
+        if stage != 3:
+            return None
+        code, headers = shim_post(port)
+        codes.append(code)
+        if code == 503:
+            assert headers["Retry-After"] == "86400"
+            assert stub.kill_event.wait(5)
+            return ExitInfo(137, False, "", "killed")
+        return None
+    agent, t = make_agent(limiter=limiter)
+    stub = StubArc(on_stage=call_llm)
+    r = run(stub, tmp_path, agent=agent, sleep=c.sleep, cfg=cfg(max_wait_s=300))
+    assert codes == [503, 200] and len(t.calls) == 1
+    assert c.sleeps == [pytest.approx(86400.0)]
+    assert [x["stage"] for x in stub.calls] == [1, 2, 3, 3, 4, 5, 6, 7, 8]  # stage 3 relaunched from checkpoint
+    assert len(stub.killed) == 1 and len(r.gaps) == 3
+    tr = [x for x in load_trace(tmp_path / "run") if x.stage == 3]
+    assert len(tr) == 1 and tr[0].outputs["relaunches"] == 1

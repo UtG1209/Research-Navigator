@@ -66,3 +66,9 @@ Entry format:
 - Cause: same as E-T1.
 - Fix: retried once with the exact rewritten command, as instructed.
 - Prevent: use Read or `rtk read` directly for file reads.
+
+## E-T6b. A RED test hung the shell instead of failing
+- Symptom: the first RED run of the budget-stop test never returned and the command was moved to the background after 120 s.
+- Cause: the stub ARC looped "call the shim until killed"; before the watchdog existed nothing killed it. macOS has no `timeout` command to bound the run.
+- Fix: bounded the stub loop (100 iterations of a 20 ms wait), stopped the background task, re-ran only the new tests with `-k`.
+- Prevent: stubs that wait for an external event must always have a bound, so a missing feature fails instead of hanging.

@@ -1,3 +1,5 @@
+import pytest
+
 from navigator.config.loader import ModelSpec
 from navigator.llm import LLM, RateLimited
 from navigator.ratelimit import RateLimiter
@@ -98,7 +100,7 @@ class FakeLimiter:
     def __init__(self):
         self.calls = []
 
-    def acquire(self, n):
+    def acquire(self, n, max_wait=None):
         self.calls.append(("acquire", n))
 
     def record(self, n):
@@ -126,3 +128,20 @@ def test_llm_429_attempt_records_zero_and_reacquires():
     assert [k for k, _ in fl.calls] == ["acquire", "record", "acquire", "record"]
     assert fl.calls[1] == ("record", 0) and fl.calls[3] == ("record", 1_500_000)
     assert isinstance(RateLimited(), RuntimeError)
+
+
+def test_acquire_raises_wait_too_long_beyond_max_wait():
+    from navigator.ratelimit import WaitTooLong
+    c = Clock()
+    r = lim(c, tpd=100)
+    r.acquire(100)
+    r.record(100)
+    with pytest.raises(WaitTooLong) as e:
+        r.acquire(10, max_wait=300)
+    assert e.value.wait_s == pytest.approx(86400.0) and c.sleeps == []
+    c.t += 200
+    r2 = lim(c, tpm=100)
+    r2.acquire(100)
+    r2.record(100)
+    r2.acquire(10, max_wait=300)  # a wait under the maximum still blocks normally
+    assert c.sleeps == [60.0]

@@ -7,6 +7,14 @@ from collections.abc import Callable
 MINUTE, DAY = 60.0, 86400.0
 
 
+class WaitTooLong(RuntimeError):
+    """acquire(max_wait=...) would have to sleep longer than allowed; nothing was reserved."""
+
+    def __init__(self, wait_s: float):
+        super().__init__(f"rate limit needs a {wait_s:.0f} s wait")
+        self.wait_s = wait_s
+
+
 class RateLimiter:
     def __init__(self, tpm: int | None, tpd: int | None, rpm: int | None,
                  now: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
@@ -35,7 +43,7 @@ class RateLimiter:
             wait = ts + window - t
         return wait
 
-    def acquire(self, estimated_tokens: int) -> None:
+    def acquire(self, estimated_tokens: int, max_wait: float | None = None) -> None:
         while True:
             with self._lock:
                 t = self.now()
@@ -49,6 +57,8 @@ class RateLimiter:
                     self._events.append(ev)
                     self._open.append(ev)
                     return
+                if max_wait is not None and wait > max_wait:
+                    raise WaitTooLong(wait)
             self.sleep(wait)  # outside the lock so parallel callers can record() meanwhile
 
     def record(self, actual_tokens: int) -> None:

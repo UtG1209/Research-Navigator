@@ -183,3 +183,32 @@ def test_shim_does_not_use_cache(shim_factory):
     post(s.url, body())
     post(s.url, body())
     assert len(t.calls) == 2
+
+
+def test_shim_sets_budget_flag_on_budget_exceeded(shim_factory):
+    s, _ = shim_factory(tr(total=0.0))
+    assert not s.budget_hit.is_set()
+    post(s.url, body())
+    assert s.budget_hit.is_set()
+
+
+def test_shim_returns_503_retry_after_when_wait_exceeds_max():
+    from navigator.ratelimit import RateLimiter
+    from tests.test_ratelimit import Clock
+    c = Clock()
+    limiter = RateLimiter(None, 100, None, now=c.now, sleep=c.sleep)
+    limiter.acquire(100)
+    limiter.record(100)
+    t = Rec()
+    s = LLMShim(LLM(SPEC, tracker=tr(), transport=t, limiter=limiter), {MODEL}, "127.0.0.1", 0, max_wait_s=300)
+    s.start()
+    try:
+        req = urllib.request.Request(s.url + "/v1/chat/completions", data=json.dumps(body()).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=10)
+        assert e.value.code == 503 and e.value.headers["Retry-After"] == "86400"
+        assert json.loads(e.value.read())["error"]["type"] == "rate_limit_wait"
+        assert s.retry_after == pytest.approx(86400.0) and t.calls == [] and c.sleeps == []
+    finally:
+        s.stop()
