@@ -210,7 +210,7 @@ def test_number_in_results_ok_at_printed_precision(tmp_path):
 def test_percent_vs_fraction_normalised(tmp_path):
     p = tex(tmp_path, r"Accuracy improves to 83.1\% and recall is 0.65 while precision is 72.5 percent.")
     r = results(tmp_path, {"acc": 0.8312, "recall": 65.01, "precision": 0.7249})
-    assert unsupported_numbers(p, [r]) == ([], 3)
+    assert unsupported_numbers(p, [r]) == (["0.65"], 3)  # fix 1 (I-1): a bare claim never matches by scaling
 
 
 def test_years_citation_numbers_section_numbers_ignored(tmp_path):
@@ -243,7 +243,7 @@ Ours & \textbf{0.83} & 0.79 \\ Baseline & 0.70 & 0.66 \\ \multicolumn{3}{c}{seed
 
 def test_scientific_notation_normalised(tmp_path):
     p = tex(tmp_path, r"Loss falls to 1.2e-3, then $3.4 \times 10^{-5}$, and the gradient norm is 2.5E+2.")
-    r = results(tmp_path, "step 10 loss=0.00121 val=3.38e-05 grad_norm 251.0\n", "train.log")
+    r = results(tmp_path, "step 10 loss=0.00121 val_loss=3.38e-05 grad_error: 251.0\n", "train.log")
     assert unsupported_numbers(p, [r]) == ([], 3)
     p2 = tex(tmp_path, r"Loss falls to 1.3e-3.", "p2.tex")
     assert unsupported_numbers(p2, [r]).failures == ["1.3e-3"]
@@ -271,13 +271,100 @@ def test_number_matching_several_values_not_a_failure(tmp_path):
 def test_numbers_read_from_json_strings_and_txt(tmp_path):
     p = tex(tmp_path, r"We get 0.75 and 0.66.")
     r1 = results(tmp_path, {"stdout": "epoch 3 acc=0.7501\n"})
-    r2 = results(tmp_path, "final f1 0.6612", "log.txt")
+    r2 = results(tmp_path, "final f1: 0.6612", "log.txt")  # free text: metric name, colon or =, value
     assert unsupported_numbers(p, [r1, r2]) == ([], 2)
 
 
 def test_bibliography_and_checklist_not_examined(tmp_path):
     p = tex(tmp_path, "Main 0.5 text.\n\\bibliography{references}\n0.123 after\n")
     assert unsupported_numbers(p, [results(tmp_path, {"a": 0.5})]) == ([], 1)
+
+
+# ---------------- fix 1: result pool and scaling (I-1) ----------------
+
+def test_epoch_step_timestamp_numbers_do_not_match_claims(tmp_path):
+    p = tex(tmp_path, r"We reach 0.83, 0.17 and 0.12.")
+    log = results(tmp_path, "epoch 83 step 17 12:34\n", "train.log")
+    js = results(tmp_path, {"stdout": "epoch 83 step 17 12:34", "epoch": 83, "global_step": 17}, "run.json")
+    assert unsupported_numbers(p, [log, js]) == (["0.83", "0.17", "0.12"], 3)
+
+
+def test_percent_claim_matches_only_unit_interval_results(tmp_path):
+    p = tex(tmp_path, r"Accuracy 50.0\% and coverage 150.0\% and recall 7.0 percent.")
+    r = results(tmp_path, {"acc": 0.5, "cov": 1.5, "recall": 7.0})
+    assert unsupported_numbers(p, [r]) == (["150.0\\%"], 3)  # 1.5 is outside [0, 1]; 7.0 matches directly
+
+
+def test_bare_claim_does_not_match_by_scaling(tmp_path):
+    p = tex(tmp_path, r"Accuracy 0.83 and F-score 79.9 points.")
+    r = results(tmp_path, {"acc": 83.12, "f": 0.7991})
+    assert unsupported_numbers(p, [r]) == (["0.83", "79.9"], 2)
+
+
+def test_metric_name_value_in_log_still_matches(tmp_path):
+    p = tex(tmp_path, r"Validation accuracy is 0.83, loss 0.42 and RMSE 1.25.")
+    r = results(tmp_path, "2026-01-01 10:00:01 epoch 3 val_acc: 0.8312 loss = 0.4204 rmse=1.2497 lr 0.001\n",
+                "train.log")
+    assert unsupported_numbers(p, [r]) == ([], 3)
+    p2 = tex(tmp_path, r"We used 0.001 as a value and got 3.0 ms.", "p2.tex")
+    assert unsupported_numbers(p2, [r]).failures == ["0.001", "3.0 ms"]  # lr / epoch are not metric names
+
+
+def test_json_and_csv_values_still_match(tmp_path):
+    p = tex(tmp_path, r"We get 0.75, 0.66 and 12.5 ms.")
+    js = results(tmp_path, {"metrics": {"acc": 0.7501, "nested": [{"f1": 0.6612}]}, "epoch": 12.5})
+    assert unsupported_numbers(p, [js]).failures == ["12.5 ms"]  # values under a counter key are not results
+    csv = results(tmp_path, "step,acc,f1,latency_ms\n3,0.7501,0.6612,12.49\n", "res.csv")
+    assert unsupported_numbers(p, [csv]) == ([], 3)
+
+
+# ---------------- fix 1: more ignore rules (I-3) ----------------
+
+def _claims(tmp_path, body):
+    return [c.text for c in numbers.numeric_claims((tex(tmp_path, body)).read_text())]
+
+
+def test_lstlisting_verbatim_numbers_ignored(tmp_path):
+    body = "\n".join([r"\begin{lstlisting}", "lr = 0.001; p = 0.5", r"\end{lstlisting}",
+                      r"\begin{verbatim}dropout=0.25\end{verbatim}", r"\begin{minted}{python}x = 0.3\end{minted}",
+                      r"Inline \lstinline|w=0.7| and \verb+m=0.9+ and \lstinline{k=0.4} done."])
+    assert _claims(tmp_path, body) == []
+
+
+def test_scalebox_arraystretch_fontsize_ignored(tmp_path):
+    body = (r"\scalebox{0.8}{Ours 0.91} \renewcommand{\arraystretch}{1.2} \fontsize{9.5}{12}\selectfont "
+            r"\setlength{\tabcolsep}{4.5pt} \hspace*{0.5em} \vspace{-1.5em} \resizebox{0.9\textwidth}{!}{x}")
+    assert _claims(tmp_path, body) == ["0.91"]  # the scaled content still counts
+
+
+def test_doi_arxiv_text_stripped(tmp_path):
+    body = r"Code at doi:10.1234/abc.5678 and arXiv:2101.00001v2 or https://arxiv.org/abs/2203.12345 and 10.5555/x.1."
+    assert _claims(tmp_path, body) == []
+
+
+def test_dimension_patterns_ignored(tmp_path):
+    assert _claims(tmp_path, r"A 3 x 3 kernel, 3x3 pooling, a 2.5 by 2.5 grid and $5 \times 5$ patches.") == []
+
+
+def test_range_both_ends_ignored(tmp_path):
+    body = r"Values range 0.5-0.7, 0.2--0.4, 0.1 to 0.3 and 1.5\%--2.5\% and 0.6–0.8."
+    assert _claims(tmp_path, body) == []
+
+
+def test_prose_hyperparameters_ignored(tmp_path):
+    body = (r"We use a learning rate of 0.001, lr 0.01, batch size 32, dropout 0.1, weight decay = 0.0005, "
+            r"momentum 0.9, $\alpha = 0.5$, $\lambda=0.25$, beta: 0.99, top-k 0.95 and patience 2.5.")
+    assert _claims(tmp_path, body) == []
+
+
+def test_p_value_and_n_counted(tmp_path):
+    assert _claims(tmp_path, r"The gain is significant ($p = 0.03$, $n = 100$) and n=48 seeds.") == \
+        ["0.03", "n = 100", "n=48"]
+
+
+def test_result_claims_still_counted_after_ignore_rules(tmp_path):
+    body = r"Ours reaches 0.83 accuracy (Table 2) with a learning rate of 0.001, versus 0.79 for the baseline, 91.2\%."
+    assert _claims(tmp_path, body) == ["0.83", "0.79", "91.2\\%"]
 
 
 # ---------------- scoring-side guards ----------------
