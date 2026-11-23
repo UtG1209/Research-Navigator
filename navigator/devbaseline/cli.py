@@ -1,0 +1,162 @@
+"""Dev baseline CLI (Task 19, decisions.md D61-D63). Run by the user before hand labeling, in this order:
+
+  uv run python -m navigator.devbaseline build-lessons --live --confirm-live --total-cap 10
+  uv run python -m navigator.devbaseline run-baseline --live --confirm-live --total-cap 40
+  uv run python -m navigator.devbaseline export-labeling-inputs --out labeling/inputs.json
+
+build-lessons and run-baseline default to a dry run (the dry topics, everything under <runs-dir>/dry/). A dry run
+still calls the LLMs, so both modes need a finite --total-cap; --live also needs --confirm-live. --per-run-cap and
+--per-round-cap override base.yaml's budgets for this invocation only (D53). A cost and token estimate (from
+docs/cost-estimate.md's per-run assumptions) is printed before anything runs. A budget stop exits 3 and leaves
+everything resumable: rerun with a raised cap. Exit 2: refused.
+"""
+import argparse
+import logging
+import math
+import subprocess
+import sys
+from pathlib import Path
+
+from navigator.devbaseline.baseline import BaselineAlreadyDone, LabelingInputError, export_labeling_inputs, run_dev_baseline
+from navigator.devbaseline.lessons import LessonsStoreExists, NoLessonsHarvested, build_dev_seed
+from navigator.experiment_deps import RealExperimentDeps
+from navigator.loop.state import loop_dir
+from navigator.systems.factory import ROOT
+
+RUNS_DIR = ROOT / "runs" / "loop"  # the loop's runs dir: the same lock as the loop and the experiment
+_FLAG = {"per_run": "--per-run-cap", "per_round": "--per-round-cap", "total": "--total-cap"}
+# docs/cost-estimate.md, per-run assumptions (input, output tokens): ARC stages 1-8, S, judge per scored run
+ARC_TOKENS, S_TOKENS, JUDGE_TOKENS = (250_000, 80_000), (30_000, 6_000), (80_000, 20_000)
+
+
+class RealDevDeps(RealExperimentDeps):
+    """The experiment's real wiring (same agent, judge on the same tracker, PastSearch, FuturePool), with its run
+    dirs under <loop dir>/dev_baseline and the A_harvest runner for build-lessons."""
+
+    @classmethod
+    def build(cls, cfg, runs_dir: Path, dry_run: bool = False) -> "RealDevDeps":
+        d = super().build(cfg, runs_dir)
+        d.dry_run, d.out = dry_run, loop_dir(Path(runs_dir), dry_run) / "dev_baseline"
+        return d
+
+    def phase1_kwargs(self, system, state):
+        return {**super().phase1_kwargs(system, state), "allow_empty_lessons": self.dry_run}  # dry: no store yet
+
+    def run_a_harvest(self, topic_id, area, seed, run_dir, harvest_dir) -> None:
+        self._run_phase1("A", area, seed, run_dir, cfg=self.cfg, agent=self.agent, harvest_lessons_into=harvest_dir)
+
+    def arc_commit(self) -> str:
+        r = subprocess.run(["git", "-C", str(ROOT / "vendor/AutoResearchClaw"), "rev-parse", "HEAD"],
+                           capture_output=True, text=True)
+        return r.stdout.strip() or "unknown"
+
+
+def _make_deps(cfg, runs_dir: Path, dry_run: bool):
+    return RealDevDeps.build(cfg, runs_dir, dry_run=dry_run)
+
+
+def estimate(cfg, n_arc: int, n_s: int, n_judged: int) -> str:
+    a_in = n_arc * ARC_TOKENS[0] + n_s * S_TOKENS[0]
+    a_out = n_arc * ARC_TOKENS[1] + n_s * S_TOKENS[1]
+    j_in, j_out = n_judged * JUDGE_TOKENS[0], n_judged * JUDGE_TOKENS[1]
+    usd_a = (a_in * cfg.agent.input_usd_per_mtok + a_out * cfg.agent.output_usd_per_mtok) / 1e6
+    usd_j = (j_in * cfg.judge.input_usd_per_mtok + j_out * cfg.judge.output_usd_per_mtok) / 1e6
+    days = f"; at {cfg.agent.tpd} agent tokens per day that is {(a_in + a_out) / cfg.agent.tpd:.0f} days" \
+        if cfg.agent.tpd else ""
+    return (f"cost estimate (docs/cost-estimate.md assumptions, no retries): {n_arc} ARC runs, {n_s} S runs, "
+            f"{n_judged} judged runs; agent {a_in / 1e6:.1f}M in / {a_out / 1e6:.1f}M out tokens = {usd_a:.2f} USD, "
+            f"judge {j_in / 1e6:.1f}M in / {j_out / 1e6:.1f}M out tokens = {usd_j:.2f} USD, "
+            f"total about {usd_a + usd_j:.2f} USD{days}")
+
+
+def _budgets(a):
+    from navigator.config.loader import budgets_for, load_config
+    if a.live and not a.confirm_live:
+        print("refusing to start a live run without --confirm-live", file=sys.stderr)
+        return None
+    given = [x for x in (a.total_cap, a.per_run_cap, a.per_round_cap) if x is not None]
+    if a.total_cap is None or any(not math.isfinite(x) or x <= 0 for x in given):
+        print("refusing to start: pass --total-cap and any per-run / per-round cap as finite positive USD amounts",
+              file=sys.stderr)
+        return None
+    cfg = load_config(ROOT / "navigator/config/base.yaml")
+    try:
+        return cfg.model_copy(update={"budgets": budgets_for(cfg.budgets, a.total_cap, a.per_run_cap,
+                                                             a.per_round_cap)})
+    except ValueError as e:
+        print(f"refusing to start: caps must satisfy per_run <= per_round <= total ({e})", file=sys.stderr)
+        return None
+
+
+def _stopped(rep, deps) -> int:
+    flag = _FLAG.get(rep.stop_scope, "--per-run-cap / --per-round-cap / --total-cap")
+    print(f"STOPPED by the {rep.stop_scope} spend cap after {rep.units_run} new units; spent {deps.spend.total:.4f} "
+          f"USD in total. Everything is resumable: raise the cap with {flag} and rerun.", file=sys.stderr)
+    return 3
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m navigator.devbaseline")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("build-lessons", "run-baseline"):
+        p = sub.add_parser(name)
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument("--dry-run", action="store_true", help="the dry topics under <runs-dir>/dry (default)")
+        mode.add_argument("--live", action="store_true", help="the dev topics (needs --confirm-live)")
+        p.add_argument("--confirm-live", action="store_true")
+        p.add_argument("--total-cap", type=float, help="total USD cap (required, finite)")
+        p.add_argument("--per-run-cap", type=float)
+        p.add_argument("--per-round-cap", type=float)
+        p.add_argument("--break-lock", action="store_true", help="remove a STALE loop.lock (its pid is dead)")
+        p.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
+        if name == "build-lessons":
+            p.add_argument("--seeds", type=int, default=1, help="seeds per dev topic (default 1)")
+        else:
+            p.add_argument("--new-baseline", action="store_true", help="archive a finished baseline and rerun")
+    e = sub.add_parser("export-labeling-inputs")
+    e.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
+    e.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    if a.cmd == "export-labeling-inputs":
+        try:
+            p = export_labeling_inputs(a.runs_dir, a.out)
+        except LabelingInputError as err:
+            print(f"refusing: {err}", file=sys.stderr)
+            return 2
+        print(f"wrote {p}; next: python -m navigator.labeling.cli make-pairs --inputs {p} --out-dir labeling")
+        return 0
+    cfg = _budgets(a)
+    if cfg is None:
+        return 2
+    from navigator.topics.loader import load_split
+    split = load_split()
+    dry = not a.live
+    topics = list(split.dry if dry else split.dev)
+    if a.cmd == "build-lessons":
+        if a.seeds < 1:
+            print("refusing: --seeds must be >= 1", file=sys.stderr)
+            return 2
+        print(estimate(cfg, len(topics) * a.seeds, 0, 0))
+    else:
+        print(estimate(cfg, 2 * len(topics) * cfg.seeds, len(topics) * cfg.seeds, 3 * len(topics) * cfg.seeds))
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    deps = _make_deps(cfg, a.runs_dir, dry)
+    try:
+        if a.cmd == "build-lessons":
+            rep = build_dev_seed(deps, dev_topics=topics, seeds=list(range(a.seeds)), runs_dir=a.runs_dir,
+                                 dry_run=dry, break_lock=a.break_lock)
+        else:
+            rep = run_dev_baseline(deps, dev_topics=topics, seeds=list(range(cfg.seeds)), runs_dir=a.runs_dir,
+                                   dry_run=dry, new_baseline=a.new_baseline, break_lock=a.break_lock)
+    except (LessonsStoreExists, NoLessonsHarvested, BaselineAlreadyDone) as err:
+        print(f"refusing: {err}", file=sys.stderr)
+        return 2
+    if rep.stop_reason == "budget":
+        return _stopped(rep, deps)
+    if a.cmd == "run-baseline":
+        print(f"dev baseline finished in {rep.out}; spent {deps.spend.total:.4f} USD in total")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

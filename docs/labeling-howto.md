@@ -8,6 +8,15 @@ You need S, A and B outputs on DEV topics only, their future pools, and the arra
 (JudgeResult.scores, one dict per gap, in the same order as the gaps). Do not include system C or any test topic:
 the tool refuses both.
 
+The usual way is the dev baseline export (docs/runbook.md step 4), one file holding all three plus the judge
+prompt's sha256; make-pairs refuses it (exit 2) if the judge prompt changed since it was scored:
+
+```
+python -m navigator.labeling.cli make-pairs --inputs labeling/inputs.json --out-dir labeling --n 100 --seed 0
+```
+
+The three separate files still work (no prompt check):
+
 ```
 python -m navigator.labeling.cli make-pairs \
   --outputs outputs.json --pools pools.json --judge-scores judge_scores.json \

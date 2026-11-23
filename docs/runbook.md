@@ -53,15 +53,48 @@ Run all commands from the repo root.
 
 Put `SEMANTIC_SCHOLAR_API_KEY` in `.env`. Without it, the Semantic Scholar source runs unauthenticated, at the lower free rate.
 
-## 4. Hand labeling and freezing the judge (Task 12)
+## 4. The dev-seed lessons store (B and C) and the dev baseline (Task 19)
+
+Run these before labeling, in this order. None of them is run by the loop or the experiment. All three use the dev topics only and hold `runs/loop/loop.lock`, so they cannot run beside the loop or the experiment. `build-lessons` and `run-baseline` run in dry mode by default (dry topics, everything under `runs/loop/dry/`). A dry run still calls the LLMs, so it needs `--total-cap` too. Each command prints a cost and token estimate before it starts. A budget stop exits 3 and can be resumed: rerun with a raised cap.
+
+1. Dry run of both, small caps:
+
+   ```
+   uv run python -m navigator.devbaseline build-lessons --total-cap 3
+   uv run python -m navigator.devbaseline run-baseline --total-cap 5
+   ```
+
+2. Build the frozen lessons store. This is one A_harvest run per dev topic (A with the per-launch lessons reset off), `--seeds 1` by default. The store is written once to `navigator/lessons/dev_seed/lessons.jsonl` with `MANIFEST.json` (provenance, counts, sha256) and made read-only. It refuses to overwrite a non-empty store. If ARC extracted no lessons it writes nothing and says so (NoLessonsHarvested); the team then decides what to do (D61) and records it.
+
+   ```
+   uv run python -m navigator.devbaseline build-lessons --live --confirm-live --total-cap 10
+   git add navigator/lessons/dev_seed && git commit -m "chore: frozen dev_seed lessons store"
+   ```
+
+   Read the printed summary. For stages 1-8 ARC's lessons are failure and decision notes, so B may stay close to A. **UNVERIFIED LIVE**: nobody knows yet how many lessons this yields.
+3. Dev baseline: S, A and B on the 10 dev topics, 3 seeds each (60 ARC runs plus 30 S runs), the future pools, and per-candidate judge scores with the current, not yet frozen, judge prompt. Output goes to `runs/loop/dev_baseline/`. A finished baseline is rerun only with `--new-baseline`, which archives the old directory.
+
+   ```
+   uv run python -m navigator.devbaseline run-baseline --live --confirm-live --total-cap 40
+   ```
+
+   **UNVERIFIED LIVE**.
+4. Export the labeling inputs (no spend):
+
+   ```
+   uv run python -m navigator.devbaseline export-labeling-inputs --out labeling/inputs.json
+   ```
+
+   The file records the judge prompt's sha256. If `navigator/scoring/judge_prompt.txt` changes afterwards, make-pairs refuses the file as stale; rerun step 3 with `--new-baseline` and this step.
+
+## 5. Hand labeling and freezing the judge (Task 12)
 
 Follow docs/labeling-howto.md exactly. In short:
 
-1. `make-pairs` needs `outputs.json`, `pools.json` and `judge_scores.json`: the S, A and B outputs on dev topics, their future pools, and array-mode judge scores. **OPEN ITEM**: no script yet turns dev runs into these three files. Write it as a planned task before this step. When the files exist:
+1. Make the pairs from the step 4 export:
 
    ```
-   uv run python -m navigator.labeling.cli make-pairs --outputs outputs.json --pools pools.json \
-     --judge-scores judge_scores.json --out-dir labeling --n 100 --seed 0
+   uv run python -m navigator.labeling.cli make-pairs --inputs labeling/inputs.json --out-dir labeling --n 100 --seed 0
    ```
 
 2. Each labeler labels separately, in their own terminal, without talking about the pairs:
@@ -97,7 +130,7 @@ Follow docs/labeling-howto.md exactly. In short:
 
 6. Commit `navigator/scoring/frozen.json`, `navigator/scoring/threshold.json`, the labels, the key and the pair scores straight away.
 
-## 5. Key papers (Task 13)
+## 6. Key papers (Task 13)
 
 1. `navigator/topics/key_papers.json` currently has status "proposed". Regenerate it only if needed:
 
@@ -107,16 +140,6 @@ Follow docs/labeling-howto.md exactly. In short:
 
 2. Both team members review the list.
 3. Set `"status": "reviewed"` by hand and commit. The loop refuses an unreviewed list.
-
-## 6. The dev-seed lessons store (B and C)
-
-**OPEN ITEM**: no task builds `navigator/lessons/dev_seed/` yet. It is empty, and the test experiment refuses B and C with an empty store (EmptyLessonsStore). What is needed:
-
-- one ARC run per dev topic with lessons on, writing ARC's EvolutionStore `lessons.jsonl`;
-- dev topics only, never test topics;
-- copy the result into `navigator/lessons/dev_seed/`, make it read-only (`chmod -R a-w`) and commit it.
-
-Decide the details as a team and record them in decisions.md.
 
 ## 7. Noise floor (Task 14)
 

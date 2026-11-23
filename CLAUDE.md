@@ -63,6 +63,7 @@ Filled in as tasks land. Planned:
 - Install: `uv sync`
 - Tests: `uv run pytest -v`
 - One test: `uv run pytest tests/test_x.py::test_name -v`
+- Lessons store, dev baseline, labeling inputs (before labeling; dry run by default): `uv run python -m navigator.devbaseline build-lessons|run-baseline|export-labeling-inputs` (docs/runbook.md step 4)
 - Test-topic experiment (once, after the loop is frozen): `uv run python -m navigator.experiment_cli --confirm-live --total-cap <usd>`
 - Results report (reads files only, after the experiment's DONE.json): `uv run python -m navigator.report_cli` (writes `runs/loop/report.md`; exit 2 if blocked). Real-run order: `docs/runbook.md`
 

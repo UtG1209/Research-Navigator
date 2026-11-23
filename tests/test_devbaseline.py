@@ -573,3 +573,81 @@ def test_new_modules_do_not_read_test_split():
     for m in mods:
         assert f"devbaseline/{m.name}" not in ALLOWED_SPLIT_READERS
         assert not _split_test_reads(ast.parse(m.read_text())), f"{m.name} reads the test split"
+
+
+# ---------------- CLI ----------------
+
+from navigator.devbaseline import cli  # noqa: E402
+
+
+@pytest.fixture
+def cli_deps(monkeypatch):
+    made = []
+
+    def make(cfg, runs_dir, dry_run):
+        d = FakeDeps(budgets=cfg.budgets)
+        d.cfg, d.dry = cfg, dry_run
+        made.append(d)
+        return d
+    monkeypatch.setattr(cli, "_make_deps", make)
+    return made
+
+
+@pytest.mark.parametrize("cmd", ["build-lessons", "run-baseline"])
+def test_cli_requires_confirm_live_and_caps_for_live(tmp_path, cli_deps, cmd, capsys):
+    runs = ["--runs-dir", str(tmp_path / "runs")]
+    for args in (["--live", "--total-cap", "5"], ["--live", "--confirm-live"], ["--live", "--confirm-live",
+                 "--total-cap", "inf"], ["--live", "--confirm-live", "--total-cap", "5", "--per-run-cap", "-1"],
+                 ["--live", "--confirm-live", "--total-cap", "5", "--per-run-cap", "9"], []):
+        assert cli.main([cmd, *args, *runs]) == 2, args  # the dry run needs a finite cap too: it spends
+    assert cli_deps == [] and not (tmp_path / "runs").exists()
+    assert "refusing" in capsys.readouterr().err
+
+
+def test_cli_dry_run_default_writes_only_under_dry(tmp_path, cli_deps, _isolate):
+    real_seed = sorted(p.name for p in _isolate.iterdir())
+    runs = tmp_path / "runs"
+    assert cli.main(["build-lessons", "--total-cap", "5", "--runs-dir", str(runs)]) == 0
+    assert cli_deps[0].dry is True
+    assert {c[1] for c in cli_deps[0].calls} == set(DRY)  # dry topics, default dry mode
+    assert (runs / "dry" / "lessons" / "dev_seed" / "lessons.jsonl").exists()
+    assert cli.main(["run-baseline", "--total-cap", "5", "--runs-dir", str(runs)]) == 0
+    assert (runs / "dry" / "dev_baseline" / "DONE.json").exists()
+    assert {c[2] for c in cli_deps[1].calls} == set(DRY)
+    assert sorted(p.name for p in runs.iterdir()) == ["dry"]  # nothing outside runs/dry
+    assert sorted(p.name for p in _isolate.iterdir()) == real_seed  # the real store is untouched
+    assert cli.main(["export-labeling-inputs", "--runs-dir", str(runs), "--out", str(tmp_path / "i.json")]) == 2
+
+
+def test_cost_estimate_printed_before_live_run(tmp_path, cli_deps, frozen_store, capsys, monkeypatch):
+    seen = []
+    real = bl.run_dev_baseline
+
+    def spy(deps, **kw):
+        seen.append(capsys.readouterr().out)
+        return real(deps, **kw)
+    monkeypatch.setattr(cli, "run_dev_baseline", spy)
+    runs = tmp_path / "runs"
+    assert cli.main(["run-baseline", "--live", "--confirm-live", "--total-cap", "50", "--runs-dir", str(runs)]) == 0
+    assert seen and "estimate" in seen[0].lower() and "USD" in seen[0] and "tokens" in seen[0]
+    assert "60 ARC runs" in seen[0] and "30 S runs" in seen[0]  # 10 dev topics x 3 seeds, A and B; S
+    assert {c[2] for c in cli_deps[0].calls} == set(DEV)
+    out = tmp_path / "inputs.json"
+    assert cli.main(["export-labeling-inputs", "--runs-dir", str(runs), "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["prompt_sha256"] == PROMPT_SHA
+
+
+def test_cli_budget_stop_exit_3(tmp_path, cli_deps, frozen_store, capsys):
+    runs = ["--runs-dir", str(tmp_path / "runs")]
+    import navigator.devbaseline.cli as c
+    orig = FakeDeps.__init__
+
+    def costly(self, *a, **k):
+        orig(self, *a, **k)
+        self.unit_cost = 0.6
+    FakeDeps.__init__ = costly
+    try:
+        assert c.main(["run-baseline", "--live", "--confirm-live", "--total-cap", "1", *runs]) == 3
+    finally:
+        FakeDeps.__init__ = orig
+    assert "resumable" in capsys.readouterr().err
