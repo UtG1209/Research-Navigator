@@ -497,6 +497,13 @@ BASE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] * 3
 PROMPT_SHA = __import__("hashlib").sha256(judge.PROMPT_PATH.read_bytes()).hexdigest()
 
 
+def _contract():  # the current judge contract, as the dev baseline and pair-scores record it (final review I1)
+    from navigator.config.loader import load_config
+    from navigator.scoring import freeze
+    cfg = load_config(pathlib.Path(cli.ROOT) / "navigator/config/base.yaml")
+    return freeze.judge_contract(cfg.judge.provider, cfg.judge.model)
+
+
 @pytest.fixture
 def labeled(tmp_path, monkeypatch):
     from navigator.labeling import agreement
@@ -506,7 +513,8 @@ def labeled(tmp_path, monkeypatch):
     from navigator.labeling.make_pairs import assign_ids
     pairs = assign_ids([Pair(pair_id="", topic="t", system="S", gap_text=f"g{i}", paper_id=f"x{i}", paper_title="t",
                              paper_abstract="a", judge_score=s) for i, s in enumerate(BASE)], "salt")
-    blind, key = write_pair_files(pairs, "salt", tmp_path, prompt_sha256=PROMPT_SHA)  # made by make-pairs --inputs
+    blind, key = write_pair_files(pairs, "salt", tmp_path, prompt_sha256=PROMPT_SHA,
+                                  contract=_contract())  # made by make-pairs --inputs
 
     def labels(who, scores):
         f = tmp_path / f"labels_{who}.jsonl"
@@ -516,7 +524,8 @@ def labeled(tmp_path, monkeypatch):
 
     def pair_scores(scores, name="pair_scores.json", sha=PROMPT_SHA):
         f = tmp_path / name
-        f.write_text(json.dumps({"prompt_sha256": sha, "scores": {p.pair_id: s for p, s in zip(pairs, scores)}}))
+        f.write_text(json.dumps({"prompt_sha256": sha, **_contract(),
+                                 "scores": {p.pair_id: s for p, s in zip(pairs, scores)}}))
         return f
 
     def args(a="a", b="b", ps=True):
@@ -652,7 +661,8 @@ def _inputs(tmp_path, sha=PROMPT_SHA):
             for i in range(25)]
     t = json.loads((pathlib.Path(cli.ROOT) / "navigator/topics/split.json").read_text())["dev"][0]
     d = {"outputs": {"S": {t: [{"text": "a gap", "rank": 1}]}}, "pools": {t: [p.model_dump(mode="json") for p in pool]},
-         "judge_scores": {"S": {t: [{p.id: i % 10 + 1 for i, p in enumerate(pool)}]}}, "prompt_sha256": sha}
+         "judge_scores": {"S": {t: [{p.id: i % 10 + 1 for i, p in enumerate(pool)}]}}, "prompt_sha256": sha,
+         **_contract()}
     f = tmp_path / "inputs.json"
     f.write_text(json.dumps(d))
     for k in ("outputs", "pools", "judge_scores"):
@@ -712,3 +722,77 @@ def test_C2_config_loaded_only_when_needed(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "label_session", lambda pairs, who: seen.append(who) or 0)
     assert cli.main(["label", "--labeler", "alice", "--pairs", str(path)]) == 0 and seen == ["alice"]
+
+
+# ---------------- final review I1: freeze checks the whole judge contract ----------------
+
+def _set_key(labeled, **kv):
+    k = json.loads(labeled["key"].read_text())
+    labeled["key"].write_text(json.dumps({**k, **kv}))
+
+
+@pytest.mark.parametrize("field,value,msg", [("judge_py_sha256", "0" * 64, "judge_py_sha256"),
+                                             ("judge_model", "other-model", "judge_model"),
+                                             ("judge_provider", None, "records no")])
+def test_I1_freeze_refuses_stale_judge_contract_in_pairs_key(field, value, msg, labeled, capsys):
+    _set_key(labeled, **{field: value})
+    assert cli.main(_freeze_args(labeled)) == 2
+    assert msg in capsys.readouterr().err and not (labeled["tmp"] / "frozen.json").exists()
+
+
+def test_I1_freeze_refuses_pair_scores_without_or_with_other_contract(labeled, capsys):
+    ps = labeled["pair_scores"](BASE, "ps_old.json")
+    rec = json.loads(ps.read_text())
+    ps.write_text(json.dumps({"prompt_sha256": rec["prompt_sha256"], "scores": rec["scores"]}))  # legacy file
+    a = ["freeze", *labeled["args"](ps=False), "--pair-scores", str(ps), "--mode", "array"]
+    assert cli.main(a) == 2 and "pair_scores records no" in capsys.readouterr().err
+    ps.write_text(json.dumps({**rec, "judge_model": "x"}))
+    assert cli.main(a) == 2 and not (labeled["tmp"] / "frozen.json").exists()
+
+
+def test_I1_freeze_refuses_when_judge_py_changed_after_scoring(labeled, monkeypatch, tmp_path, capsys):
+    from navigator.labeling import make_pairs as mpairs
+    stale = tmp_path / "judge_edited.py"
+    stale.write_text("# judge.py edited after the baseline\n")
+    real = mpairs.assert_freeze_contract
+    monkeypatch.setattr(cli, "assert_freeze_contract",
+                        lambda k, p, pr, prov, mod: real(k, p, pr, prov, mod, judge_py_path=stale))
+    assert cli.main(_freeze_args(labeled)) == 2 and "judge_py_sha256" in capsys.readouterr().err
+
+
+def test_I1_pair_scores_records_judge_contract(labeled, monkeypatch):
+    monkeypatch.setattr(cli, "pair_mode_scores", lambda b, k, llm: {p.pair_id: 6 for p in labeled["pairs"]})
+    out = labeled["tmp"] / "ps_new.json"
+    assert cli.main(["pair-scores", "--blind", str(labeled["blind"]), "--key", str(labeled["key"]), "--out",
+                     str(out), "--cap", "1"]) == 0
+    rec = json.loads(out.read_text())
+    assert {k: rec[k] for k in ("judge_py_sha256", "judge_provider", "judge_model")} == _contract()
+
+
+def test_I1_frozen_json_records_matcher_sha(labeled):
+    import hashlib
+    from navigator.scoring import freeze
+    assert cli.main(_freeze_args(labeled)) == 0
+    rec = json.loads((labeled["tmp"] / "frozen.json").read_text())
+    assert rec["matcher_py_sha256"] == hashlib.sha256(freeze.MATCHER_PY.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_I1_nan_or_inf_never_written_to_frozen_records(bad, tmp_path):
+    from navigator.scoring import freeze
+    a, b = tmp_path / "frozen.json", tmp_path / "threshold.json"
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        freeze.write_records({a: {"threshold": 7}, b: {"balanced_accuracy": bad}})
+    assert not a.exists() and not b.exists()
+
+
+def test_M9_pair_scores_budget_stop_exits_3_writes_nothing(labeled, monkeypatch, capsys):
+    from navigator.llm import BudgetExceeded
+
+    def stop(*a):
+        raise BudgetExceeded("total cap hit")
+    monkeypatch.setattr(cli, "pair_mode_scores", stop)
+    out = labeled["tmp"] / "ps_cap.json"
+    rc = cli.main(["pair-scores", "--blind", str(labeled["blind"]), "--key", str(labeled["key"]), "--out", str(out),
+                   "--cap", "1"])
+    assert rc == 3 and not out.exists() and "Nothing was written" in capsys.readouterr().err

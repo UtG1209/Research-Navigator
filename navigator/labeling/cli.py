@@ -28,8 +28,8 @@ from pathlib import Path
 
 from navigator.labeling import agreement
 from navigator.labeling.agreement import Label, array_vs_pair_gap, threshold_record, validate_judge
-from navigator.labeling.make_pairs import (PromptMismatch, StaleLabelingInputs, assert_freeze_prompt,
-                                           assert_inputs_match_prompt, load_labeling_inputs, make_pairs, read_blind,
+from navigator.labeling.make_pairs import (PromptMismatch, StaleLabelingInputs, assert_freeze_contract,
+                                           assert_inputs_match_contract, load_labeling_inputs, make_pairs, read_blind,
                                            read_key, read_pair_scores, write_pair_files)
 from navigator.scoring import freeze
 from navigator.scoring.judge import PROMPT_PATH, PROMPT_SHA256, RUBRIC, judge_gap, judge_view
@@ -126,7 +126,8 @@ def _report(a, rules: dict) -> tuple[dict, dict[str, dict[str, int]], list[float
 
 def _freeze(a, cfg, rep, scores, mean, ids) -> int:
     try:
-        assert_freeze_prompt(a.key, a.pair_scores, PROMPT_PATH)  # the prompt frozen is the one the scores used
+        # prompt, judge.py and judge model frozen are the ones the scores were made with (final review I1)
+        assert_freeze_contract(a.key, a.pair_scores, PROMPT_PATH, cfg.judge.provider, cfg.judge.model)
     except PromptMismatch as e:
         print(f"refusing to freeze: {e}", file=sys.stderr)
         return 2
@@ -184,11 +185,14 @@ def main(argv: list[str] | None = None) -> int:
     from navigator.config.loader import Budgets, load_config
     if a.cmd == "make-pairs":
         load = lambda p: json.loads(Path(p).read_text())  # noqa: E731
-        prompt_sha = None  # the three-file form cannot prove its prompt: freeze refuses its pairs
+        prompt_sha = contract = None  # the three-file form cannot prove its judge: freeze refuses its pairs
         if a.inputs:
+            cfg = load_config(ROOT / "navigator/config/base.yaml")  # the current judge provider and model
             try:
-                assert_inputs_match_prompt(load(a.inputs), PROMPT_PATH)
-                prompt_sha = load(a.inputs)["prompt_sha256"]
+                inputs = load(a.inputs)
+                assert_inputs_match_contract(inputs, PROMPT_PATH, cfg.judge.provider, cfg.judge.model)
+                prompt_sha = inputs["prompt_sha256"]
+                contract = {k: inputs[k] for k in freeze.CONTRACT_FIELDS}
             except StaleLabelingInputs as e:
                 print(f"refusing: {e}", file=sys.stderr)
                 return 2
@@ -202,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         salt = secrets.token_hex(16)
         pairs = make_pairs(outputs, pools, judge_scores, n=a.n, seed=a.seed, salt=salt,
                            dev_topics=a.dev_topics.split(",") if a.dev_topics else None)
-        blind, key = write_pair_files(pairs, salt, a.out_dir, prompt_sha256=prompt_sha)
+        blind, key = write_pair_files(pairs, salt, a.out_dir, prompt_sha256=prompt_sha, contract=contract)
         print(f"wrote {len(pairs)} pairs: {blind} (give to labelers) and {key} (do not give to labelers)")
         return 0
     if a.cmd == "label":
@@ -210,13 +214,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     cfg = load_config(ROOT / "navigator/config/base.yaml")  # only pair-scores, validate and freeze need it
     if a.cmd == "pair-scores":
-        from navigator.llm import LLM, SpendTracker
+        from navigator.llm import LLM, BudgetExceeded, SpendTracker
         if Path(a.out).exists():
             raise FileExistsError(f"{a.out} exists")
         llm = LLM(cfg.judge, tracker=SpendTracker(Budgets(per_run_usd=a.cap, per_round_usd=a.cap, total_usd=a.cap)),
                   cache_dir=ROOT / "cache" / "llm")
-        got = pair_mode_scores(a.blind, a.key, llm)
-        Path(a.out).write_text(json.dumps({"prompt_sha256": PROMPT_SHA256, "scores": got}, indent=2) + "\n")
+        try:
+            got = pair_mode_scores(a.blind, a.key, llm)
+        except BudgetExceeded as e:  # M9
+            print(f"STOPPED by the --cap of {a.cap} USD ({e}). Nothing was written to {a.out}. Rerun the same "
+                  "command with a higher --cap: finished judge calls come from the LLM cache at no cost.",
+                  file=sys.stderr)
+            return 3
+        rec = {"prompt_sha256": PROMPT_SHA256, **freeze.judge_contract(llm.spec.provider, llm.spec.model),
+               "scores": got}  # what this run actually used (final review I1)
+        Path(a.out).write_text(json.dumps(rec, indent=2) + "\n")
         print(f"wrote {len(got)} pair-mode scores to {a.out}")
         return 0
     rep, scores, mean, ids = _report(a, cfg.judge_validation.model_dump())

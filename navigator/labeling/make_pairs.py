@@ -22,6 +22,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from navigator.scoring.freeze import CONTRACT_FIELDS, JUDGE_PY, judge_contract
 from navigator.scoring.judge import _guard
 from navigator.scoring.matcher import top_k_similar
 from navigator.types import Gap, Paper
@@ -58,6 +59,44 @@ def assert_inputs_match_prompt(inputs: dict, prompt_path: Path | str) -> None:
 
 class PromptMismatch(ValueError):
     """Freeze refused: the judge scores were not made with the judge prompt being frozen."""
+
+
+def _check_contract(name: str, rec: dict, want: dict, fix: str, exc) -> None:
+    """rec's judge.py sha256 and judge provider/model must equal want's (judge_contract); a legacy file without
+    them is refused, never trusted."""
+    if missing := [k for k in CONTRACT_FIELDS if rec.get(k) is None]:
+        raise exc(f"{name} records no {', '.join(missing)} (a file from before the judge contract was carried): "
+                  f"{fix}")
+    if diff := [k for k in CONTRACT_FIELDS if rec[k] != want[k]]:
+        raise exc(f"{name} was made under {', '.join(f'{k}={rec[k]!r}' for k in diff)}, but the current judge has "
+                  f"{', '.join(f'{k}={want[k]!r}' for k in diff)}: {fix}")
+
+
+def assert_inputs_match_contract(inputs: dict, prompt_path: Path | str, provider: str, model: str,
+                                 judge_py_path: Path | str = JUDGE_PY) -> None:
+    """assert_inputs_match_prompt plus judge.py sha256 and judge provider/model (final review I1)."""
+    assert_inputs_match_prompt(inputs, prompt_path)
+    _check_contract("labeling inputs", inputs, judge_contract(provider, model, judge_py_path),
+                    "rerun run-baseline --new-baseline and export-labeling-inputs", StaleLabelingInputs)
+
+
+def read_pair_scores_contract(path: Path | str) -> dict:
+    d = json.loads(Path(path).read_text())
+    return {k: d.get(k) for k in CONTRACT_FIELDS} if isinstance(d, dict) and "scores" in d else {}
+
+
+def assert_freeze_contract(key_path: Path | str, pair_scores_path: Path | str, prompt_path: Path | str,
+                           provider: str, model: str, judge_py_path: Path | str = JUDGE_PY) -> None:
+    """Freeze gate (final review I1): prompt sha256 (assert_freeze_prompt), judge.py sha256 and judge provider and
+    model in pairs_key.json (from the export, from the dev baseline's DONE.json) and pair_scores.json must all equal
+    the current ones. A legacy file without these fields raises PromptMismatch."""
+    assert_freeze_prompt(key_path, pair_scores_path, prompt_path)
+    want = judge_contract(provider, model, judge_py_path)
+    fix = "redo the baseline (run-baseline --new-baseline), export, make-pairs --inputs, labels and pair-scores"
+    key = json.loads(Path(key_path).read_text())
+    _check_contract("pairs_key", {k: key.get(k) for k in CONTRACT_FIELDS}, want, fix, PromptMismatch)
+    _check_contract("pair_scores", read_pair_scores_contract(pair_scores_path), want, "rerun pair-scores",
+                    PromptMismatch)
 
 
 def read_pair_scores(path: Path | str) -> tuple[dict[str, int], str | None]:
@@ -161,13 +200,16 @@ def _create(path: Path, obj) -> None:
         f.write(json.dumps(obj, indent=2) + "\n")
 
 
-def write_pair_files(pairs: list[Pair], salt: str, out_dir: Path | str,
-                     prompt_sha256: str | None = None) -> tuple[Path, Path]:
+def write_pair_files(pairs: list[Pair], salt: str, out_dir: Path | str, prompt_sha256: str | None = None,
+                     contract: dict | None = None) -> tuple[Path, Path]:
+    """contract: judge_py_sha256, judge_provider, judge_model of the scores (from the export); None for the
+    three-file form, which freeze then refuses."""
     out_dir = Path(out_dir)
     blind, key = out_dir / "pairs_blind.json", out_dir / "pairs_key.json"
     if blind.exists() or key.exists():
         raise FileExistsError(f"{blind} or {key} already exists")
-    _create(key, {"salt": salt, "prompt_sha256": prompt_sha256, "pairs": {p.pair_id: {k: getattr(p, k) for k in KEY_FIELDS} for p in pairs}})
+    _create(key, {"salt": salt, "prompt_sha256": prompt_sha256,
+                  **{k: (contract or {}).get(k) for k in CONTRACT_FIELDS}, "pairs": {p.pair_id: {k: getattr(p, k) for k in KEY_FIELDS} for p in pairs}})
     _create(blind, [{k: getattr(p, k) for k in BLIND_FIELDS} for p in pairs])
     return blind, key
 

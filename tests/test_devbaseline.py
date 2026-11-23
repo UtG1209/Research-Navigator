@@ -859,3 +859,34 @@ def test_B3_infra_failure_lessons_flagged_not_dropped(tmp_path):
     assert "Stage literature_collect failed: timeout" in flagged and any("docker" in x for x in flagged)
     assert not any("narrower" in x for x in flagged)
     assert rep.n_lessons == 5  # nothing dropped: 1 shared timeout + 2 docker + 2 query lessons
+
+
+# ---------------- final review I1: the judge contract travels with the labeling inputs ----------------
+
+def test_I1_baseline_done_scores_and_export_carry_judge_contract(tmp_path, frozen_store):
+    from navigator.scoring import freeze
+    p, data = _exported(tmp_path)
+    want = freeze.judge_contract(CFG.judge.provider, CFG.judge.model)
+    assert {k: data[k] for k in freeze.CONTRACT_FIELDS} == want
+    done = json.loads((tmp_path / "runs" / "dev_baseline" / "DONE.json").read_text())
+    assert {k: done[k] for k in freeze.CONTRACT_FIELDS} == want
+    mp.assert_inputs_match_contract(data, PROMPT_PATH, CFG.judge.provider, CFG.judge.model)
+    with pytest.raises(mp.StaleLabelingInputs, match="judge_model"):  # base.yaml's judge model changed
+        mp.assert_inputs_match_contract(data, PROMPT_PATH, CFG.judge.provider, "another-model")
+    stale_py = tmp_path / "judge.py"
+    stale_py.write_text("# edited\n")
+    with pytest.raises(mp.StaleLabelingInputs, match="judge_py_sha256"):
+        mp.assert_inputs_match_contract(data, PROMPT_PATH, CFG.judge.provider, CFG.judge.model, stale_py)
+    with pytest.raises(mp.StaleLabelingInputs, match="records no"):  # a legacy export
+        mp.assert_inputs_match_contract({k: v for k, v in data.items() if k != "judge_py_sha256"}, PROMPT_PATH,
+                                        CFG.judge.provider, CFG.judge.model)
+
+
+def test_I1_export_refuses_legacy_done_without_contract(tmp_path, frozen_store):
+    _exported(tmp_path)
+    d = tmp_path / "runs" / "dev_baseline" / "DONE.json"
+    rec = json.loads(d.read_text())
+    d.chmod(0o644)
+    d.write_text(json.dumps({k: v for k, v in rec.items() if k != "judge_model"}))
+    with pytest.raises(bl.LabelingInputError, match="judge_model"):
+        bl.export_labeling_inputs(tmp_path / "runs", tmp_path / "again.json")

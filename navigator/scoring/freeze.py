@@ -11,6 +11,14 @@ from pathlib import Path
 
 FROZEN_PATH = Path(__file__).with_name("frozen.json")
 JUDGE_PY = Path(__file__).with_name("judge.py")
+MATCHER_PY = Path(__file__).with_name("matcher.py")  # the top-K shortlist the judge sees (recorded, Task 21 I1)
+CONTRACT_FIELDS = ("judge_py_sha256", "judge_provider", "judge_model")  # carried with prompt_sha256 (final I1)
+
+
+def judge_contract(provider: str, model: str, judge_py_path: Path | str = JUDGE_PY) -> dict:
+    """The judge contract fields every labeling file carries besides prompt_sha256: judge.py sha256 and the judge
+    provider and model that made the scores. Freeze refuses unless they equal the current ones."""
+    return {"judge_py_sha256": sha256_file(judge_py_path), "judge_provider": provider, "judge_model": model}
 
 
 class JudgeNotFrozen(RuntimeError):
@@ -37,11 +45,15 @@ def write_records(records: dict[Path, dict]) -> None:
     records = {Path(p): r for p, r in records.items()}
     if existing := [str(p) for p in records if p.exists()]:
         raise FileExistsError(f"refusing to overwrite: {existing}")
+    try:  # NaN or inf anywhere refuses the write before any file is touched
+        texts = {p: json.dumps(r, indent=2, allow_nan=False) + "\n" for p, r in records.items()}
+    except ValueError as e:
+        raise ValueError(f"refusing to write a frozen record with a NaN or infinite value: {e}") from None
     tmps, done = {}, []
     try:
         for p, r in records.items():
             tmps[p] = p.with_name(p.name + ".tmp")
-            tmps[p].write_text(json.dumps(r, indent=2) + "\n")
+            tmps[p].write_text(texts[p])
         for p in records:
             os.replace(tmps[p], p)
             done.append(p)
@@ -58,7 +70,8 @@ def frozen_record(*, prompt_path: Path | str, mode: str, threshold: int, model: 
     if mode not in ("array", "pair"):
         raise ValueError(f"unknown judge mode {mode!r}")
     return {"prompt_version": prompt_version(prompt_path), "prompt_sha256": sha256_file(prompt_path),
-            "judge_py_sha256": sha256_file(judge_py_path), "mode": mode, "threshold": threshold, "model": model,
+            "judge_py_sha256": sha256_file(judge_py_path), "matcher_py_sha256": sha256_file(MATCHER_PY),
+            "mode": mode, "threshold": threshold, "model": model,
             "provider": provider, "date": date.today().isoformat(), **(evidence or {})}
 
 

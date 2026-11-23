@@ -31,7 +31,7 @@ from navigator.isolation import snapshot as _snapshot
 from navigator.llm import BudgetExceeded
 from navigator.loop.state import (atomic_write_text, budget_scope, check_caps, check_protocol, load_unit,
                                   loop_dir, loop_lock, restore_spend, save_spend, write_once)
-from navigator.scoring import future_pool, metrics
+from navigator.scoring import freeze, future_pool, metrics
 from navigator.scoring.judge import PROMPT_PATH, PROMPT_VERSION
 from navigator.systems.arc_runner import EmptyLessonsStore
 from navigator.topics.loader import TopicNotAllowed, allowed_topic_set, topic_area
@@ -73,6 +73,12 @@ def _now() -> str:
 
 def prompt_sha256() -> str:
     return hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
+
+
+def _contract(deps) -> dict:
+    """judge.py sha256 and the judge provider/model that score this baseline (final review I1)."""
+    spec = deps.judge_llm.spec
+    return freeze.judge_contract(spec.provider, spec.model)
 
 
 def _topics(dev_topics: list[str], dry_run: bool) -> list[str]:
@@ -122,7 +128,7 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
             raise BaselineAlreadyDone(f"{out / 'DONE.json'} exists: pass --new-baseline to archive it and run again")
         proto = {**deps.protocol(), "topics": topics, "seeds": seeds, "systems": order, "dry_run": dry_run,
                  "judge_prompt_version": PROMPT_VERSION, "judge_prompt_sha256": prompt_sha256(),
-                 "judge_mode": JUDGE_MODE, "k": K, "T": deps.cfg.T.isoformat(),
+                 "judge_mode": JUDGE_MODE, "k": K, **_contract(deps), "T": deps.cfg.T.isoformat(),
                  "scoring_date": deps.cfg.scoring_date.isoformat()}
         check_protocol(out / "protocol.json", proto, write=False)  # a refused resume spends nothing
         check_caps(deps.spend.budgets)
@@ -145,7 +151,8 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
                         _score_unit(deps, out, s, t, k, pools[t])
             rep.done = {"protocol_hash": ph, "systems": order, "topics": topics, "seeds": seeds, "dry_run": dry_run,
                         "judge_prompt_version": PROMPT_VERSION, "judge_prompt_sha256": prompt_sha256(),
-                        "judge_mode": JUDGE_MODE, "k": K, "unfrozen_judge": UNFROZEN_JUDGE_EXCEPTION,
+                        "judge_mode": JUDGE_MODE, "k": K, **_contract(deps),
+                        "unfrozen_judge": UNFROZEN_JUDGE_EXCEPTION,
                         "guards": [g.model_dump(mode="json") for g in guards or []],
                         "pool_sizes": {t: len(p) for t, p in pools.items()},
                         "excluded_topics": [t for t in topics if len(pools[t]) < metrics.MIN_POOL],
@@ -199,8 +206,8 @@ def _score_unit(deps, out: Path, s: str, t: str, k: int, pool: list[Paper]) -> N
         "system": s, "topic": t, "seed": k, "n_gaps": len(gaps), "excluded": results is None,
         "scores": [r.scores for r in results] if results else [{} for _ in gaps],
         "ok": [r.ok for r in results] if results else [False for _ in gaps],
-        "prompt_version": PROMPT_VERSION, "prompt_sha256": prompt_sha256(), "mode": JUDGE_MODE, "k": K,
-        "created": _now()}, indent=2))
+        "prompt_version": PROMPT_VERSION, "prompt_sha256": prompt_sha256(), **_contract(deps), "mode": JUDGE_MODE,
+        "k": K, "created": _now()}, indent=2))
 
 
 # ---------------- labeling-input export ----------------
@@ -225,6 +232,10 @@ def export_labeling_inputs(runs_dir: Path, out_path: Path) -> Path:
     if bad := sorted((set(topics) | disk_topics) - dev):
         raise LabelingInputError(f"dev topics only; refused: {bad}")
     sha = done["judge_prompt_sha256"]
+    if missing := [k for k in freeze.CONTRACT_FIELDS if done.get(k) is None]:
+        raise LabelingInputError(f"{out / 'DONE.json'} records no {missing} (a baseline from before the judge "
+                                 "contract was carried): rerun run-baseline --new-baseline")
+    contract = {k: done[k] for k in freeze.CONTRACT_FIELDS}
     outputs, scores = {}, {}
     for s in systems:
         for t in topics:
@@ -235,6 +246,8 @@ def export_labeling_inputs(runs_dir: Path, out_path: Path) -> Path:
                     raise LabelingInputError(f"{s}/{t}/seed{k}: unit file missing")
                 if sc["prompt_sha256"] != sha:
                     raise LabelingInputError(f"{s}/{t}/seed{k} was scored under another judge prompt")
+                if any(sc.get(c) != v for c, v in contract.items()):
+                    raise LabelingInputError(f"{s}/{t}/seed{k} was scored under another judge.py or judge model")
                 gaps = [Gap.model_validate(x).model_dump(mode="json") for x in g["gaps"]]
                 if len(gaps) != len(sc["scores"]) or not all(
                         isinstance(d, dict) and all(isinstance(v, int) for v in d.values()) for d in sc["scores"]):
@@ -246,7 +259,7 @@ def export_labeling_inputs(runs_dir: Path, out_path: Path) -> Path:
         if (rec := load_unit(out / "pools" / f"{t}.json")) is None:
             raise MissingInput(f"pool of {t} missing")
         pools[t] = [Paper.model_validate(p).model_dump(mode="json") for p in rec["papers"]]
-    data = {"format": "navigator-labeling-inputs-v1", "prompt_sha256": sha,
+    data = {"format": "navigator-labeling-inputs-v1", "prompt_sha256": sha, **contract,
             "prompt_version": done["judge_prompt_version"], "judge_mode": done["judge_mode"],
             "baseline_protocol_hash": done["protocol_hash"], "dev_topics": topics, "seeds": seeds,
             "outputs": outputs, "pools": pools, "judge_scores": scores, "created": _now()}
