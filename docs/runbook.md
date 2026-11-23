@@ -31,6 +31,25 @@ Run all commands from the repo root.
    uv run pytest -q
    ```
 
+## 1a. Local model (optional): Ollama with qwen3:8b
+
+Only if the team switches the agent to a local model (decisions.md D82, D85, D86). The judge stays on Anthropic. Nothing here has been run against a live Ollama from this repo: **UNVERIFIED LIVE** (the tests use a fake Ollama server).
+
+1. Start Ollama with one request at a time and the model kept loaded, then pull the model:
+
+   ```
+   OLLAMA_NUM_PARALLEL=1 OLLAMA_KEEP_ALIVE=24h ollama serve
+   ollama pull qwen3:8b
+   ```
+
+   The navigator also serialises its own requests (one in flight per process), but parallel requests from another program would still slow every call.
+2. Switch the config: in `navigator/config/base.yaml` replace the `agent:` block with the commented `provider: ollama` block below it. `training_cutoff: null` with `training_cutoff_documented: false` is required, because Qwen3 documents no cutoff; the loader then logs a loud warning that the leak quiz guard is the only control (D86 is OPEN: decide it first). Check the `ollama:` section: `base_url`, `num_ctx` (16384), `timeout_s` (900), `think: false` (true is refused).
+3. Memory: the machine has 16 GB RAM and qwen3:8b used about 5.7 GB resident in the spike. Docker Desktop's memory limit must leave about 7 GB for the model: set Docker to 6-8 GB (Settings, Resources), and keep other large programs closed.
+4. Keep the laptop awake and on power for the whole run: `caffeinate -dimsu` in a separate terminal (macOS), lid open or an external display attached.
+5. Spend caps in USD do nothing for a local model (cost is 0.0). Only the wall clock limits a run; there is no wall-clock stop in code yet, so watch it (docs/cost-estimate.md, local model section).
+6. Measured in the controller's spike (Apple M4, 16 GB, qwen3:8b, thinking off): valid JSON on 9/9 gap-list prompts in all three modes (plain, `format: "json"`, a JSON schema); generation about 18.5 tokens/s plain and 15.2 tokens/s with a schema; prompt processing about 110-230 tokens/s; a ~4800-token prompt took ~76 s end to end.
+7. Errors: "did not answer ... ollama serve" means Ollama is down or a request outran `timeout_s`; "no model ... ollama pull" means the model is not pulled.
+
 ## 2. Docker, the ARC image and the container test
 
 1. Start Docker Desktop (or the Docker daemon).

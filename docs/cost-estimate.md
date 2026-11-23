@@ -54,3 +54,23 @@ The only per-model limits Groq publishes for gpt-oss-120b on the developer plan 
 
 - false_gap_rate: one extra array judge call per gap (top 20 pre-T papers), about the same as the main score: 8K in / 1K out per gap.
 - specificity: at most 3 other topics per gap, stopping at the first hit, so at most 3 array judge calls per gap (24K in / 3K out). With both metrics on every run the judge cost is at most about 5x the main-score judge cost above (realistic about $62, or $31 batched); computing them on a subset of runs keeps it lower.
+
+## Local model: qwen3:8b on Ollama (Task 22, decisions.md D85)
+
+Measured by the controller's spike on an Apple M4 with 16 GB RAM, thinking off: generation about 18.5 tokens/s plain and 15.2 tokens/s with a JSON schema; prompt processing about 110-230 tokens/s; a ~4800-token prompt took ~76 s end to end; about 5.7 GB resident. No ARC run has been made on it, so everything below is arithmetic on those numbers.
+
+USD budgets are meaningless here: the cost is 0.0 and the spend caps never trigger. The real limit is the wall clock, and nothing in code stops a run on time yet.
+
+Assumption: one ARC run is about 330K tokens (above), but how it splits between prompt and generated tokens is unknown for qwen3 with thinking off. The range below takes 290K prompt / 40K generated at the fast end and 250K / 80K at the slow end, and assumes no prompt caching across calls.
+
+| Item | Fast end | Slow end |
+|---|---|---|
+| One ARC run (stages 1-8) | 290K / 230 + 40K / 18.5 = about 57 min | 250K / 110 + 80K / 18.5 = about 1.8 h |
+| One S run (30K in, 3K out, schema) | 30K / 230 + 3K / 15.2 = about 5.5 min | 30K / 110 + 3K / 15.2 = about 8 min |
+| Dev baseline (60 ARC + 30 S) | about 2.5 days | about 4.8 days |
+| Realistic study (615 ARC + 75 S) | about 25 days | about 47 days |
+| Upper bound (1,125 ARC + 375 S) | about 46 days | about 88 days |
+
+All of it nonstop, one request at a time, laptop awake and on power. That is far faster than the free Groq tier (over 1,000 days, D82) but still weeks: SnapshotTooOld (60 days, D74) and ARC's ~90-day lesson expiry are within reach of the slow end.
+
+Context caveat: `ollama.num_ctx` is 16384. S's prompt (up to 60 abstracts of 1,200 characters) and ARC's screening and extraction calls can be longer than that, and Ollama then truncates the prompt instead of failing. Raising num_ctx costs memory (roughly 2.4 GB of KV cache per 16K tokens for an 8B model with 8 KV heads, an estimate), which competes with Docker on a 16 GB machine. Measure the real prompt sizes on the first dry run before trusting these numbers.
