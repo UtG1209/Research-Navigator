@@ -58,6 +58,17 @@ def _gate(llm, mode, threshold, require_frozen: bool) -> tuple[str, int]:
     return mode, threshold
 
 
+def judge_results(gaps: list[Gap], pool: list[Paper], llm, *, embedder=None, mode: str | None = None,
+                  require_frozen: bool = True) -> list:
+    """One JudgeResult per gap over its top-K shortlist of pool (per-candidate scores, no threshold). With
+    require_frozen the frozen mode is used and the judge contract checked; require_frozen=False uses mode (default
+    array) and is allowed outside tests ONLY in navigator/devbaseline/baseline.py (decisions.md D62)."""
+    _guard("judge_results")
+    if require_frozen:
+        mode, _ = _gate(llm, mode, None, True)
+    return [_best(g, pool, llm, embedder, mode or "array") for g in gaps]
+
+
 def _rate(flags: list[bool]) -> float | None:
     return sum(flags) / len(flags) if flags else None
 

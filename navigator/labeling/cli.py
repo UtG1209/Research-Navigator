@@ -1,6 +1,8 @@
 """Hand-labeling CLI (Task 12). See docs/labeling-howto.md.
 
   make-pairs  --outputs O.json --pools P.json --judge-scores J.json --out-dir DIR [--dev-topics t1,t2] [--n] [--seed]
+              or --inputs I.json (python -m navigator.devbaseline export-labeling-inputs) instead of the three files:
+              refused (exit 2) if I.json was scored under another judge prompt than the current one
               writes DIR/pairs_blind.json (for labelers) and DIR/pairs_key.json (never given to labelers)
   label       --labeler NAME --pairs DIR/pairs_blind.json
   pair-scores --blind B --key K --out pair_scores.json --cap USD     (pair-mode judge scores, live LLM calls)
@@ -25,7 +27,8 @@ from pathlib import Path
 
 from navigator.labeling import agreement
 from navigator.labeling.agreement import Label, array_vs_pair_gap, threshold_record, validate_judge
-from navigator.labeling.make_pairs import make_pairs, read_blind, read_key, write_pair_files
+from navigator.labeling.make_pairs import (StaleLabelingInputs, assert_inputs_match_prompt, load_labeling_inputs,
+                                           make_pairs, read_blind, read_key, write_pair_files)
 from navigator.scoring import freeze
 from navigator.scoring.judge import PROMPT_PATH, RUBRIC, judge_gap, judge_view
 from navigator.types import Gap, Paper
@@ -144,9 +147,10 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m navigator.labeling.cli")
     sub = ap.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("make-pairs")
-    m.add_argument("--outputs", required=True, help="JSON: system -> topic -> [gap objects]")
-    m.add_argument("--pools", required=True, help="JSON: topic -> [paper objects]")
-    m.add_argument("--judge-scores", required=True, help="JSON: system -> topic -> [{paper_id: score} per gap]")
+    m.add_argument("--inputs", help="export-labeling-inputs JSON (replaces the three files below)")
+    m.add_argument("--outputs", help="JSON: system -> topic -> [gap objects]")
+    m.add_argument("--pools", help="JSON: topic -> [paper objects]")
+    m.add_argument("--judge-scores", help="JSON: system -> topic -> [{paper_id: score} per gap]")
     m.add_argument("--out-dir", required=True)
     m.add_argument("--dev-topics", help="comma-separated; required until navigator/topics/split.json exists")
     m.add_argument("--n", type=int, default=100)
@@ -171,10 +175,21 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(ROOT / "navigator/config/base.yaml")
     if a.cmd == "make-pairs":
         load = lambda p: json.loads(Path(p).read_text())  # noqa: E731
-        outputs = {s: {t: [Gap(**g) for g in gs] for t, gs in d.items()} for s, d in load(a.outputs).items()}
-        pools = {t: [Paper(**p) for p in ps] for t, ps in load(a.pools).items()}
+        if a.inputs:
+            try:
+                assert_inputs_match_prompt(load(a.inputs), PROMPT_PATH)
+            except StaleLabelingInputs as e:
+                print(f"refusing: {e}", file=sys.stderr)
+                return 2
+            outputs, pools, judge_scores = load_labeling_inputs(a.inputs)
+        elif a.outputs and a.pools and a.judge_scores:
+            outputs = {s: {t: [Gap(**g) for g in gs] for t, gs in d.items()} for s, d in load(a.outputs).items()}
+            pools = {t: [Paper(**p) for p in ps] for t, ps in load(a.pools).items()}
+            judge_scores = load(a.judge_scores)
+        else:
+            ap.error("make-pairs needs --inputs, or all of --outputs, --pools and --judge-scores")
         salt = secrets.token_hex(16)
-        pairs = make_pairs(outputs, pools, load(a.judge_scores), n=a.n, seed=a.seed, salt=salt,
+        pairs = make_pairs(outputs, pools, judge_scores, n=a.n, seed=a.seed, salt=salt,
                            dev_topics=a.dev_topics.split(",") if a.dev_topics else None)
         blind, key = write_pair_files(pairs, salt, a.out_dir)
         print(f"wrote {len(pairs)} pairs: {blind} (give to labelers) and {key} (do not give to labelers)")

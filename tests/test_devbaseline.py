@@ -126,8 +126,8 @@ class FakeDeps:
         from navigator.experiment_deps import SystemOutput
         if self.crash_on is not None and len([c for c in self.calls if c[0] == "run"]) == self.crash_on:
             raise RuntimeError("crash")
+        self._charge(f"{system} run")  # a unit refused by the cap is not recorded as run
         self.calls.append(("run", system, topic, seed))
-        self._charge(f"{system} run")
         if system == "S":
             assert ("run", "A", topic, seed) in self.calls, "S ran before A"
         return SystemOutput(gaps=[Gap(text=f"{system} {topic} seed {seed} gap {i}", rank=i) for i in (1, 2)],
@@ -352,3 +352,224 @@ def test_lock_prevents_concurrent_runs(tmp_path):
     with loop_lock(runs / "dry"):  # a dry loop holds runs/dry; the dry builder refuses to run beside it
         with pytest.raises(LoopLocked):
             build(FakeDeps(), tmp_path, topics=DRY[:1], dry_run=True)
+
+
+# ---------------- run_dev_baseline ----------------
+
+from navigator.devbaseline import baseline as bl  # noqa: E402
+from navigator.labeling import make_pairs as mp  # noqa: E402
+from navigator.loop.state import ProtocolChanged  # noqa: E402
+from navigator.scoring import future_pool  # noqa: E402
+from navigator.scoring.judge import PROMPT_PATH  # noqa: E402
+from navigator.systems.arc_runner import EmptyLessonsStore  # noqa: E402
+
+PROMPT_SHA = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def frozen_store(_isolate):
+    (_isolate / "lessons.jsonl").write_text(json.dumps(lesson("dev lesson")) + "\n")
+    (_isolate / "MANIFEST.json").write_text("{}")
+    return _isolate
+
+
+def baseline(deps, tmp_path, topics=None, seeds=(0, 1), **kw):
+    return bl.run_dev_baseline(deps, dev_topics=list(topics or DEV[:2]), seeds=list(seeds), runs_dir=tmp_path / "runs",
+                               **kw)
+
+
+def runs_of(deps):
+    return [c[1:] for c in deps.calls if c[0] == "run"]
+
+
+def test_baseline_runs_a_before_s_same_seed(tmp_path, frozen_store):
+    deps = FakeDeps()
+    rep = baseline(deps, tmp_path)
+    calls = runs_of(deps)
+    assert len(calls) == 3 * 2 * 2 and rep.done is not None
+    for t in DEV[:2]:
+        for k in (0, 1):
+            assert calls.index(("A", t, k)) < calls.index(("S", t, k))
+    with pytest.raises(ValueError, match="A"):
+        baseline(FakeDeps(), tmp_path / "x", systems=("S", "B"))
+    with pytest.raises(ValueError, match="C"):
+        baseline(FakeDeps(), tmp_path / "y", systems=("A", "C"))
+
+
+def test_baseline_B_needs_the_frozen_store(tmp_path):
+    deps = FakeDeps()
+    with pytest.raises(EmptyLessonsStore):
+        baseline(deps, tmp_path)
+    assert deps.calls == []
+    assert baseline(FakeDeps(), tmp_path / "a", systems=("A", "S")).done is not None  # A and S need no store
+
+
+def test_baseline_uses_shared_pool_helper(tmp_path, frozen_store, monkeypatch):
+    seen, real = [], future_pool.topic_pool
+
+    def spy(future, past, area, *a, **k):
+        seen.append(area)
+        return real(future, past, area, *a, **k)
+    monkeypatch.setattr(future_pool, "topic_pool", spy)
+    deps = FakeDeps()
+    baseline(deps, tmp_path)
+    areas = [bl.topic_area(t) for t in DEV[:2]]
+    assert seen == areas and deps.future.calls == areas and deps.past.calls == areas
+    for t in DEV[:2]:
+        rec = json.loads((tmp_path / "runs" / "dev_baseline" / "pools" / f"{t}.json").read_text())
+        assert rec["size"] == 25 and rec["queries"][0] == bl.topic_area(t)
+
+
+def test_baseline_judge_unfrozen_only_here(tmp_path, frozen_store, monkeypatch):
+    assert {f for f, _ in _keywords("require_frozen", False)} == {"devbaseline/baseline.py"}
+    assert "ONLY" in bl.UNFROZEN_JUDGE_EXCEPTION
+    from navigator.scoring import freeze
+    monkeypatch.setattr(freeze, "FROZEN_PATH", tmp_path / "no_frozen.json")  # the judge is not frozen yet
+    deps = FakeDeps()
+    rep = baseline(deps, tmp_path)
+    n_gaps = 3 * 2 * 2 * 2
+    assert deps.judge_t.calls == n_gaps  # one array call per gap over its top-20 shortlist
+    assert rep.done["judge_prompt_sha256"] == PROMPT_SHA and rep.done["judge_prompt_version"]
+    rec = json.loads((tmp_path / "runs" / "dev_baseline" / "scores" / "B" / DEV[0] / "seed0.json").read_text())
+    assert rec["prompt_sha256"] == PROMPT_SHA and len(rec["scores"]) == 2
+    assert all(len(s) == bl.K for s in rec["scores"])
+
+
+def test_baseline_resumable_no_respend(tmp_path, frozen_store):
+    deps = FakeDeps(crash_on=5)
+    with pytest.raises(RuntimeError, match="crash"):
+        baseline(deps, tmp_path)
+    first = runs_of(deps)
+    assert len(first) == 5
+    deps2 = FakeDeps()
+    rep = baseline(deps2, tmp_path)
+    assert rep.done is not None
+    assert sorted(first + runs_of(deps2)) == sorted((s, t, k) for s in "ABS" for t in DEV[:2] for k in (0, 1))
+    judged = deps2.judge_t.calls
+    with pytest.raises(bl.BaselineAlreadyDone):
+        baseline(FakeDeps(), tmp_path)
+    assert judged == 24
+
+
+def test_baseline_budget_stop_resumable(tmp_path, frozen_store):
+    deps = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=1, total_usd=1), unit_cost=0.4)
+    rep = baseline(deps, tmp_path)
+    out = tmp_path / "runs" / "dev_baseline"
+    assert rep.stop_reason == "budget" and rep.stop_scope in ("total", "per_round") and rep.done is None
+    assert not (out / "DONE.json").exists()
+    assert json.loads((out / "spend.json").read_text())["total_usd"] == pytest.approx(deps.spend.total)
+    done_before = runs_of(deps)
+    deps2 = FakeDeps(budgets=Budgets(per_run_usd=5, per_round_usd=50, total_usd=50))
+    rep2 = baseline(deps2, tmp_path)
+    assert rep2.done is not None and not set(runs_of(deps2)) & set(done_before)
+    assert rep2.done["spend_total_usd"] >= deps.spend.total
+
+
+def test_protocol_resume_refused_when_changed(tmp_path, frozen_store):
+    deps = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=1, total_usd=1), unit_cost=0.6)
+    assert baseline(deps, tmp_path).stop_reason == "budget"
+    deps2 = FakeDeps(proto={"v": 2})
+    with pytest.raises(ProtocolChanged, match="v"):
+        baseline(deps2, tmp_path)
+    assert deps2.calls == []
+    h = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=1, total_usd=1), unit_cost=0.6)
+    assert build(h, tmp_path / "h", topics=DEV[:3]).stop_reason == "budget"
+    h2 = FakeDeps(proto={"v": 2})
+    with pytest.raises(ProtocolChanged):
+        build(h2, tmp_path / "h", topics=DEV[:3])
+    assert h2.calls == []
+
+
+def test_baseline_lock_and_dry_topics(tmp_path, frozen_store):
+    with loop_lock(tmp_path / "runs"):
+        deps = FakeDeps()
+        with pytest.raises(LoopLocked):
+            baseline(deps, tmp_path)
+        assert deps.calls == []
+    for topics, dry in (([TEST_TOPIC], False), ([DRY[0]], False), ([DEV[0]], True)):
+        with pytest.raises(TopicNotAllowed):
+            baseline(FakeDeps(), tmp_path, topics=topics, dry_run=dry)
+    rep = baseline(FakeDeps(), tmp_path, topics=DRY[:1], seeds=(0,), dry_run=True)
+    assert rep.out == tmp_path / "runs" / "dry" / "dev_baseline" and rep.done["dry_run"] is True
+
+
+def test_new_baseline_archives_old_dir(tmp_path, frozen_store):
+    baseline(FakeDeps(), tmp_path, seeds=(0,))
+    out = tmp_path / "runs" / "dev_baseline"
+    old = (out / "DONE.json").read_text()
+    rep = baseline(FakeDeps(), tmp_path, seeds=(0,), new_baseline=True)
+    archived = [p for p in (tmp_path / "runs").iterdir() if p.name.startswith("dev_baseline.archived-")]
+    assert len(archived) == 1 and (archived[0] / "DONE.json").read_text() == old  # never deleted
+    assert rep.done is not None and (out / "DONE.json").exists()
+
+
+# ---------------- export_labeling_inputs ----------------
+
+def _exported(tmp_path, **kw):
+    baseline(FakeDeps(), tmp_path, **kw)
+    p = bl.export_labeling_inputs(tmp_path / "runs", tmp_path / "labeling_inputs.json")
+    return p, json.loads(p.read_text())
+
+
+def test_export_labeling_inputs_shape_matches_make_pairs(tmp_path, frozen_store):
+    p, data = _exported(tmp_path)
+    assert set(data["outputs"]) == {"S", "A", "B"} == set(data["judge_scores"])
+    for s in data["outputs"]:
+        for t in DEV[:2]:
+            assert len(data["outputs"][s][t]) == 4 == len(data["judge_scores"][s][t])  # 2 gaps x 2 seeds
+    outputs, pools, scores = mp.load_labeling_inputs(p)
+    pairs = mp.make_pairs(outputs, pools, scores, n=40, seed=0, salt="s", embedder=Emb())
+    assert len(pairs) == 40 and {x.system for x in pairs} == {"S", "A", "B"}
+    assert {x.topic for x in pairs} <= set(DEV[:2])
+
+
+def test_export_refuses_system_C_and_test_topics(tmp_path, frozen_store):
+    _exported(tmp_path)
+    out = tmp_path / "runs" / "dev_baseline"
+    c = out / "gaps" / "C" / DEV[0]
+    c.mkdir(parents=True)
+    with pytest.raises(bl.LabelingInputError, match="C"):
+        bl.export_labeling_inputs(tmp_path / "runs", tmp_path / "x.json")
+    c.rmdir()
+    (out / "gaps" / "C").rmdir()
+    done = json.loads((out / "DONE.json").read_text())
+    for bad in ({"topics": [*done["topics"], TEST_TOPIC]}, {"topics": [*done["topics"], DRY[0]]},
+                {"systems": [*done["systems"], "C"]}, {"dry_run": True}):
+        (out / "DONE.json").write_text(json.dumps({**done, **bad}))
+        with pytest.raises(bl.LabelingInputError):
+            bl.export_labeling_inputs(tmp_path / "runs", tmp_path / "x.json")
+    assert not (tmp_path / "x.json").exists()
+    with pytest.raises(bl.LabelingInputError, match="DONE"):  # a dry baseline is never exported
+        bl.export_labeling_inputs(tmp_path / "runs" / "dry", tmp_path / "x.json")
+
+
+def test_export_records_prompt_sha256_and_make_pairs_rejects_stale(tmp_path, frozen_store, monkeypatch, capsys):
+    p, data = _exported(tmp_path)
+    assert data["prompt_sha256"] == PROMPT_SHA
+    mp.assert_inputs_match_prompt(data, PROMPT_PATH)
+    other = tmp_path / "judge_prompt.txt"
+    other.write_text(PROMPT_PATH.read_text() + "\nchanged\n")
+    with pytest.raises(mp.StaleLabelingInputs):
+        mp.assert_inputs_match_prompt(data, other)
+    with pytest.raises(mp.StaleLabelingInputs):
+        mp.assert_inputs_match_prompt({k: v for k, v in data.items() if k != "prompt_sha256"}, PROMPT_PATH)
+    from navigator.labeling import cli as lcli
+    monkeypatch.setattr(matcher, "SpecterEmbedder", Emb)
+    monkeypatch.setattr(lcli, "PROMPT_PATH", other)
+    args = ["make-pairs", "--inputs", str(p), "--out-dir", str(tmp_path / "lab_stale"), "--n", "10"]
+    (tmp_path / "lab_stale").mkdir()
+    assert lcli.main(args) == 2
+    assert "stale" in capsys.readouterr().err and not list((tmp_path / "lab_stale").iterdir())
+    monkeypatch.setattr(lcli, "PROMPT_PATH", PROMPT_PATH)
+    (tmp_path / "lab").mkdir()
+    assert lcli.main(["make-pairs", "--inputs", str(p), "--out-dir", str(tmp_path / "lab"), "--n", "10"]) == 0
+    assert len(json.loads((tmp_path / "lab" / "pairs_blind.json").read_text())) == 10
+
+
+def test_new_modules_do_not_read_test_split():
+    from tests.test_experiment import ALLOWED_SPLIT_READERS, _split_test_reads
+    mods = sorted((ROOT / "navigator" / "devbaseline").glob("*.py"))
+    assert {m.name for m in mods} >= {"__init__.py", "lessons.py", "baseline.py"}
+    for m in mods:
+        assert f"devbaseline/{m.name}" not in ALLOWED_SPLIT_READERS
+        assert not _split_test_reads(ast.parse(m.read_text())), f"{m.name} reads the test split"

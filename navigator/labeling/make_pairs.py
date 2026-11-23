@@ -43,6 +43,27 @@ class Pair(BaseModel):
     judge_score: int
 
 
+class StaleLabelingInputs(ValueError):
+    """The labeling inputs were scored under another judge prompt than the current one."""
+
+
+def assert_inputs_match_prompt(inputs: dict, prompt_path: Path | str) -> None:
+    """The export's prompt_sha256 (navigator/devbaseline/baseline.py) must equal the sha256 of prompt_path."""
+    want = hashlib.sha256(Path(prompt_path).read_bytes()).hexdigest()
+    if inputs.get("prompt_sha256") != want:
+        raise StaleLabelingInputs(f"labeling inputs are stale: scored under judge prompt sha256 "
+                                  f"{inputs.get('prompt_sha256')!r}, current {prompt_path} is {want}; rerun "
+                                  "run-baseline --new-baseline and export-labeling-inputs")
+
+
+def load_labeling_inputs(path: Path | str) -> tuple[dict, dict, dict]:
+    """(system_outputs, pools, judge_scores) from an export-labeling-inputs file, as make_pairs takes them."""
+    d = json.loads(Path(path).read_text())
+    outputs = {s: {t: [Gap(**g) for g in gs] for t, gs in by.items()} for s, by in d["outputs"].items()}
+    pools = {t: [Paper(**p) for p in ps] for t, ps in d["pools"].items()}
+    return outputs, pools, d["judge_scores"]
+
+
 def _check_topics(topics: set[str], dev_topics, split_path) -> None:
     split_path = Path(split_path)
     if split_path.exists():
