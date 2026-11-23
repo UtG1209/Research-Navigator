@@ -361,6 +361,8 @@ def _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll
             ck["spent_usd"] = agent.tracker.run
             _save(run_dir, ck)
         for stage in stages:
+            if ck.get("failed"):  # a recorded stage failure ends the run, also on a resume (never relaunched)
+                break
             if stage in ck["completed"]:
                 continue
             agent.tracker.check(f"arc stage {stage}")
@@ -561,7 +563,10 @@ def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer, topic: str) -> 
 
 # ---------------- phase 2 ----------------
 
-RESULT_DIRS = ("stage-12", "stage-13", "stage-14")  # experiment runs, refinement, ARC's own result summary
+# experiment runs, refinement, ARC's own result summary; every version ARC writes (stage-13*, stage-14*: runner.py
+# 224, 268) plus its promoted root experiment_summary_best.json (runner.py:1430)
+RESULT_DIRS = ("stage-12*", "stage-13*", "stage-14*")
+RESULT_ROOT_FILES = ("experiment_summary_best.json",)
 RESULT_SUFFIXES = (".json", ".csv", ".txt", ".log")
 
 
@@ -586,14 +591,15 @@ def run_full(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config |
 
 
 def _finish_full(snap: Path, log: Path, agent: Agent, tracer: Tracer, ck: dict) -> FullRunResult:
-    from navigator.integrity.citations import parse_bibtex  # pure parsing, no lookups
+    from navigator.integrity.bibtex import parse_bibtex  # neutral: no scoring-side module in the runner
     failed = {int(k) for k in ck.get("failed", {})}
     status = {s: "done" if s in ck["completed"] else "failed" if s in failed else "not_run" for s in FULL_STAGE_NAMES}
     d22 = snap / "stage-22"
     paper = d22 / "paper.tex" if status[22] == "done" and (d22 / "paper.tex").is_file() else None
     bib = d22 / "references.bib"
     refs = parse_bibtex(bib.read_text()) if paper and bib.is_file() else []
-    files = sorted(p for d in RESULT_DIRS if (snap / d).is_dir() for p in (snap / d).rglob("*")
-                   if p.is_file() and p.suffix.lower() in RESULT_SUFFIXES)
+    dirs = sorted(d for pat in RESULT_DIRS for d in snap.glob(pat) if d.is_dir())
+    files = sorted(p for d in dirs for p in d.rglob("*") if p.is_file() and p.suffix.lower() in RESULT_SUFFIXES)
+    files += [snap / f for f in RESULT_ROOT_FILES if (snap / f).is_file()]
     return FullRunResult(paper_tex=paper, result_files=files, references=refs, stage_status=status,
                          retrieved=retrieved_from_log(log))

@@ -964,3 +964,64 @@ def test_run_phase1_unchanged_by_refactor(tmp_path):
     with pytest.raises(ValueError, match="checkpoint"):  # and a full run dir never as phase 1
         run_phase1("A", "graph neural nets", 0, tmp_path / "full", cfg=cfg(), agent=make_agent()[0],
                    launch=StubArc(), kill=stub.kill, poll_s=0.01, docker=FakeDocker())
+
+
+def test_versioned_stage_dirs_read(tmp_path):
+    def versions(stage, stub, port, wd):
+        if stage == 14:
+            (wd / "stage-14_v2").mkdir()
+            (wd / "stage-14_v2" / "experiment_summary.json").write_text("{}")
+            (wd / "stage-13_v1").mkdir()
+            (wd / "stage-13_v1" / "refinement_log.json").write_text("{}")
+    r = run_full_(FullStub(on_stage=versions), tmp_path)
+    snap = r.paper_tex.parent.parent
+    assert r.result_files == [snap / "stage-12" / "runs" / "run-1.json", snap / "stage-13_v1" / "refinement_log.json",
+                              snap / "stage-14" / "experiment_summary.json",
+                              snap / "stage-14_v2" / "experiment_summary.json"]
+
+
+def test_root_experiment_summary_best_read(tmp_path):
+    def best(stage, stub, port, wd):
+        if stage == 15:
+            (wd / "experiment_summary_best.json").write_text(json.dumps({"acc": 0.8312}))
+    r = run_full_(FullStub(on_stage=best), tmp_path)
+    assert r.result_files[-1] == r.paper_tex.parent.parent / "experiment_summary_best.json"
+
+
+def test_missing_result_dirs_give_empty_pool_and_flag(tmp_path):
+    from navigator.integrity.rate import integrity_failure_rate
+
+    def no_results(stage, stub, port, wd):
+        if stage in (12, 13, 14):
+            return ExitInfo(0, False, "", "")  # the stage "ran" but wrote nothing
+    r = run_full_(FullStub(on_stage=no_results), tmp_path)
+    assert r.paper_tex is not None and r.result_files == []
+    from tests.test_integrity import FakeSource
+    res = integrity_failure_rate(r.paper_tex, r.result_files, r.references, FakeSource())
+    assert res.result_pool_empty is True and res.result_files_used == [] and res.number_failures == ["0.83"]
+
+
+def test_run_full_rate_limited_no_failed_marker_no_result(tmp_path, monkeypatch):
+    real = arc_runner._run_stage
+
+    def limited(stage, *a, **k):
+        if stage == 12:
+            raise arc_runner.RateLimited("stage 12: still rate limited after 20 pauses")
+        return real(stage, *a, **k)
+    monkeypatch.setattr(arc_runner, "_run_stage", limited)
+    with pytest.raises(arc_runner.RateLimited):
+        run_full_(FullStub(), tmp_path)
+    ck = json.loads((tmp_path / "full" / "checkpoint.json").read_text())
+    assert "failed" not in ck and ck["completed"] == list(range(1, 12))
+    assert not (tmp_path / "full" / "result.json").exists()
+    monkeypatch.setattr(arc_runner, "_run_stage", real)
+    stub = FullStub()
+    assert run_full_(stub, tmp_path).stage_status[12] == "done" and stub.calls[0]["stage"] == 12  # resumable
+
+
+def test_run_full_failed_stage_not_relaunched_on_resume(tmp_path):
+    stub = FullStub(on_stage=lambda s, *a: ExitInfo(1, False, "", "no network") if s == 12 else None)
+    r = run_full_(stub, tmp_path)
+    (tmp_path / "full" / "result.json").unlink()  # as if the host died between the checkpoint and result.json
+    again = FullStub()
+    assert run_full_(again, tmp_path) == r and again.calls == []

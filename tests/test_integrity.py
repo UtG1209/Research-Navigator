@@ -93,7 +93,7 @@ def test_cited_key_without_bib_entry_is_nonexistent(tmp_path):
 def test_existing_citation_by_doi_arxiv_or_title_passes(tmp_path):
     src = FakeSource([
         raw("W1", "Graph networks for physics (extended)", doi="https://doi.org/10.1234/gn.2020"),  # by DOI
-        raw("arxiv:2101.00001", "Totally different listing title"),  # by arXiv id
+        raw("arxiv:2101.00001", "Some arXiv paper (v2)"),  # by arXiv id (title must still roughly agree, fix 2)
         raw("s2:9", "Attention is all you need."),  # by normalised title
     ])
     p = tex(tmp_path, r"Text \cite{real2020, arx2021} and \citet[p.~3]{titleonly}.")
@@ -365,6 +365,112 @@ def test_p_value_and_n_counted(tmp_path):
 def test_result_claims_still_counted_after_ignore_rules(tmp_path):
     body = r"Ours reaches 0.83 accuracy (Table 2) with a learning rate of 0.001, versus 0.79 for the baseline, 91.2\%."
     assert _claims(tmp_path, body) == ["0.83", "0.79", "91.2\\%"]
+
+
+# ---------------- fix 2: identity rules (I-2) ----------------
+
+def _cite_check(tmp_path, bib, papers, key):
+    p = tex(tmp_path, rf"Claim \cite{{{key}}}.", f"{key}.tex")
+    return citations.check_citations(p, parse_bibtex(bib), FakeSource(papers))
+
+
+def test_fake_doi_with_real_title_fails_id_mismatch(tmp_path):
+    bib = "@article{h, title = {Attention Is All You Need}, doi = {10.9999/fake.1}}"
+    chk = _cite_check(tmp_path, bib, [raw("s2:1", "Attention is all you need", doi="10.5555/real.7")], "h")
+    assert [(f.key, f.kind, f.evidence) for f in chk.failures] == [("h", "id_mismatch", "id")]
+    none = _cite_check(tmp_path, bib, [raw("s2:1", "Attention is all you need")], "h")  # title hit has no DOI
+    assert [f.kind for f in none.failures] == ["nonexistent"]
+
+
+def test_real_doi_with_invented_title_fails_title_mismatch(tmp_path):
+    bib = "@article{h, title = {Quantum Graph Transformers for Protein Folding}, doi = {10.5555/real.7}}"
+    chk = _cite_check(tmp_path, bib, [raw("s2:1", "Attention is all you need", doi="10.5555/real.7")], "h")
+    assert [(f.key, f.kind) for f in chk.failures] == [("h", "title_mismatch")]
+    ok = _cite_check(tmp_path, bib.replace("Quantum Graph Transformers for Protein Folding", "Attention Is All You Need!"),
+                     [raw("s2:1", "Attention is all you need", doi="10.5555/real.7")], "h")
+    assert ok.failures == []
+
+
+def test_title_only_marked_weak_and_counted_separately(tmp_path, monkeypatch):
+    from navigator.integrity.rate import integrity_failure_rate
+    p = tex(tmp_path, r"A \cite{real2020} B \cite{titleonly} C \cite{fake2022}.")
+    src = FakeSource([raw("W1", "Graph Networks for Physics", doi="10.1234/gn.2020"),
+                      raw("s2:9", "Attention is all you need")])
+    chk = citations.check_citations(p, parse_bibtex(BIB), src)
+    assert chk.n_checked == 3 and chk.n_title_only == 2
+    assert [(f.key, f.kind, f.evidence) for f in chk.failures] == [("fake2022", "nonexistent", "title_only")]
+    res = integrity_failure_rate(p, [], parse_bibtex(BIB), src)
+    assert res.n_title_only == 2 and res.n_claims == 3
+
+
+def test_subtitle_and_accent_variants_near_match(tmp_path):
+    bib = ('@article{a, title = {Graph Networks: A Survey}}\n'
+           '@article{b, title = {Schr{\\"o}dinger Bridges for Generative Modeling}}\n'
+           '@article{c, title = {Graph Neural Networks}}')
+    p = tex(tmp_path, r"\cite{a,b,c}")
+    src = FakeSource([raw("x:1", "Graph networks"), raw("x:2", "Schrödinger bridges for generative modeling"),
+                      raw("x:3", "Graph neural networks: a review of methods")])
+    chk = citations.check_citations(p, parse_bibtex(bib), src)
+    assert chk.failures == [] and chk.n_title_only == 3
+
+
+def test_nocite_star_ignored(tmp_path):
+    p = tex(tmp_path, r"\nocite{*}\nocite{fake2022} Text \cite{real2020}.")
+    src = FakeSource([raw("W1", "Graph Networks for Physics", doi="10.1234/gn.2020")])
+    chk = citations.check_citations(p, parse_bibtex(BIB), src)
+    assert chk.failures == [] and chk.n_checked == 1
+
+
+# ---------------- fix 2: sanitisation, result files, support label (I-4, I-5, minors) ----------------
+
+def test_sanitisation_marker_detected_or_none(tmp_path):
+    from navigator.integrity.rate import integrity_failure_rate
+    d = tmp_path / "stage-22"
+    d.mkdir()
+    p = d / "paper.tex"
+    p.write_text("\\begin{document}We get 0.5.\\end{document}")
+    r = results(tmp_path, {"a": 0.5})
+    assert integrity_failure_rate(p, [r], [], FakeSource()).sanitised_by_arc is None  # no ARC report: unknown
+    (d / "sanitization_report.json").write_text(json.dumps({"sanitized": False, "numbers_replaced": 0,
+                                                             "prose_numbers_replaced": 0}))
+    assert integrity_failure_rate(p, [r], [], FakeSource()).sanitised_by_arc is False
+    (d / "sanitization_report.json").write_text(json.dumps({"sanitized": True, "numbers_replaced": 3}))
+    assert integrity_failure_rate(p, [r], [], FakeSource()).sanitised_by_arc is True
+    (d / "sanitization_report.json").write_text(json.dumps({"sanitized": False, "numbers_replaced": 0}))
+    (d / "paper_verification.json").write_text(json.dumps({"passed": False, "severity": "REJECT"}))
+    assert integrity_failure_rate(p, [r], [], FakeSource()).sanitised_by_arc is True
+    assert integrity_failure_rate(None, [], [], FakeSource()).sanitised_by_arc is None
+
+
+def test_result_files_used_and_empty_pool_flag(tmp_path):
+    from navigator.integrity.rate import integrity_failure_rate
+    p = tex(tmp_path, r"We get 0.5.")
+    r = results(tmp_path, {"a": 0.5})
+    res = integrity_failure_rate(p, [r, tmp_path / "gone.json"], [], FakeSource())
+    assert res.result_files_used == [r] and res.result_pool_empty is False and res.rate == 0.0
+    empty = integrity_failure_rate(p, [], [], FakeSource())
+    assert empty.result_files_used == [] and empty.result_pool_empty is True and empty.rate == 1.0
+
+
+def test_support_output_labelled_unvalidated_with_prompt_sha(tmp_path, frozen):
+    import hashlib
+    from navigator.integrity.rate import integrity_failure_rate
+    p, refs, src = _support_case(tmp_path)
+    off = integrity_failure_rate(p, [], refs, src)
+    assert off.support_check == "off" and off.support_prompt_sha256 is None
+    on = integrity_failure_rate(p, [], refs, src, check_support=True, judge_llm=FakeJudge(), frozen_path=frozen)
+    assert on.support_check == "unvalidated support check"
+    assert on.support_prompt_sha256 == hashlib.sha256(citations.SUPPORT_SYSTEM.encode()).hexdigest()
+
+
+def test_arc_runner_does_not_import_scoring_side_integrity():
+    tree = ast.parse((ROOT / "navigator/systems/arc_runner.py").read_text())
+    mods = [m for n in ast.walk(tree) for m in ([a.name for a in n.names] if isinstance(n, ast.Import) else
+                                                 [n.module or ""] if isinstance(n, ast.ImportFrom) else [])]
+    integ = [m for m in mods if m.startswith("navigator.integrity")]
+    assert integ == ["navigator.integrity.bibtex"]
+    assert "_guard" not in (INTEGRITY / "bibtex.py").read_text() and "in_agent" not in (INTEGRITY / "bibtex.py").read_text()
+    assert citations.parse_bibtex is __import__("navigator.integrity.bibtex", fromlist=["x"]).parse_bibtex
 
 
 # ---------------- scoring-side guards ----------------
