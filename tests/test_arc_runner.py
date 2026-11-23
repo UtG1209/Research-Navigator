@@ -829,3 +829,138 @@ def test_config_path_elsewhere_with_matching_name_refused(tmp_path):
         q.parent.mkdir(parents=True)
         q.write_text(p.read_text())
         run(StubArc(), tmp_path, system="C", config_path=q, states_dir=tmp_path / "runs" / "states")
+
+
+# ---- phase 2: run_full (stages 1-23) ----
+
+FULL_NAMES = {n: i for i, n in arc_runner.FULL_STAGE_NAMES.items()}
+PAPER = r"""\documentclass{article}\begin{document}
+We reach 0.83 accuracy \cite{real2020}.
+\bibliography{references}\end{document}"""
+
+
+class FullStub(StubArc):
+    """StubArc for stages 1-8; for 9-23 writes the files ARC writes where H2 reads them (stage 12 runs/, stage 14
+    experiment_summary.json, stage 22 paper.tex and references.bib)."""
+
+    def __call__(self, cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s, run_label):
+        stage = FULL_NAMES[cmd[cmd.index("--from-stage") + 1]]
+        if stage <= 8:
+            return super().__call__(cmd, workdir, tag=tag, proxy_log_dir=proxy_log_dir, shim_port=shim_port,
+                                    timeout_s=timeout_s, run_label=run_label)
+        lessons = [ln for p in (workdir / "evolution").glob("*.jsonl") for ln in p.read_text().splitlines() if ln]
+        self.calls.append({"stage": stage, "cmd": cmd, "lessons": lessons, "tag": tag})
+        self.kill_event.clear()
+        if self.on_stage and (r := self.on_stage(stage, self, shim_port, workdir)) is not None:
+            return r
+        d = workdir / f"stage-{stage:02d}"
+        d.mkdir(exist_ok=True)
+        if stage == 12:
+            (d / "runs").mkdir()
+            (d / "runs" / "run-1.json").write_text(json.dumps({"metrics": {"acc": 0.8312}}))
+        elif stage == 14:
+            (d / "experiment_summary.json").write_text(json.dumps({"acc_mean": 0.83}))
+            (d / "analysis.md").write_text("LLM prose 0.99")
+        elif stage == 22:
+            (d / "paper.tex").write_text(PAPER)
+            (d / "references.bib").write_text("@article{real2020,\n  title = {Graph Networks},\n  doi = {10.1/x}\n}\n")
+        else:
+            (d / "out.md").write_text("x")
+        with (workdir / "evolution" / "lessons.jsonl").open("a") as f:
+            f.write('{"text": "written by ARC"}\n')
+        return ExitInfo(0, False, "", "")
+
+
+def run_full_(stub, tmp_path, system="B", agent=None, **kw):
+    agent = agent or make_agent()[0]
+    return arc_runner.run_full(system, "graph neural nets", 0, tmp_path / "full", cfg=cfg(), agent=agent,
+                               launch=stub, kill=stub.kill, poll_s=0.01, docker=FakeDocker(), **kw)
+
+
+def test_run_full_runs_23_stages_with_same_isolation(tmp_path):
+    import inspect
+    stub = FullStub()
+    r = run_full_(stub, tmp_path)
+    assert [c["stage"] for c in stub.calls] == list(range(1, 24))
+    for c in stub.calls:  # one launch per stage, through the same container launcher (no network argument exists)
+        cmd = c["cmd"]
+        assert cmd[cmd.index("--to-stage") + 1] == cmd[cmd.index("--from-stage") + 1]
+        assert "--output" in cmd and cmd[cmd.index("--output") + 1] == "/work"
+        assert len(c["lessons"]) == 1 and "dev lesson" in c["lessons"][0]  # lessons reset before every launch
+    assert inspect.signature(arc_runner.run_full).parameters["launch"].default is arc_runner.docker_launch
+    assert r.stage_status == {s: "done" for s in range(1, 24)}
+    snap = tmp_path / "full" / json.loads((tmp_path / "full" / "checkpoint.json").read_text())["snapshot"]
+    assert r.paper_tex == snap / "stage-22" / "paper.tex"
+    assert [x["key"] for x in r.references] == ["real2020"] and r.references[0]["doi"] == "10.1/x"
+    assert r.result_files == [snap / "stage-12" / "runs" / "run-1.json", snap / "stage-14" / "experiment_summary.json"]
+    assert [p.id for p in r.retrieved] == ["p1", "p2", "p3"]
+    assert sorted({t.stage for t in load_trace(tmp_path / "full")}) == list(range(1, 24))
+    again = FullStub()
+    assert run_full_(again, tmp_path) == r and again.calls == []  # finished: nothing relaunched
+    with pytest.raises(ValueError):
+        run_full_(FullStub(), tmp_path / "s", system="S")
+
+
+def test_run_full_stops_on_budget_resumable(tmp_path):
+    from navigator.llm import BudgetExceeded
+
+    def spend_forever(stage, stub, port, wd):
+        if stage != 15:
+            return None
+        for _ in range(100):
+            if stub.kill_event.wait(0.02):
+                break
+            shim_post(port)
+        return ExitInfo(137, False, "", "killed")
+    agent, _ = make_agent(budgets=Budgets(per_run_usd=1e-9, per_round_usd=1.0, total_usd=1.0))
+    stub = FullStub(on_stage=spend_forever)
+    with pytest.raises(BudgetExceeded):
+        run_full_(stub, tmp_path, agent=agent)
+    assert stub.calls[-1]["stage"] == 15 and stub.killed == [stub.calls[-1]["tag"]]
+    ck = json.loads((tmp_path / "full" / "checkpoint.json").read_text())
+    assert ck["completed"] == list(range(1, 15)) and ck["spent_usd"] > 0 and "failed" not in ck
+    assert not (tmp_path / "full" / "result.json").exists()
+    stub2 = FullStub()
+    r = run_full_(stub2, tmp_path, agent=make_agent(budgets=Budgets(per_run_usd=1.0, per_round_usd=1.0,
+                                                                      total_usd=1.0))[0])
+    assert [c["stage"] for c in stub2.calls] == list(range(15, 24)) and r.stage_status[23] == "done"
+
+
+def test_run_full_records_experiment_stage_failure_no_network(tmp_path):
+    err = "urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>"
+    stub = FullStub(on_stage=lambda s, *a: ExitInfo(1, False, "", err) if s == 12 else None)
+    r = run_full_(stub, tmp_path)
+    assert [c["stage"] for c in stub.calls] == list(range(1, 13))  # no retry, nothing after the failed stage
+    assert r.stage_status == {**{s: "done" for s in range(1, 12)}, 12: "failed",
+                              **{s: "not_run" for s in range(13, 24)}}
+    assert r.paper_tex is None and r.result_files == [] and r.references == []
+    ck = json.loads((tmp_path / "full" / "checkpoint.json").read_text())
+    assert ck["completed"] == list(range(1, 12)) and "name resolution" in ck["failed"]["12"]
+    again = FullStub()
+    assert run_full_(again, tmp_path) == r and again.calls == []  # recorded honestly, never relaunched
+
+
+def test_run_full_paper_none_when_stage_22_not_reached(tmp_path):
+    from navigator.integrity.rate import integrity_failure_rate
+    stub = FullStub(on_stage=lambda s, *a: ExitInfo(1, False, "", "quality gate") if s == 20 else None)
+    r = run_full_(stub, tmp_path)
+    assert r.stage_status[20] == "failed" and r.stage_status[22] == "not_run" and r.paper_tex is None
+    assert r.result_files  # experiments ran; only the paper is missing
+    res = integrity_failure_rate(r.paper_tex, r.result_files, r.references, source=None)
+    assert res.rate is None and res.unit_failed is True
+
+
+def test_run_phase1_unchanged_by_refactor(tmp_path):
+    stub = StubArc()
+    r = run(stub, tmp_path)
+    assert [c["stage"] for c in stub.calls] == list(range(1, 9)) and len(r.gaps) == 3
+    ck = json.loads((tmp_path / "run" / "checkpoint.json").read_text())
+    assert set(ck) == {"system", "topic", "seed", "snapshot", "completed", "spent_usd"}  # no phase-2 keys
+    assert arc_runner.STAGE_NAMES == {i: arc_runner.FULL_STAGE_NAMES[i] for i in range(1, 9)}
+    with pytest.raises(ValueError, match="checkpoint"):  # a phase-1 run dir is never resumed as a full run
+        arc_runner.run_full("A", "graph neural nets", 0, tmp_path / "run", cfg=cfg(), agent=make_agent()[0],
+                            launch=FullStub(), kill=stub.kill, poll_s=0.01, docker=FakeDocker())
+    run_full_(FullStub(), tmp_path, system="A")
+    with pytest.raises(ValueError, match="checkpoint"):  # and a full run dir never as phase 1
+        run_phase1("A", "graph neural nets", 0, tmp_path / "full", cfg=cfg(), agent=make_agent()[0],
+                   launch=StubArc(), kill=stub.kill, poll_s=0.01, docker=FakeDocker())

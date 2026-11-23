@@ -7,7 +7,9 @@ Layout of run_dir (one call = one run):
   proxy/proxy.jsonl    the search proxy's log of papers returned to ARC: the only source of `retrieved`
   evolution_seed/      pristine lessons copied back into the snapshot before every stage launch
   <snapshot>/          ARC's working dir, mounted as /work (snapshot_for); ARC can write only here
-Each stage is its own container launch (--from-stage X --to-stage X), so ARC never runs stage 9+.
+Each stage is its own container launch (--from-stage X --to-stage X), so ARC never runs stage 9+ in phase 1.
+Phase 2 (run_full, stages 1-23) uses the same loop and layout; its checkpoint adds "phase": "full" and, after a
+recorded stage failure, "failed": {stage: stderr tail}; result.json holds a FullRunResult.
 
 Budget and rate limits: ARC only sees HTTP errors from the shim and would keep retrying, so a watchdog thread
 polls the shim. On a budget stop (shim.budget_hit) it kills the container and run_phase1 raises BudgetExceeded
@@ -40,10 +42,15 @@ from navigator.loop.regress import INPUT_STAGE, CaseOutcome, RegressionCase
 from navigator.loop.trace import Tracer, load_trace
 from navigator.topics.loader import topic_area
 from navigator.systems.factory import ROOT, Agent, get_agent
-from navigator.types import Gap, Paper, Phase1Result
+from navigator.types import FullRunResult, Gap, Paper, Phase1Result
 
 STAGE_NAMES = {1: "TOPIC_INIT", 2: "PROBLEM_DECOMPOSE", 3: "SEARCH_STRATEGY", 4: "LITERATURE_COLLECT",
                5: "LITERATURE_SCREEN", 6: "KNOWLEDGE_EXTRACT", 7: "SYNTHESIS", 8: "HYPOTHESIS_GEN"}
+# Phase 2: ARC's Stage IntEnum, vendor researchclaw/pipeline/stages.py:25-62 (9 and 20 are gates: --auto-approve)
+FULL_STAGE_NAMES = {**STAGE_NAMES, 9: "EXPERIMENT_DESIGN", 10: "CODE_GENERATION", 11: "RESOURCE_PLANNING",
+                    12: "EXPERIMENT_RUN", 13: "ITERATIVE_REFINE", 14: "RESULT_ANALYSIS", 15: "RESEARCH_DECISION",
+                    16: "PAPER_OUTLINE", 17: "PAPER_DRAFT", 18: "PEER_REVIEW", 19: "PAPER_REVISION",
+                    20: "QUALITY_GATE", 21: "KNOWLEDGE_ARCHIVE", 22: "EXPORT_PUBLISH", 23: "CITATION_VERIFY"}
 # ARC prompt keys for stages 1-8 that ARC actually renders; unknown keys are silently dropped by ARC, so we refuse
 # them (docs/arc-hooks.md 4). Excluded although ARC knows them: hypothesis_gen (stage 8 never calls
 # for_stage("hypothesis_gen"); it uses the hypothesis_synthesize sub-prompt) and literature_collect (only its
@@ -75,6 +82,10 @@ class LeakRisk(RuntimeError):
 
 class ArcStageFailed(RuntimeError):
     pass
+
+
+class RateLimited(ArcStageFailed):
+    """Still rate limited after max_pauses: transient, so run_full leaves the run resumable instead of recording it."""
 
 
 class ShimPortInUse(RuntimeError):
@@ -218,15 +229,17 @@ def _save(run_dir: Path, ck: dict) -> None:
 
 
 def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, overrides_dir: Path | None = None,
-                     config_path: Path | None = None) -> dict:
-    """system may be HARVEST_VARIANT: recorded as such (never resumed as plain A), prepared exactly as A."""
+                     config_path: Path | None = None, phase: str = "1") -> dict:
+    """system may be HARVEST_VARIANT: recorded as such (never resumed as plain A), prepared exactly as A.
+    phase "full" (run_full) is recorded in the checkpoint; phase 1 checkpoints carry no phase key (format unchanged)."""
     arc_system = "A" if system == HARVEST_VARIANT else system
     p = run_dir / "checkpoint.json"
-    ident = {"system": system, "topic": topic, "seed": seed}
+    ident = {"system": system, "topic": topic, "seed": seed, **({"phase": phase} if phase != "1" else {})}
     if p.exists():
         ck = json.loads(p.read_text())
-        if {k: ck[k] for k in ident} != ident:
-            raise ValueError(f"checkpoint in {run_dir} belongs to {[ck[k] for k in ident]}, not {list(ident.values())}")
+        got = {**{k: ck[k] for k in ("system", "topic", "seed")}, **({"phase": ck["phase"]} if "phase" in ck else {})}
+        if got != ident:
+            raise ValueError(f"checkpoint in {run_dir} belongs to {list(got.values())}, not {list(ident.values())}")
         return ck
     snap = snapshot_for(arc_system, topic, seed, run_dir)  # raises SnapshotExists rather than reuse unknown state
     prepare_arc_config(arc_system, snap, overrides_dir, config_path)
@@ -244,7 +257,7 @@ def _reset_lessons(snap: Path, run_dir: Path) -> None:
 
 
 def arc_cmd(topic: str, stage: int) -> list[str]:
-    name = STAGE_NAMES[stage]
+    name = FULL_STAGE_NAMES[stage]
     return ["python", "-m", "navigator.systems.arc_entry", "run", "--config", "/work/arc_config.yaml",
             "--output", "/work", "--topic", topic, "--from-stage", name, "--to-stage", name,
             "--auto-approve", "--skip-preflight"]
@@ -315,6 +328,17 @@ def _harvest(run_dir: Path, dest: Path) -> None:
 
 def _run_phase1(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll_s, stage_timeout_s, max_pauses,
                 docker, allow_empty_lessons, overrides_dir, config_path, states_dir) -> Phase1Result:
+    return _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll_s, stage_timeout_s,
+                    max_pauses, docker, allow_empty_lessons, overrides_dir, config_path, states_dir,
+                    STAGE_NAMES, "1", Phase1Result, lambda snap, log, agent, tracer, ck: _finish(snap, log, agent,
+                                                                                               tracer, topic))
+
+
+def _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll_s, stage_timeout_s, max_pauses,
+             docker, allow_empty_lessons, overrides_dir, config_path, states_dir, stages, phase, model, finish):
+    """The shared stage loop of run_phase1 (phase "1") and run_full (phase "full"). In phase full a stage that
+    fails (ArcStageFailed other than RateLimited) is recorded in ck["failed"] and ends the run: the result is
+    written and a rerun returns it (never relaunched). Phase 1 raises it, as before."""
     _check_config_path(config_path, states_dir)
     cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
     agent = agent or get_agent(cfg)
@@ -322,11 +346,11 @@ def _run_phase1(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, p
     run_dir.mkdir(parents=True, exist_ok=True)
     done = run_dir / "result.json"
     if done.exists():
-        _open_checkpoint(system, topic, seed, run_dir)  # identity check before returning a finished result
-        return Phase1Result.model_validate_json(done.read_text())
+        _open_checkpoint(system, topic, seed, run_dir, phase=phase)  # identity check before returning a result
+        return model.model_validate_json(done.read_text())
     _check_lessons(system, allow_empty_lessons)
     with _shim_session(cfg, agent, docker) as (shim, run_label):
-        ck = _open_checkpoint(system, topic, seed, run_dir, overrides_dir, config_path)
+        ck = _open_checkpoint(system, topic, seed, run_dir, overrides_dir, config_path, phase)
         snap, log = run_dir / ck["snapshot"], run_dir / "proxy" / "proxy.jsonl"
         log.parent.mkdir(exist_ok=True)
         tracer = Tracer(run_dir)  # trims a fragment left by a crash mid-write (6a fix)
@@ -336,20 +360,26 @@ def _run_phase1(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, p
         def save_spend():
             ck["spent_usd"] = agent.tracker.run
             _save(run_dir, ck)
-        for stage in STAGE_NAMES:
+        for stage in stages:
             if stage in ck["completed"]:
                 continue
             agent.tracker.check(f"arc stage {stage}")
             try:
-                _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s,
-                           stage_timeout_s, max_pauses, run_label, save_spend,
-                           reset_lessons=system != HARVEST_VARIANT)
+                try:
+                    _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, kill, sleep, poll_s,
+                               stage_timeout_s, max_pauses, run_label, save_spend,
+                               reset_lessons=system != HARVEST_VARIANT)
+                except ArcStageFailed as e:
+                    if phase == "1" or isinstance(e, RateLimited):
+                        raise
+                    ck["failed"] = {str(stage): str(e)[-2000:]}
+                    break
                 check_no_leak(snap, log, required=stage >= 4)
                 ck["completed"].append(stage)
             finally:
                 save_spend()  # every outcome: success, failure, LeakRisk, budget stop, interrupt
         try:
-            result = _finish(snap, log, agent, tracer, topic)
+            result = finish(snap, log, agent, tracer, ck)
         finally:
             save_spend()
     tmp = run_dir / "result.json.tmp"
@@ -483,7 +513,7 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
             raise BudgetExceeded(f"budget stop during arc stage {stage}")
         if shim.retry_after is not None:  # any 503 in this attempt: degraded even if ARC exited 0, so relaunch
             if attempt >= max_pauses:
-                raise ArcStageFailed(f"stage {stage}: still rate limited after {max_pauses} pauses")
+                raise RateLimited(f"stage {stage}: still rate limited after {max_pauses} pauses")
             sleep(shim.retry_after)
             continue
         break
@@ -526,3 +556,44 @@ def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer, topic: str) -> 
     tracer.record(8, {"topic": topic, "step": "gap_repair"}, {"status": status, "n_gaps": len(gaps)}, [], 0.0)
     return Phase1Result(gaps=gaps, retrieved=retrieved, n_dropped=dropped, parse_ok=status == "repaired",
                         status=status)
+
+
+
+# ---------------- phase 2 ----------------
+
+RESULT_DIRS = ("stage-12", "stage-13", "stage-14")  # experiment runs, refinement, ARC's own result summary
+RESULT_SUFFIXES = (".json", ".csv", ".txt", ".log")
+
+
+def run_full(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config | None = None,
+             agent: Agent | None = None, launch=docker_launch, kill=kill_arc, sleep=time.sleep, poll_s: float = 1.0,
+             stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker, allow_empty_lessons: bool = False,
+             overrides_dir: Path | None = None, config_path: Path | None = None,
+             states_dir: Path | None = None) -> FullRunResult:
+    """Phase 2: ARC stages 1-23 for one (system, topic, seed) through the SAME loop as run_phase1: one container
+    launch per stage (the network-denied container of run_in_container; literature only through the date-filtered
+    search proxy; no network option exists here), lessons reset before every launch, per-stage checkpoint and
+    resume, budget watchdog and shim. Experiments (stages 10-13) therefore run with no network: a stage that needs a
+    download fails, and the failure is recorded (stage_status "failed", ck["failed"] holds the stderr tail), later
+    stages are "not_run", and the run is finished, never retried. A budget stop raises BudgetExceeded with the
+    checkpoint saved (resumable); so does a long rate-limit (RateLimited). C's overrides apply to stages 1-8 only.
+    paper_tex is stage-22/paper.tex, or None when stage 22 did not complete (its integrity rate is None)."""
+    if system not in ("A", "B", "C"):
+        raise ValueError(f"run_full runs A, B or C, not {system!r}")
+    return _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll_s, stage_timeout_s,
+                    max_pauses, docker, allow_empty_lessons, overrides_dir, config_path, states_dir,
+                    FULL_STAGE_NAMES, "full", FullRunResult, _finish_full)
+
+
+def _finish_full(snap: Path, log: Path, agent: Agent, tracer: Tracer, ck: dict) -> FullRunResult:
+    from navigator.integrity.citations import parse_bibtex  # pure parsing, no lookups
+    failed = {int(k) for k in ck.get("failed", {})}
+    status = {s: "done" if s in ck["completed"] else "failed" if s in failed else "not_run" for s in FULL_STAGE_NAMES}
+    d22 = snap / "stage-22"
+    paper = d22 / "paper.tex" if status[22] == "done" and (d22 / "paper.tex").is_file() else None
+    bib = d22 / "references.bib"
+    refs = parse_bibtex(bib.read_text()) if paper and bib.is_file() else []
+    files = sorted(p for d in RESULT_DIRS if (snap / d).is_dir() for p in (snap / d).rglob("*")
+                   if p.is_file() and p.suffix.lower() in RESULT_SUFFIXES)
+    return FullRunResult(paper_tex=paper, result_files=files, references=refs, stage_status=status,
+                         retrieved=retrieved_from_log(log))

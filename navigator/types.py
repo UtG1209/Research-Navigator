@@ -1,4 +1,5 @@
 from datetime import date
+from pathlib import Path
 
 from pydantic import BaseModel
 
@@ -59,3 +60,12 @@ class Phase1Result(BaseModel):
     # ok | repaired (one reformat call) | parse_failed | fallback_used (ARC's canned _default_hypotheses text,
     # no repair call) | missing (no stage-08/hypotheses.md, no repair call); the last three always have gaps == []
     status: str = "ok"
+
+
+class FullRunResult(BaseModel):
+    """Phase 2 (ARC stages 1-23) for one (system, topic, seed); see arc_runner.run_full."""
+    paper_tex: Path | None  # stage-22/paper.tex; None when ARC did not reach or finish stage 22
+    result_files: list[Path]  # JSON/CSV/TXT/log files under stage-12, stage-13 and stage-14 (number matching)
+    references: list[dict]  # stage-22/references.bib entries (integrity.citations.parse_bibtex)
+    stage_status: dict[int, str]  # every stage 1-23: done | failed | not_run
+    retrieved: list[Paper]  # every paper the search proxy returned to ARC in this run
