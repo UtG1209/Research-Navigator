@@ -125,3 +125,9 @@ Entry format:
 - Cause: pytest collects any `test_*` function and `Test*` class in a test module's namespace, imported or not.
 - Fix: both carry `__test__ = False`, and tests/test_experiment.py imports the module (`import navigator.experiment as ex`), never the names. Also hit the E-T1 hook rewrite once (retried the exact rewritten command).
 - Prevent: never `from module import test_x` in tests; mark production test_* names with `__test__ = False`.
+
+## E-T20. Full suite showed 59 transient failures while another session committed to the same branch
+- Symptom: during Task 20 one full run had 59 failures in tests/test_devbaseline.py (test_cli_refusals_exit_2_without_traceback), a test that did not exist in the tree I had read; the next run passed (979).
+- Cause: a concurrent Task 19 review-fix session was editing and committing (ca973bd, 981e46f) on build/phase1 while the suite ran.
+- Fix: none needed; re-ran the suite after the other commits landed, checked `git status` and staged only Task 20 files by name.
+- Prevent: before committing, check `git log` and `git status` for foreign commits or edits; never `git add -A` on a shared branch. Also recurred: E-T1 (a hook-rewritten Bash call rejected once; retried with the exact rewritten command).
