@@ -68,6 +68,14 @@ Only if the team switches the agent to a local model (decisions.md D82, D85, D86
     - At 16K, Ollama needs about 7.5 GB, so Docker 6 GB fits on 16 GB with macOS's own share.
     - At 32K, Ollama needs about 10 GB, which leaves room for only about 4 GB of Docker. That equals the ARC container's own 4g limit and is too tight to run safely. Use 32K only with Docker stopped (S only), or after testing Ollama's KV-cache quantization (`OLLAMA_KV_CACHE_TYPE=q8_0`, roughly halves the cache, unverified here).
 
+11. ARC's reply reserve (D89). ARC sends max_tokens on every call (4096 by default, larger for some calls, for example 8192), and the pre-check reserves it. At num_ctx 16384, an ARC prompt is therefore capped at about 12,288 estimated tokens (about 8,192 for an 8192-token call). ARC's own timeout is set from `ollama.timeout_s` (max(timeout_s + 300, 1800) s), so ARC does not give up and re-send a request Ollama is still working on.
+12. Size num_ctx and the S caps on the dry run, BEFORE the loop or the experiment. A context overflow later is a PROTOCOL DEVIATION, not a hiccup: a resume fails again on the same input, and raising `ollama.num_ctx` changes the scientific config hash (ProtocolChanged). Dry-run checklist:
+    - Run `scripts/dry_run.py` and the loop and devbaseline dry runs.
+    - Read the printed "largest prompts per stage" lines (estimated and actual prompt tokens).
+    - Every stage's largest estimate plus its reply reserve must sit well under num_ctx. Leave at least 20 percent margin (assistant suggestion).
+    - Any PromptTooLong, PromptTruncated or `upstream_error` stage in the dry run must be fixed before going on.
+13. Ollama failures inside ARC (down, model missing, busy, empty reply, repeated 5xx) now fail the stage (ArcStageFailed, trace status `upstream_error`), never ARC's fallback text with zero gaps. The CLIs report them as a one-line refusal with exit 2.
+
 ## 2. Docker, the ARC image and the container test
 
 1. Start Docker Desktop (or the Docker daemon).
