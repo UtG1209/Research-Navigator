@@ -40,6 +40,7 @@ from navigator.llm_shim import LLMShim
 from navigator.loop.evals import EvalInputMissing, missed_key_papers
 from navigator.loop.regress import INPUT_STAGE, CaseOutcome, RegressionCase
 from navigator.loop.trace import Tracer, load_trace
+from navigator.schemas import parse_gap_list
 from navigator.topics.loader import topic_area
 from navigator.systems.factory import ROOT, Agent, get_agent
 from navigator.types import FullRunResult, Gap, Paper, Phase1Result
@@ -165,6 +166,19 @@ def _extract_json(text: str):
             except ValueError:
                 pass
     raise GapParseError("no JSON found")
+
+
+def parse_checked(text: str, provider: str | None) -> tuple[list[Gap], int]:
+    """parse_gaps, plus the pydantic GapList check when the provider decodes against that schema (ollama, D87).
+    parse_gaps' result is returned; a schema failure raises GapParseError into the caller's retry-once path."""
+    gaps = parse_gaps(text)
+    if provider == "ollama":
+        parse_gap_list(text)
+    return gaps
+
+
+def provider_of(llm) -> str | None:
+    return getattr(getattr(llm, "spec", None), "provider", None)  # test fakes may carry no spec
 
 
 def parse_gaps(text: str) -> tuple[list[Gap], int]:
@@ -575,7 +589,7 @@ def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer, topic: str) -> 
         tracer.record(8, {"topic": topic, "step": "gap_parse"}, {"status": "fallback_used", "n_gaps": 0}, [], 0.0)
         return Phase1Result(gaps=[], retrieved=retrieved, parse_ok=False, status="fallback_used")
     try:
-        gaps, dropped = parse_gaps(text)
+        gaps, dropped = parse_checked(text, provider_of(agent.llm))
         return Phase1Result(gaps=gaps, retrieved=retrieved, n_dropped=dropped)
     except GapParseError:
         pass
@@ -585,7 +599,7 @@ def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer, topic: str) -> 
     finally:
         agent.llm.on_call = old
     try:
-        gaps, dropped = parse_gaps(fixed)
+        gaps, dropped = parse_checked(fixed, provider_of(agent.llm))
         status = "repaired"
     except GapParseError:
         gaps, dropped, status = [], 0, "parse_failed"  # record zero gaps; never invent

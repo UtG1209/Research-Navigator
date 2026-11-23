@@ -212,3 +212,52 @@ def test_shim_returns_503_retry_after_when_wait_exceeds_max():
         assert s.retry_after == pytest.approx(86400.0) and t.calls == [] and c.sleeps == []
     finally:
         s.stop()
+
+
+# ---- Task 22: the gap-list schema marker
+
+@pytest.fixture
+def marker_shim():
+    made = []
+
+    def make(provider):
+        spec = (ModelSpec(provider="ollama", model=MODEL, training_cutoff=None, training_cutoff_documented=False)
+                if provider == "ollama" else SPEC)
+        t = Rec()
+        s = LLMShim(LLM(spec, tracker=tr(), transport=t, sleep=lambda x: None), {MODEL}, "127.0.0.1", 0)
+        s.start()
+        made.append(s)
+        return s, t
+    yield make
+    for s in made:
+        s.stop()
+
+
+def _marked(where, **kw):
+    from navigator.schemas import MARKER
+    sys_ = f"S\n{MARKER}" if where == "system" else "S"
+    user = f"{MARKER}\nU" if where == "user" else "U"
+    return {"model": MODEL, "messages": [{"role": "system", "content": sys_}, {"role": "user", "content": user}], **kw}
+
+
+@pytest.mark.parametrize("where", ["system", "user"])
+def test_marker_attaches_gap_list_schema_for_ollama_and_is_removed(marker_shim, where):
+    from navigator.schemas import GapList, schema_for
+    s, t = marker_shim("ollama")
+    assert post(s.url, _marked(where, response_format={"type": "json_object"}, temperature=0.3))[0] == 200
+    assert t.calls == [("S", "U", None)]  # the model never sees the marker line
+    assert t.params == [{"temperature": 0.3, "response_format": {
+        "type": "json_schema", "json_schema": {"name": "gap_list", "schema": schema_for(GapList)}}}]
+
+
+@pytest.mark.parametrize("where", ["system", "user"])
+def test_marker_only_stripped_for_other_providers(marker_shim, where):
+    s, t = marker_shim("groq")
+    assert post(s.url, _marked(where, response_format={"type": "json_object"}))[0] == 200
+    assert t.calls == [("S", "U", None)] and t.params == [{"response_format": {"type": "json_object"}}]
+
+
+def test_no_marker_no_schema_for_ollama(marker_shim):
+    s, t = marker_shim("ollama")
+    assert post(s.url, body(response_format={"type": "json_object"}))[0] == 200
+    assert t.params == [{"response_format": {"type": "json_object"}}] and t.calls == [("S", "U", None)]

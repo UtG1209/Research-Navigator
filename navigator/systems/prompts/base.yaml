@@ -1,12 +1,15 @@
 # Frozen base prompt override for every ARC condition (D17). NOT improver-editable (rule 3).
 # Stage 8 (hypothesis_gen) writes the reply of the hypothesis_synthesize sub-prompt to stage-08/hypotheses.md
 # (researchclaw/pipeline/_helpers.py _synthesize_perspectives); our parser reads that file.
+# The first user line is a marker for the host shim (decisions.md D87): the shim removes it before any model sees
+# it, and for an ollama agent attaches the GapList JSON schema. Same text for A, B and C.
 sub_prompts:
   hypothesis_synthesize:
     system: >-
       You are a senior research director. You turn several research perspectives into a ranked list of open
       research gaps. You answer with JSON only.
     user: |-
+      [navigator-schema:gap_list]
       Below are ideas generated from different research perspectives on the topic.
       Identify the most important open research gaps they point to: problems that the existing literature has
       not yet solved and that a future paper could address.

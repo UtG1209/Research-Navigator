@@ -1067,3 +1067,23 @@ def test_B4_resume_refuses_B_C_snapshot_older_than_60_days(system, refused, tmp_
     monkeypatch.setattr(arc_runner, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(days=59))
     if refused:
         assert len(run(StubArc(), tmp_path, system=system).gaps) == 3  # 59 days: resumes
+
+
+# ---- Task 22: ollama agent gets the pydantic gap-list check on stage 8
+
+def test_ollama_stage8_short_gaps_fail_validation_and_go_to_repair(tmp_path):
+    from navigator.config.loader import ModelSpec
+    spec = ModelSpec(provider="ollama", model="qwen3:8b", training_cutoff=None, training_cutoff_documented=False)
+    long = [{"rank": 1, "text": "a gap stated in enough words"}]
+    t = Transport(reply=json.dumps(long))
+    tracker = SpendTracker(CFG.budgets)
+    agent = factory.Agent(llm=LLM(spec, tracker=tracker, transport=t, sleep=lambda s: None), limiter=None,
+                          tracker=tracker)
+    r = run(StubArc(hyps=gaps_json(2)), tmp_path, agent=agent)  # "gap 1": parses, but under 8 characters
+    assert len(t.calls) == 1 and r.status == "repaired" and [g.text for g in r.gaps] == [long[0]["text"]]
+
+
+def test_groq_stage8_short_gaps_need_no_repair(tmp_path):
+    agent, t = make_agent(Transport(reply="unused"))
+    r = run(StubArc(hyps=gaps_json(2)), tmp_path, agent=agent)
+    assert t.calls == [] and [g.text for g in r.gaps] == ["gap 1", "gap 2"]

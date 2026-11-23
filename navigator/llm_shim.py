@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from navigator.llm import LLM, PARAMS, BudgetExceeded, OllamaModelMissing, OllamaUnavailable
 from navigator.ratelimit import WaitTooLong
+from navigator.schemas import GapList, schema_for, strip_marker
 
 MAX_BODY = 20 * 1024 * 1024
 UNSUPPORTED = ("tools", "tool_choice", "functions")
@@ -63,12 +64,16 @@ class LLMShim:
                 isinstance(m, dict) and isinstance(m.get("content"), str) and isinstance(m.get("role"), str)
                 for m in msgs):
             return 400, _err("messages must be a non-empty list of {role, content: str}", "invalid_request")
+        msgs, marked = _strip_markers(msgs)
         system = "\n\n".join(m["content"] for m in msgs if m["role"] == "system")
         rest = [m for m in msgs if m["role"] != "system"]
         # one user turn passes through as is; a multi-turn history is flattened into a labelled transcript
         user = rest[0]["content"] if len(rest) == 1 else "\n\n".join(f"[{m['role']}]\n{m['content']}" for m in rest)
         seed = req.get("seed") if isinstance(req.get("seed"), int) else None
         params = {k: req[k] for k in PARAMS if req.get(k) is not None}
+        if marked and self.llm.spec.provider == "ollama":  # frozen stage-8 prompt asks for the gap list (D87)
+            params["response_format"] = {"type": "json_schema",
+                                         "json_schema": {"name": "gap_list", "schema": schema_for(GapList)}}
         try:
             # no cache: an ARC retry of the same prompt must get a fresh sample (stage resume guards spend, D29)
             c = self.llm.complete(system, user, tag="arc", seed=seed, params=params, use_cache=False,
@@ -138,6 +143,15 @@ class LLMShim:
                 pass
 
         return H
+
+
+def _strip_markers(msgs: list[dict]) -> tuple[list[dict], bool]:
+    out, marked = [], False
+    for m in msgs:
+        text, found = strip_marker(m["content"])
+        out.append({**m, "content": text})
+        marked |= found
+    return out, marked
 
 
 def _err(msg: str, kind: str) -> dict:
