@@ -422,3 +422,35 @@ def test_log_decision_idempotent_same_key(tmp_path):
     with pytest.raises(ValueError):  # same key, different outcome: never overwrite or add silently
         log_decision(p, 1, run(), "approve", _diff(1))
     assert len(p.read_text().splitlines()) == 2
+
+
+def test_gate_refuses_old_definition_noise_file(tmp_path):
+    p = tmp_path / "noise.json"
+    measure(_rows(), out_path=p, meta=META)
+    assert load_gate_noise(p, META).n == 3
+    d = json.loads(p.read_text())
+    for proto in ({k: v for k, v in d["protocol"].items() if k != "noise_definition"},  # a pre-Task-20 file
+                  {**d["protocol"], "noise_definition": "se_of_mean"}):
+        p.write_text(json.dumps({**d, "protocol": proto}))
+        with pytest.raises(NoiseProtocolMismatch):
+            load_gate_noise(p, META)
+
+
+def _noise_with_sd(sd):
+    from navigator.loop.noise import measure as m
+    import tempfile
+    rows = iter([(0.50 - sd, 0.2, 0.5), (0.50, 0.3, 0.6), (0.50 + sd, 0.4, 0.7)])  # mean_match sd == sd exactly
+    out = Path(tempfile.mkdtemp()) / "n.json"
+    return m(lambda s: dict(zip(("mean_match", "false_gap_rate", "specificity"), next(rows))), out_path=out,
+             meta={"metrics": ["mean_match", "false_gap_rate", "specificity"]})
+
+
+def test_gate_threshold_is_k_times_sd_eval():
+    before, after = sc(mean_match=0.50), sc(mean_match=0.70)
+    nz = _noise_with_sd(0.08)
+    assert nz.se_by_metric["mean_match"] == pytest.approx(0.08)
+    d = decide(before, after, nz, OK_SUITE, "approve", k=2.0, expected_cases=3)
+    assert d.margin == pytest.approx(0.16) and d.gain == pytest.approx(0.20) and d.keep
+    nz = _noise_with_sd(0.11)
+    d = decide(before, after, nz, OK_SUITE, "approve", k=2.0, expected_cases=3)
+    assert d.margin == pytest.approx(0.22) and not d.keep and MAIN_GAIN_TOO_SMALL in d.reasons

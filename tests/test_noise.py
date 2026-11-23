@@ -10,7 +10,7 @@ from navigator.config.loader import Budgets, ModelSpec
 from navigator.llm import LLM, SpendTracker
 from navigator.loop import noise
 from navigator.loop.noise import (InsufficientRepeats, InvalidNoise, NoiseProtocolMismatch, NoiseResult, dev_mean_se,
-                                  load_noise, measure, se_from_seed_means)
+                                  eval_sd, load_noise, measure, se_from_seed_means)
 
 SPEC = ModelSpec(provider="groq", model="m", training_cutoff="2024-06-01",
                  input_usd_per_mtok=1.0, output_usd_per_mtok=2.0)
@@ -75,7 +75,8 @@ def test_measure_writes_json_atomically_and_resumes_identical_meta(tmp_path):
     vals = iter([0.4, 0.5, 0.6])
     r = measure(lambda s: next(vals), out_path=p, meta=meta)
     d = json.loads(p.read_text())
-    assert d["repeat_means"] == [0.4, 0.5, 0.6] and d["protocol"] == meta and d["seeds"] == [1000, 1001, 1002]
+    assert d["repeat_means"] == [0.4, 0.5, 0.6] and d["seeds"] == [1000, 1001, 1002]
+    assert d["protocol"] == {**meta, "noise_definition": "sd_eval_v2", "estimator": "repeats_sd"}
     assert {"se", "sd", "mean", "created"} <= set(d)
     assert not list(p.parent.glob("*.tmp*"))
     r2 = measure(lambda s: pytest.fail("must not re-run"), out_path=p, meta=meta)
@@ -88,7 +89,8 @@ def test_measure_refuses_overwrite_different_meta(tmp_path):
     with pytest.raises(NoiseProtocolMismatch):
         measure(lambda s: s * 0.002, out_path=p, meta={"model": "b"})
     r = measure(lambda s: s * 0.002, out_path=p, meta={"model": "b"}, overwrite=True)
-    assert json.loads(p.read_text())["protocol"] == {"model": "b"} and r.n == 3
+    assert json.loads(p.read_text())["protocol"] == {"model": "b", "noise_definition": "sd_eval_v2",
+                                                     "estimator": "repeats_sd"} and r.n == 3
 
 
 def test_load_noise_protocol_mismatch_raises(tmp_path):
@@ -151,10 +153,10 @@ def test_noise_per_metric_se_and_zero_se_invalid(tmp_path):
     p = tmp_path / "noise.json"
     meta = {"m": 1, "metrics": list(METRICS3)}
     r = measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.2, 0.7), (3.0, 0.3, 0.6)]), out_path=p, meta=meta)
-    assert r.se == pytest.approx(1 / math.sqrt(3)) and r.repeat_means == [1.0, 2.0, 3.0]
+    assert r.se == pytest.approx(1.0) and r.repeat_means == [1.0, 2.0, 3.0]  # sd_eval of [1, 2, 3] (Task 20)
     assert r.se_by_metric["mean_match"] == r.se
-    assert r.se_by_metric["false_gap_rate"] == pytest.approx(dev_mean_se([0.1, 0.2, 0.3]))
-    assert r.se_by_metric["specificity"] == pytest.approx(dev_mean_se([0.5, 0.7, 0.6]))
+    assert r.se_by_metric["false_gap_rate"] == pytest.approx(eval_sd([0.1, 0.2, 0.3]))
+    assert r.se_by_metric["specificity"] == pytest.approx(eval_sd([0.5, 0.7, 0.6]))
     d = json.loads(p.read_text())
     assert d["repeat_values"]["specificity"] == [0.5, 0.7, 0.6] and set(d["se_by_metric"]) == set(METRICS3)
     assert load_noise(p, meta) == r
@@ -228,3 +230,99 @@ def test_float_only_noise_file_not_resumed_for_dict_protocol(tmp_path):
                 meta={**base, "metrics": list(METRICS3)})
     with pytest.raises(NoiseProtocolMismatch):
         load_noise(p, {**base, "metrics": list(METRICS3)})
+
+
+# ---------------- Task 20: the gate's noise is the sd of ONE evaluation (sd_eval_v2) ----------------
+
+def test_eval_sd_known_values():
+    from navigator.loop.noise import eval_sd
+    # mean 2, deviations -1,0,1 -> var 1 -> sd 1 (NOT 1/sqrt(3): that is the SE of the average of the 3 repeats)
+    assert eval_sd([1.0, 2.0, 3.0]) == pytest.approx(1.0)
+    # [0.5,0.7,0.6,0.8]: mean .65, ss .05, var .05/3 -> sd sqrt(.05/3) = 0.1291
+    assert eval_sd([0.5, 0.7, 0.6, 0.8]) == pytest.approx(math.sqrt(0.05 / 3))
+    with pytest.raises(InsufficientRepeats):
+        eval_sd([1.0, 2.0])
+    for bad in (math.nan, math.inf):
+        with pytest.raises(ValueError):
+            eval_sd([1.0, 2.0, bad])
+
+
+def test_measure_stores_sd_eval_not_se_of_mean(tmp_path):
+    r = measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.2, 0.7), (3.0, 0.3, 0.6)]), out_path=tmp_path / "n.json",
+                meta={"metrics": list(METRICS3)})
+    want = {"mean_match": 1.0, "false_gap_rate": 0.1, "specificity": 0.1}  # sample sd of each column
+    for m, v in want.items():
+        assert r.se_by_metric[m] == pytest.approx(v) and r.sd_eval_by_metric[m] == pytest.approx(v)
+    assert r.se == pytest.approx(1.0) and r.gate_margin(2.0) == pytest.approx(2.0)
+    assert r.se != pytest.approx(dev_mean_se([1.0, 2.0, 3.0]))
+    assert r.definition == "sd of one full gate-protocol evaluation"
+
+
+def test_noise_file_records_definition_and_estimator(tmp_path):
+    from navigator.loop.noise import measure_from_single_seed_runs
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    measure(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.2, 0.7), (3.0, 0.3, 0.6)]), out_path=a,
+            meta={"metrics": list(METRICS3)})
+    measure_from_single_seed_runs(_dict_eval([(1.0, 0.1, 0.5), (2.0, 0.2, 0.7), (3.0, 0.3, 0.6)]),
+                                  seeds=[2000, 2001, 2002], seeds_per_evaluation=2, out_path=b,
+                                  meta={"metrics": list(METRICS3), "seeds_per_evaluation": 2})
+    da, db = json.loads(a.read_text()), json.loads(b.read_text())
+    for d in (da, db):
+        assert d["definition"] == "sd of one full gate-protocol evaluation"
+        assert d["protocol"]["noise_definition"] == "sd_eval_v2"
+        assert set(d["sd_eval_by_metric"]) == set(METRICS3) and d["sd_eval_by_metric"] == d["se_by_metric"]
+    assert da["estimator"] == da["protocol"]["estimator"] == "repeats_sd"
+    assert db["estimator"] == db["protocol"]["estimator"] == "single_seed_sd_over_sqrt_k"
+    assert set(da) == set(db)  # same file format for both estimators
+
+
+def test_single_seed_estimator_matches_sd_over_sqrt_k(tmp_path):
+    from navigator.loop.noise import measure_from_single_seed_runs
+    # per-seed dev means [0.2, 0.4, 0.6]: sd 0.2; the gate averages k=4 seeds -> 0.2 / 2 = 0.1
+    # false gap [0.1, 0.1, 0.4]: mean .2, ss .01+.01+.04=.06, var .03, sd .17320 -> /2 = .08660
+    # specificity [0.5, 0.9, 0.7]: sd 0.2 -> 0.1
+    r = measure_from_single_seed_runs(_dict_eval([(0.2, 0.1, 0.5), (0.4, 0.1, 0.9), (0.6, 0.4, 0.7)]),
+                                      seeds=[2000, 2001, 2002], seeds_per_evaluation=4, out_path=tmp_path / "n.json",
+                                      meta={"metrics": list(METRICS3), "seeds_per_evaluation": 4})
+    assert r.se_by_metric["mean_match"] == pytest.approx(0.1) and r.se == pytest.approx(0.1)
+    assert r.se_by_metric["false_gap_rate"] == pytest.approx(math.sqrt(0.03) / 2)
+    assert r.se_by_metric["specificity"] == pytest.approx(0.1)
+    assert r.sd_eval_by_metric == r.se_by_metric and r.gate_margin(2.0) == pytest.approx(0.2)
+    with pytest.raises(ValueError):  # the protocol's seeds_per_evaluation must be the k used here
+        measure_from_single_seed_runs(_dict_eval([(0.2, 0.1, 0.5)] * 3), seeds=[2000, 2001, 2002],
+                                      seeds_per_evaluation=4, out_path=tmp_path / "m.json",
+                                      meta={"metrics": list(METRICS3), "seeds_per_evaluation": 2})
+
+
+def test_single_seed_seeds_disjoint_from_loop_seeds(tmp_path):
+    from navigator.loop.noise import DEFAULT_SINGLE_SEEDS, measure_from_single_seed_runs
+    assert DEFAULT_SINGLE_SEEDS == [2000, 2001, 2002, 2003, 2004]
+    got = []
+
+    def one(seed):
+        got.append(seed)
+        return dict(zip(METRICS3, (0.1 * len(got), 0.05 * len(got), 0.2 * len(got))))
+
+    meta = {"metrics": list(METRICS3), "seeds_per_evaluation": 2}
+    r = measure_from_single_seed_runs(one, seeds_per_evaluation=2, out_path=tmp_path / "n.json", meta=meta)
+    assert got == DEFAULT_SINGLE_SEEDS and r.seeds == DEFAULT_SINGLE_SEEDS and r.n == 5
+    for bad in ([0, 2000, 2001], [2000, 2001, 1]):  # the loop evaluates seeds range(seeds_per_evaluation)
+        with pytest.raises(ValueError):
+            measure_from_single_seed_runs(one, seeds=bad, seeds_per_evaluation=2, out_path=tmp_path / "x.json",
+                                          meta=meta)
+    with pytest.raises(InsufficientRepeats):
+        measure_from_single_seed_runs(one, seeds=[2000, 2001], seeds_per_evaluation=2,
+                                      out_path=tmp_path / "x.json", meta=meta)
+    assert not (tmp_path / "x.json").exists()
+
+
+def test_zero_sd_any_metric_still_invalid(tmp_path):
+    from navigator.loop.noise import measure_from_single_seed_runs
+    flat = [(1.0, 0.1, 0.5), (2.0, 0.1, 0.7), (3.0, 0.1, 0.6)]  # false gap rate identical in every repeat
+    a = measure(_dict_eval(flat), out_path=tmp_path / "a.json", meta={"metrics": list(METRICS3)})
+    b = measure_from_single_seed_runs(_dict_eval(flat), seeds=[2000, 2001, 2002], seeds_per_evaluation=2,
+                                      out_path=tmp_path / "b.json", meta={"metrics": list(METRICS3)})
+    for r in (a, b):
+        assert r.se_by_metric["false_gap_rate"] == 0.0 == r.sd_eval_by_metric["false_gap_rate"]
+        with pytest.raises(InvalidNoise):
+            r.check_valid(METRICS3)

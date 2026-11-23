@@ -1,24 +1,26 @@
 """Keep/drop gate (spec section 7 rev 2, decisions.md D47). Pure decision logic plus the decision log.
 
 A change is kept only if ALL FOUR hold:
-1. gain = after.mean_match - before.mean_match is STRICTLY greater than k * SE(mean_match);
-2. false_gap_rate does not rise, and specificity does not fall, by more than k * that metric's own SE;
+1. gain = after.mean_match - before.mean_match is STRICTLY greater than k * sd_eval(mean_match);
+2. false_gap_rate does not rise, and specificity does not fall, by more than k * that metric's own sd_eval;
 3. the regression suite passed and ran every case on disk (an empty suite fails unless allow_empty_suite);
 4. a human approved. A veto always wins. The human is asked only once checks 1-3 pass (needs_human).
-A metric that is None, NaN or infinite (not computed) on either side fails its check closed. An SE that is
-missing, <= 0, NaN or infinite raises InvalidNoise. decide() does not check the noise protocol: load_gate_noise
-is the single entry point 16b uses to read noise (protocol must match, else NoiseProtocolMismatch).
+sd_eval is the sd of ONE full gate-protocol evaluation's dev mean (noise.py, noise_definition sd_eval_v2); the
+noise file keeps the field name se_by_metric for it. A metric that is None, NaN or infinite (not computed) on either
+side fails its check closed. A noise value that is missing, <= 0, NaN or infinite raises InvalidNoise. decide() does
+not check the noise protocol: load_gate_noise is the single entry point 16b uses to read noise (protocol must match
+and noise_definition be sd_eval_v2, else NoiseProtocolMismatch).
 
 Ties: comparisons use EPS = 1e-9 (scores live on a 1-10 scale) in the fail-closed direction. A gain within
 EPS of the margin is a tie and is DROPPED (gain must exceed margin + EPS); a secondary metric within EPS of
 being worse beyond k * SE counts as worse. This stops binary rounding (0.28 - 0.18 > 2 * 0.05 in floats)
 from keeping a change that ties the margin in decimal terms.
 
-k = 2.0 is the spec's rule and the floor (config loop.gate_k may only be stricter). Statistical caveat,
-recorded but not acted on: 2 x the SE of ONE mean is about 1.4 sigma of a before/after difference of two
-independent means (sqrt(2) x SE), roughly an 8% one-sided chance per attempt of keeping a change that
-does nothing, compounding over up to 5 rounds. With only 3 repeats the sd estimate has about 50% relative
-error. Use more noise repeats if the budget allows.
+k = 2.0 is the spec's rule and the floor (config loop.gate_k may only be stricter). Statistical caveat
+(D47 as amended by D64): 2 x sd_eval is 1.41 sigma of a before/after difference of two independent evaluations
+(sd sqrt(2) x sd_eval), about an 8% one-sided chance per attempt of keeping a change that does nothing,
+compounding over up to 5 rounds. The sd estimate has about 35% relative error with 5 repeats, 50% with 3. Use more
+noise repeats if the budget allows.
 
 Reasons come from a fixed vocabulary with no numbers, so they can be fed to the improver as prior_rejected;
 numbers live in Decision.gain, .margin and .details_scoring_side, which are scoring-side only. Decisions take

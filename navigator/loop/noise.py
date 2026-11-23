@@ -1,14 +1,31 @@
-"""Noise floor for the keep/revert gate (spec section 7 rev 2).
+"""Noise floor for the keep/revert gate (spec section 7 rev 2, decisions.md D44, D47, D64).
 
-A change is kept only if the dev mean rises by more than k (2) x the standard error of the dev
-mean, estimated from >= 3 repeats of the UNCHANGED agent. `run_eval(seed)` must perform one FULL
-dev evaluation through the LLM shim with use_cache=False (D29); a cached run would give identical
-repeats and a noise floor of zero. This module never imports the judge or the ARC runner.
+A change is kept only if the dev mean rises by more than k (2) x the noise of the dev mean, estimated from >= 3
+repeats of the UNCHANGED agent. The gate compares TWO SINGLE evaluations (before and after, each a full
+gate-protocol dev evaluation that averages seeds_per_evaluation seeds per topic), so the noise it needs is sd_eval:
+the sample sd (ddof=1) of the dev means of independent repeats of ONE full evaluation (noise_definition
+"sd_eval_v2"). It is NOT the SE of the average of the repeats (sd / sqrt(n), dev_mean_se): at n = 3 that made the
+threshold 2 x SE = 1.15 sd_eval = 0.82 sigma of the before/after difference (sd sqrt(2) sd_eval), about a 21%
+one-sided false-keep chance per attempt. With 2 x sd_eval the threshold is 1.41 sigma of the difference, about 8%
+per attempt, compounding over up to 5 rounds; with 5 repeats the sd estimate still has about 35% relative error,
+with 3 about 50%. Files written before this fix lack noise_definition and are refused (NoiseProtocolMismatch).
+
+Two estimators write the same file format (`estimator` recorded in the file and its protocol):
+- measure ("repeats_sd"): run_eval(seed) is one FULL gate-protocol evaluation; noise = eval_sd(repeat dev means).
+- measure_from_single_seed_runs ("single_seed_sd_over_sqrt_k"): one seed per full dev evaluation (default seeds
+  2000-2004, never the loop's seeds range(seeds_per_evaluation)); noise = se_from_seed_means(.., k), the sd of a
+  k-seed average estimated from single-seed evaluations.
+Either way every evaluation must go through the LLM shim with use_cache=False (D29); a cached run would give
+identical repeats and a noise floor of zero. This module never imports the judge or the ARC runner.
+
+The JSON/field names `se` and `se_by_metric` are kept for compatibility: they hold the GATE noise (sd_eval), also
+stored as `sd_eval_by_metric`, with `definition` "sd of one full gate-protocol evaluation".
 
 `run_eval` may return a float (the dev mean match score) or a dict with exactly the keys in METRICS;
 then meta must declare `"metrics": list(METRICS)` (so a float-only file with otherwise equal meta is a
-different protocol and is never resumed for it), and every metric's repeat values and SE are stored (`se_by_metric`), and `.se` stays the mean_match SE.
-measure() records a zero SE (with a warning); the gate refuses it through `check_valid` (InvalidNoise).
+different protocol and is never resumed for it), and every metric's repeat values and gate noise are stored
+(`se_by_metric`), and `.se` stays the mean_match gate noise.
+A zero noise is recorded (with a warning); the gate refuses it through `check_valid` (InvalidNoise).
 """
 import json
 import logging
@@ -22,6 +39,10 @@ from typing import Callable, Iterable
 
 log = logging.getLogger(__name__)
 MIN_REPEATS = 3
+NOISE_DEFINITION = "sd_eval_v2"
+DEFINITION_TEXT = "sd of one full gate-protocol evaluation"
+REPEATS_SD, SINGLE_SEED = "repeats_sd", "single_seed_sd_over_sqrt_k"
+DEFAULT_SINGLE_SEEDS = [2000 + i for i in range(5)]  # disjoint from the loop's seeds range(seeds_per_evaluation)
 METRICS = ("mean_match", "false_gap_rate", "specificity")
 
 
@@ -39,7 +60,7 @@ class InvalidNoise(ValueError):
 
 @dataclass
 class NoiseResult:
-    se: float
+    se: float  # GATE noise of mean_match (sd_eval); the name is kept for file compatibility
     repeat_means: list[float]
     seeds: list[int]
     n: int
@@ -47,10 +68,14 @@ class NoiseResult:
     mean: float
     se_by_metric: dict[str, float] = field(default_factory=dict)  # empty: filled as {"mean_match": se}
     repeat_values: dict[str, list[float]] = field(default_factory=dict)
+    sd_eval_by_metric: dict[str, float] = field(default_factory=dict)  # == se_by_metric, named for what it is
+    definition: str = DEFINITION_TEXT
+    estimator: str = REPEATS_SD
 
     def __post_init__(self) -> None:
         self.se_by_metric = self.se_by_metric or {"mean_match": self.se}
         self.repeat_values = self.repeat_values or {"mean_match": list(self.repeat_means)}
+        self.sd_eval_by_metric = self.sd_eval_by_metric or dict(self.se_by_metric)
 
     def check_valid(self, metrics: Iterable[str]) -> None:
         for m in metrics:
@@ -59,7 +84,7 @@ class NoiseResult:
                 raise InvalidNoise(f"noise SE for {m!r} is missing, zero, negative or non-finite")
 
     def gate_margin(self, k: float = 2.0) -> float:
-        return k * self.se
+        return k * self.se  # k x sd_eval of mean_match
 
 
 def _sd(values: list[float]) -> float:
@@ -70,7 +95,15 @@ def _sd(values: list[float]) -> float:
     return statistics.stdev(values)
 
 
+def eval_sd(repeat_means: list[float]) -> float:
+    """sd_eval: sample sd (ddof=1) of the dev means of >= 3 independent repeats of ONE full gate-protocol
+    evaluation. This is the gate's noise."""
+    return _sd(repeat_means)
+
+
 def dev_mean_se(repeat_means: list[float]) -> float:
+    """SE of the AVERAGE of the n repeats (sd / sqrt(n)). NOT used by the gate: the gate compares two single
+    evaluations, whose noise is eval_sd."""
     return _sd(repeat_means) / math.sqrt(len(repeat_means))
 
 
@@ -86,11 +119,13 @@ def se_from_seed_means(per_seed_dev_means: list[float], seeds_per_evaluation: in
     return _sd(per_seed_dev_means) / math.sqrt(seeds_per_evaluation)
 
 
-def _result(values: dict[str, list[float]], seeds: list[int]) -> NoiseResult:
+def _result(values: dict[str, list[float]], seeds: list[int], noise_fn: Callable[[list[float]], float],
+            estimator: str) -> NoiseResult:
     means = values["mean_match"]
-    return NoiseResult(se=dev_mean_se(means), repeat_means=list(means), seeds=list(seeds), n=len(means),
-                       sd=statistics.stdev(means), mean=statistics.fmean(means),
-                       se_by_metric={m: dev_mean_se(v) for m, v in values.items()}, repeat_values=values)
+    noise = {m: noise_fn(v) for m, v in values.items()}
+    return NoiseResult(se=noise["mean_match"], repeat_means=list(means), seeds=list(seeds), n=len(means),
+                       sd=statistics.stdev(means), mean=statistics.fmean(means), se_by_metric=noise,
+                       repeat_values=values, sd_eval_by_metric=dict(noise), estimator=estimator)
 
 
 def _collect(outs: list, declared: list) -> dict[str, list[float]]:
@@ -114,44 +149,84 @@ def _collect(outs: list, declared: list) -> dict[str, list[float]]:
 def _read(path: Path) -> tuple[NoiseResult, dict]:
     d = json.loads(path.read_text())
     fields = {k: d[k] for k in ("se", "repeat_means", "seeds", "sd", "mean")}
-    extra = {k: d[k] for k in ("se_by_metric", "repeat_values") if k in d}  # absent in pre-16a files
+    extra = {k: d[k] for k in ("se_by_metric", "repeat_values", "sd_eval_by_metric", "definition", "estimator")
+             if k in d}  # absent in older files (which load_noise refuses anyway: no noise_definition)
     return NoiseResult(n=len(d["repeat_means"]), **fields, **extra), d.get("protocol", {})
 
 
 def load_noise(path: Path, expected_meta: dict) -> NoiseResult:
+    """Refuses (NoiseProtocolMismatch) a file from another protocol, and any file whose noise_definition is not
+    sd_eval_v2 (an old sd/sqrt(n) file must never reach the gate)."""
     res, proto = _read(Path(path))
+    if proto.get("noise_definition") != NOISE_DEFINITION:
+        raise NoiseProtocolMismatch(f"{path} was not computed as {NOISE_DEFINITION} (sd of one evaluation): "
+                                    "measure the noise floor again")
     for k, v in expected_meta.items():
         if k not in proto or proto[k] != v:
             raise NoiseProtocolMismatch(f"noise file protocol differs on {k!r}")
     return res
 
 
-def measure(run_eval: Callable[[int], float | dict[str, float]], repeats: int = 3, *, seeds: list[int] | None = None,
-            out_path: Path = Path("runs/noise.json"), meta: dict | None = None,
-            overwrite: bool = False) -> NoiseResult:
-    meta = meta or {}
-    seeds = list(seeds) if seeds is not None else [1000 + i for i in range(repeats)]
-    if len(seeds) != repeats:
-        raise ValueError("need one seed per repeat")
+def _protocol(meta: dict | None, estimator: str) -> dict:
+    meta = dict(meta or {})
+    if meta.get("noise_definition", NOISE_DEFINITION) != NOISE_DEFINITION:
+        raise ValueError(f"noise_definition must be {NOISE_DEFINITION!r}")
+    return {**meta, "noise_definition": NOISE_DEFINITION, "estimator": estimator}
+
+
+def _check_seeds(seeds: list[int]) -> None:
     if len(set(seeds)) != len(seeds):
         raise ValueError("seeds must be distinct")
-    if repeats < MIN_REPEATS:
-        raise InsufficientRepeats(f"need at least {MIN_REPEATS} repeats, got {repeats}")
+    if len(seeds) < MIN_REPEATS:
+        raise InsufficientRepeats(f"need at least {MIN_REPEATS} repeats, got {len(seeds)}")
+
+
+def _measure(run, seeds: list[int], out_path: Path, proto: dict, overwrite: bool, noise_fn, estimator: str):
     out_path = Path(out_path)
     if out_path.exists():
-        res, proto = _read(out_path)
-        if proto == meta:
+        res, old = _read(out_path)
+        if old == proto:
             return res  # resume: identical protocol, nothing re-run
         if not overwrite:
             raise NoiseProtocolMismatch(f"{out_path} exists for a different protocol; pass overwrite=True")
-    values = _collect([run_eval(s) for s in seeds], meta.get("metrics", ["mean_match"]))  # all repeats or fail: nothing is written on error
-    res = _result(values, seeds)
-    for m, se in res.se_by_metric.items():
-        if se == 0.0:
+    values = _collect([run(s) for s in seeds], proto.get("metrics", ["mean_match"]))  # all or fail: nothing written
+    res = _result(values, seeds, noise_fn, estimator)
+    for m, v in res.se_by_metric.items():
+        if v == 0.0:
             log.warning("all %d repeats identical for %s: noise floor may be underestimated (suspect caching)",
                         len(seeds), m)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(out_path.name + ".tmp")
-    tmp.write_text(json.dumps({**asdict(res), "protocol": meta, "created": date.today().isoformat()}, indent=2))
+    tmp.write_text(json.dumps({**asdict(res), "protocol": proto, "created": date.today().isoformat()}, indent=2))
     os.replace(tmp, out_path)
     return res
+
+
+def measure(run_eval: Callable[[int], float | dict[str, float]], repeats: int = 3, *, seeds: list[int] | None = None,
+            out_path: Path = Path("runs/noise.json"), meta: dict | None = None,
+            overwrite: bool = False) -> NoiseResult:
+    """Estimator "repeats_sd": run_eval(seed) is one FULL gate-protocol evaluation; noise = eval_sd per metric."""
+    seeds = list(seeds) if seeds is not None else [1000 + i for i in range(repeats)]
+    if len(seeds) != repeats:
+        raise ValueError("need one seed per repeat")
+    _check_seeds(seeds)
+    return _measure(run_eval, seeds, out_path, _protocol(meta, REPEATS_SD), overwrite, eval_sd, REPEATS_SD)
+
+
+def measure_from_single_seed_runs(run_eval_one_seed: Callable[[int], float | dict[str, float]],
+                                  seeds: list[int] | None = None, seeds_per_evaluation: int | None = None, *,
+                                  out_path: Path = Path("runs/noise.json"), meta: dict | None = None,
+                                  overwrite: bool = False) -> NoiseResult:
+    """Estimator "single_seed_sd_over_sqrt_k": run_eval_one_seed(seed) is one full dev evaluation with ONE seed per
+    topic; noise = se_from_seed_means(per-seed dev means, seeds_per_evaluation) per metric. Seeds default to
+    DEFAULT_SINGLE_SEEDS and may never be one of the loop's seeds range(seeds_per_evaluation)."""
+    if type(seeds_per_evaluation) is not int or seeds_per_evaluation < 1:
+        raise ValueError("seeds_per_evaluation must be an int >= 1")
+    if (meta or {}).get("seeds_per_evaluation", seeds_per_evaluation) != seeds_per_evaluation:
+        raise ValueError("meta['seeds_per_evaluation'] differs from the k this estimate divides by")
+    seeds = list(seeds) if seeds is not None else list(DEFAULT_SINGLE_SEEDS)
+    if clash := sorted(set(seeds) & set(range(seeds_per_evaluation))):
+        raise ValueError(f"seeds {clash} are the loop's evaluation seeds: noise seeds must be disjoint")
+    _check_seeds(seeds)
+    return _measure(run_eval_one_seed, seeds, out_path, _protocol(meta, SINGLE_SEED), overwrite,
+                    lambda v: se_from_seed_means(v, seeds_per_evaluation), SINGLE_SEED)

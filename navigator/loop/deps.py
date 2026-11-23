@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from navigator.config.loader import Config
 from navigator.llm import LLM, SpendTracker
 from navigator.loop.gate import METRICS, load_gate_noise
-from navigator.loop.noise import NoiseProtocolMismatch, NoiseResult
+from navigator.loop.noise import NOISE_DEFINITION, NoiseProtocolMismatch, NoiseResult
 from navigator.loop.regress import CaseOutcome, RegressionCase
 from navigator.loop.trace import StageTrace
 from navigator.types import Gap, Scores, StageScores
@@ -100,14 +100,14 @@ class LoopDeps(Protocol):
 
 
 def noise_meta(cfg: Config, dev_topics: list[str], base_config: Path, judge_prompt: Path) -> dict:
-    """The noise protocol the gate requires (gate.REQUIRED_META). config_hash is scientific_config_hash(base.yaml):
+    """The noise protocol the gate requires (gate.REQUIRED_META plus noise_definition). config_hash is scientific_config_hash(base.yaml):
     budgets and other operational keys excluded (D53), and not C.yaml: noise is measured once on the unchanged agent
     and stays valid as C changes."""
     from navigator.config.loader import scientific_config_hash
     return {"agent_model": cfg.agent.model, "seeds_per_evaluation": cfg.seeds, "topics": sorted(dev_topics),
             "config_hash": scientific_config_hash(Path(base_config).read_text()),
             "judge_prompt_sha256": hashlib.sha256(Path(judge_prompt).read_bytes()).hexdigest(),
-            "metrics": list(METRICS)}
+            "metrics": list(METRICS), "noise_definition": NOISE_DEFINITION}
 
 
 def _mean(vals: list[float | None]) -> float | None:
