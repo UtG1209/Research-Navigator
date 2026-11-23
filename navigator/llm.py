@@ -40,6 +40,36 @@ class EmptyCompletion(RuntimeError):
     """The provider returned no text. Never passed on as a successful empty answer."""
 
 
+class ContextOverflow(RuntimeError):
+    """A prompt does not fit the local model's context. Never retried: the same prompt would overflow again."""
+
+
+class PromptTooLong(ContextOverflow):
+    """Refused before sending: the estimated prompt plus the reply allowance exceeds num_ctx."""
+
+
+class PromptTruncated(ContextOverflow):
+    """Ollama's counts reached num_ctx, so it presumably cut the prompt; the reply is not returned (D88)."""
+
+
+def estimate_tokens(text: str) -> int:
+    """Characters / 3.0, rounded up: an overestimate for English prose (about 4 characters per token)."""
+    return -(-len(text) // 3)
+
+
+REPLY_ALLOWANCE = 1024  # tokens reserved for the reply when the caller gives no max_tokens
+
+
+def check_fits(model: str, num_ctx: int, text: str, max_tokens: int | None = None, *,
+               estimate: Callable[[str], int] = estimate_tokens, hint: str = "ollama.num_ctx") -> None:
+    """Raise PromptTooLong if estimate(text) plus the reply allowance exceeds num_ctx."""
+    est, reply = estimate(text), max_tokens or REPLY_ALLOWANCE
+    if est + reply > num_ctx:
+        raise PromptTooLong(f"prompt too long for {model}: about {est} prompt tokens (estimated) plus {reply} for "
+                            f"the reply exceed num_ctx {num_ctx}; Ollama would silently truncate it. "
+                            f"Raise {hint} or shorten the inputs")
+
+
 class Completion(BaseModel):
     text: str
     input_tokens: int
@@ -62,10 +92,13 @@ _OLLAMA_LOCK = threading.Lock()  # Ollama serves one request at a time on this m
 class OllamaTransport:
     """Ollama's native POST {base_url}/api/chat, stream off, thinking off. Unverified live (Ollama not running)."""
 
-    def __init__(self, cfg: OllamaConfig):
-        self.cfg = cfg
+    def __init__(self, cfg: OllamaConfig, estimate: Callable[[str], int] = estimate_tokens):
+        self.cfg, self.estimate = cfg, estimate
 
     def __call__(self, spec: ModelSpec, system: str, user: str, seed: int | None, params: dict):
+        # Ollama truncates an over-long prompt silently, so refuse before sending (D88)
+        check_fits(spec.model, self.cfg.num_ctx, system + "\n" + user, params.get("max_tokens"),
+                   estimate=self.estimate)
         options: dict = {"num_ctx": self.cfg.num_ctx}
         if "temperature" in params:
             options["temperature"] = params["temperature"]
@@ -102,11 +135,16 @@ class OllamaTransport:
         text = (out.get("message") or {}).get("content") or ""
         if not text.strip():
             raise EmptyCompletion(f"Ollama returned empty content for {spec.model}")
+        p, e = out.get("prompt_eval_count") or 0, out.get("eval_count") or 0
+        if p + e >= 0.98 * self.cfg.num_ctx:  # counts are after truncation: at the ceiling, presume it happened
+            raise PromptTruncated(f"Ollama context full for {spec.model}: prompt_eval_count {p} + eval_count {e} "
+                                  f"is within 2 percent of num_ctx {self.cfg.num_ctx}, so the prompt was presumably "
+                                  f"truncated. Raise ollama.num_ctx or shorten the inputs")
         done = out.get("done_reason")
         if done not in ("stop", "length"):
             log.debug("Ollama done_reason %r mapped to stop", done)
             done = "stop"
-        return text, out.get("prompt_eval_count") or 0, out.get("eval_count") or 0, done
+        return text, p, e, done
 
 
 def default_transport(spec: ModelSpec, system: str, user: str, seed: int | None, params: dict):
@@ -213,6 +251,9 @@ class LLM:
             except BaseException as e:
                 if self.limiter:
                     self.limiter.record(0)  # the request still counts toward rpm, its tokens do not
+                if isinstance(e, ContextOverflow) and self.on_call:  # the trace counts it as a failed call
+                    self.on_call(tag, Completion(text="", input_tokens=0, output_tokens=0, cost_usd=0.0,
+                                                 finish_reason="context_overflow"), False)
                 if not isinstance(e, (RateLimited, OllamaServerError)) or attempt == self.max_retries:
                     raise
                 self.sleep(min(2 ** attempt, 60))

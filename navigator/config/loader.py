@@ -57,6 +57,20 @@ class OllamaConfig(BaseModel):
         return self
 
 
+class SinglePromptConfig(BaseModel):
+    # condition S's prompt size (navigator/systems/single_prompt.py, D88); a local model may need smaller caps
+    max_papers: int = 60
+    abstract_chars: int = 1200
+
+    @model_validator(mode="after")
+    def _range(self) -> "SinglePromptConfig":
+        if not 1 <= self.max_papers <= 200:
+            raise ValueError("single_prompt.max_papers must be in 1..200")
+        if not 200 <= self.abstract_chars <= 4000:
+            raise ValueError("single_prompt.abstract_chars must be in 200..4000")
+        return self
+
+
 class Budgets(BaseModel):
     per_run_usd: float
     per_round_usd: float
@@ -161,6 +175,7 @@ class Config(BaseModel):
     loop: LoopConfig = LoopConfig()
     lessons: LessonsConfig = LessonsConfig()
     ollama: OllamaConfig = OllamaConfig()
+    single_prompt: SinglePromptConfig = SinglePromptConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "Config":

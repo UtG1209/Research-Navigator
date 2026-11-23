@@ -71,3 +71,6 @@ ollama:  # local Ollama (navigator/llm.py OllamaTransport); used only when agent
   num_ctx: 16384  # context window passed as options.num_ctx (2048..65536)
   timeout_s: 900  # per request; long prompts take minutes on an M4 (operational, not hashed)
   think: false  # thinking mode must stay off; true is refused
+single_prompt:  # condition S's prompt size (navigator/systems/single_prompt.py, D88)
+  max_papers: 60  # 1..200; S reads at most this many of A's retrieved papers, sorted by id
+  abstract_chars: 1200  # 200..4000; each abstract cut to this many characters

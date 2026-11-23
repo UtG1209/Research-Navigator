@@ -126,3 +126,52 @@ def test_C4_repair_call_uses_same_sampling_params_and_seed():
     first, repair = llm.calls[0][2], llm.calls[1][2]
     assert repair["params"] == first["params"] and repair["seed"] == first["seed"] == 7
     assert repair["use_cache"] is False  # documented difference: a repair is never served from the cache
+
+
+# ---- fix wave: S's prompt size is configurable; on ollama an overflow raises (D88)
+
+def test_single_prompt_caps_configurable_and_validated(tmp_path):
+    import yaml as _y
+    from pydantic import ValidationError
+
+    from navigator.config.loader import SinglePromptConfig
+    assert (CFG.single_prompt.max_papers, CFG.single_prompt.abstract_chars) == (60, 1200)
+    assert SinglePromptConfig().max_papers == 60
+    for bad in ({"max_papers": 0}, {"max_papers": 201}, {"abstract_chars": 199}, {"abstract_chars": 4001}):
+        with pytest.raises(ValidationError):
+            SinglePromptConfig(**bad)
+    SinglePromptConfig(max_papers=1, abstract_chars=200)
+    SinglePromptConfig(max_papers=200, abstract_chars=4000)
+    cfg = CFG.model_copy(update={"single_prompt": SinglePromptConfig(max_papers=2, abstract_chars=200)})
+    llm = FakeLLM(gaps_json("a"))
+    run_S("t", [paper(i, abstract="z" * 500) for i in range(5)], llm, cfg=cfg)
+    user = llm.calls[0][1]
+    assert len(_titles(user)) == 2 and "z" * 200 in user and "z" * 201 not in user
+    d = _y.safe_load((Path(__file__).resolve().parents[1] / "navigator/config/base.yaml").read_text())
+    assert d["single_prompt"] == {"max_papers": 60, "abstract_chars": 1200}
+
+
+class OllamaFake(FakeLLM):
+    from navigator.config.loader import ModelSpec as _MS
+    spec = _MS(provider="ollama", model="qwen3:8b", training_cutoff=None, training_cutoff_documented=False)
+
+
+def test_run_S_ollama_overflow_raises_not_truncates():
+    from navigator.llm import PromptTooLong
+    papers = [paper(i, abstract="word " * 240) for i in range(60)]  # 60 x 1200 chars: far over 16384 tokens
+    llm = OllamaFake(gaps_json("a gap stated in enough words"))
+    with pytest.raises(PromptTooLong, match="single_prompt"):
+        run_S("t", papers, llm, cfg=CFG)
+    assert llm.calls == []  # no call, and no silently dropped papers
+    from navigator.config.loader import SinglePromptConfig
+    small = CFG.model_copy(update={"single_prompt": SinglePromptConfig(max_papers=25, abstract_chars=800)})
+    assert run_S("t", papers, llm, cfg=small)[0].text == "a gap stated in enough words"
+    assert len(_titles(llm.calls[0][1])) == 25
+
+
+def test_run_S_default_caps_unchanged_for_other_providers():
+    papers = [paper(i, abstract="word " * 240) for i in range(70)]
+    llm = FakeLLM(gaps_json("a"))  # no ollama spec: no size check, the old 60 x 1200 caps
+    run_S("t", papers, llm, cfg=CFG)
+    user = llm.calls[0][1]
+    assert len(_titles(user)) == 60 and ("word " * 240)[:1200] in user

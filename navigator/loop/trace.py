@@ -61,8 +61,11 @@ class Tracer:
 
     def llm_hook(self, stage: int):
         def hook(tag: str, comp: Completion, cached: bool) -> None:
-            self.emit(stage, {"kind": "llm", "tag": tag, "input_tokens": comp.input_tokens,
-                              "output_tokens": comp.output_tokens, "cost_usd": comp.cost_usd, "cached": cached})
+            call = {"kind": "llm", "tag": tag, "input_tokens": comp.input_tokens,
+                    "output_tokens": comp.output_tokens, "cost_usd": comp.cost_usd, "cached": cached}
+            if comp.finish_reason == "context_overflow":  # PromptTooLong / PromptTruncated (D88)
+                call["failed"] = "context_overflow"
+            self.emit(stage, call)
         return hook
 
     @contextlib.contextmanager

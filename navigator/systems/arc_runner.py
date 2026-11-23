@@ -549,7 +549,7 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
             _reset_lessons(snap, run_dir)
         shutil.rmtree(d, ignore_errors=True)  # a relaunch never inherits files from a killed or degraded attempt
         n0 = len(_log_entries(log))
-        shim.retry_after = None
+        shim.retry_after = shim.context_error = None
         old, agent.llm.on_call = agent.llm.on_call, tracer.llm_hook(stage)
         try:
             info, why = _launch_watched(launch, kill, shim, poll_s, cmd=cmd, workdir=snap, proxy_log_dir=log.parent,
@@ -561,6 +561,10 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
         if shim.budget_hit.is_set():
             agent.tracker.check(f"arc stage {stage}")  # raises with the scope that was hit
             raise BudgetExceeded(f"budget stop during arc stage {stage}")
+        if shim.context_error is not None:  # a call ARC sent did not fit num_ctx: the stage fails, never degrades (D88)
+            tracer.record(stage, {"topic": topic, "cmd": cmd}, {"status": "context_overflow",
+                                                                "error": shim.context_error}, [], 0.0)
+            raise ArcStageFailed(f"stage {stage}: {shim.context_error}")
         if shim.retry_after is not None:  # any 503 in this attempt: degraded even if ARC exited 0, so relaunch
             if attempt >= max_pauses:
                 raise RateLimited(f"stage {stage}: still rate limited after {max_pauses} pauses")

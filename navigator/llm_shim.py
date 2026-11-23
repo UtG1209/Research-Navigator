@@ -9,7 +9,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from navigator.llm import LLM, PARAMS, BudgetExceeded, OllamaModelMissing, OllamaUnavailable
+from navigator.llm import LLM, PARAMS, BudgetExceeded, ContextOverflow, OllamaModelMissing, OllamaUnavailable
 from navigator.ratelimit import WaitTooLong
 from navigator.schemas import GapList, schema_for, strip_marker
 
@@ -26,6 +26,7 @@ class LLMShim:
         self.llm, self.allowed, self.max_wait_s = llm, frozenset(allowed_models), max_wait_s
         self.budget_hit = threading.Event()
         self.retry_after: float | None = None
+        self.context_error: str | None = None  # a prompt did not fit the local model's context (D88)
         self._server = ThreadingHTTPServer((host, port), self._handler())
         self._server.daemon_threads = True
         self._thread: threading.Thread | None = None
@@ -84,6 +85,10 @@ class LLMShim:
         except WaitTooLong as e:
             self.retry_after = e.wait_s
             return 503, _err(str(e), "rate_limit_wait"), {"Retry-After": str(math.ceil(e.wait_s))}
+        except ContextOverflow as e:  # our own message (model, num_ctx, counts), no provider text
+            self.context_error = str(e)
+            log.warning("%s", e)
+            return 400, _err(str(e), "context_length_exceeded")
         except (OllamaUnavailable, OllamaModelMissing) as e:  # an operator fix, not a bug: one line, no traceback
             log.warning("upstream LLM call failed: %s", e)
             return 502, _err("upstream provider error", "upstream_error")

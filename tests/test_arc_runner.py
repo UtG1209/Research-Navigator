@@ -1087,3 +1087,27 @@ def test_groq_stage8_short_gaps_need_no_repair(tmp_path):
     agent, t = make_agent(Transport(reply="unused"))
     r = run(StubArc(hyps=gaps_json(2)), tmp_path, agent=agent)
     assert t.calls == [] and [g.text for g in r.gaps] == ["gap 1", "gap 2"]
+
+
+def test_ollama_context_overflow_in_a_stage_fails_the_stage(tmp_path):
+    from navigator.config.loader import ModelSpec
+    from navigator.llm import PromptTooLong
+    spec = ModelSpec(provider="ollama", model=CFG.agent.model, training_cutoff=None, training_cutoff_documented=False)
+
+    def too_long(*a):
+        raise PromptTooLong("prompt too long for num_ctx 16384")
+    tracker = SpendTracker(CFG.budgets)
+    agent = factory.Agent(llm=LLM(spec, tracker=tracker, transport=too_long, sleep=lambda s: None), limiter=None,
+                          tracker=tracker)
+    codes = []
+
+    def at_5(stage, stub, port, workdir):
+        if stage == 5:
+            codes.append(shim_post(port)[0])
+        return None  # ARC carries on and exits 0, as it may after one failed call
+    with pytest.raises(arc_runner.ArcStageFailed, match="num_ctx"):
+        run(StubArc(on_stage=at_5), tmp_path, agent=agent)
+    assert codes == [400]
+    rec = [r for r in load_trace(tmp_path / "run") if r.stage == 5]
+    assert rec and rec[-1].outputs["status"] == "context_overflow"
+    assert any(c.get("failed") == "context_overflow" for c in rec[-1].tool_calls)

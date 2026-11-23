@@ -388,3 +388,115 @@ def test_guard_data_check_uses_T_minus_3_months_when_cutoff_undocumented(tmp_pat
     with pytest.raises(LeakDetected, match="training cutoff"):
         run_all_guards(FakeSearch(control=ctrl()), FakeLLM({"p": "ans"}), [kp()], [item("q", ["ans"])],
                        [item("p", ["ans"], d=date(2025, 5, 1))], cfg, **args)
+
+
+# ---- fix wave: context truncation fails closed (D88)
+
+from navigator.llm import PromptTooLong, PromptTruncated, estimate_tokens  # noqa: E402
+
+
+def test_estimate_overflow_raises_before_any_request(fake):
+    f = fake()
+    llm = llm_for(f, num_ctx=2048)
+    with pytest.raises(PromptTooLong, match="num_ctx") as ei:
+        llm.complete("s", "x" * 3 * 1100, tag="t")  # ~1101 tokens + 1024 default reply > 2048
+    assert f.bodies == [] and "qwen3:8b" in str(ei.value) and "2048" in str(ei.value)
+    with pytest.raises(PromptTooLong):
+        llm.complete("s", "x" * 3 * 500, tag="t", params={"max_tokens": 1600})  # num_predict counts too
+    assert f.bodies == []
+
+
+def test_prompt_just_below_limit_succeeds(fake):
+    f = fake()
+    # estimate = ceil(len("s" + "\n" + user) / 3) = 3072 / 3 = 1024; plus the 1024 default reply == 2048: fits
+    assert llm_for(f, num_ctx=2048).complete("s", "x" * 3070, tag="t").text == '{"gaps": []}'
+    assert len(f.bodies) == 1
+    with pytest.raises(PromptTooLong):  # one character more is one estimated token over
+        llm_for(f, num_ctx=2048).complete("s", "x" * 3073, tag="t")
+    assert len(f.bodies) == 1
+
+
+def test_estimator_is_a_conservative_chars_over_3():
+    assert estimate_tokens("") == 0 and estimate_tokens("abc") == 1 and estimate_tokens("abcd") == 2
+
+
+def test_estimator_injectable(fake):
+    f = fake()
+    seen = []
+
+    def est(text):
+        seen.append(text)
+        return 99_999
+    t = OllamaTransport(OllamaConfig(base_url=f.url), estimate=est)
+    with pytest.raises(PromptTooLong):
+        LLM(SPEC, tracker=tr(), transport=t, sleep=lambda s: None).complete("SYS", "USR", tag="t")
+    assert seen and "SYS" in seen[0] and "USR" in seen[0] and f.bodies == []
+    ok_t = OllamaTransport(OllamaConfig(base_url=f.url), estimate=lambda text: 1)
+    assert LLM(SPEC, tracker=tr(), transport=ok_t, sleep=lambda s: None).complete("s", "u" * 90_000, tag="t").text
+
+
+@pytest.mark.parametrize("p,e", [(16384, 0), (16100, 10), (15000, 1100), (16000, 300)])
+def test_response_at_ceiling_raises_prompt_truncated(fake, p, e):
+    f = fake([(200, ok("looks fine", p=p, e=e))])
+    with pytest.raises(PromptTruncated, match="ollama.num_ctx") as ei:
+        llm_for(f).complete("s", "u", tag="t")
+    assert all(s in str(ei.value) for s in ("qwen3:8b", "16384", str(p)))
+
+
+def test_response_below_ceiling_is_fine(fake):
+    f = fake([(200, ok("fine", p=15000, e=1000))])  # 16000 < 98 percent of 16384 (16056.3)
+    assert llm_for(f).complete("s", "u", tag="t").text == "fine"
+
+
+def test_prompt_truncated_not_retried(fake):
+    f = fake([(200, ok("x", p=16384, e=5))])
+    sleeps = []
+    llm = LLM(SPEC, tracker=tr(), transport=OllamaTransport(OllamaConfig(base_url=f.url)), sleep=sleeps.append)
+    with pytest.raises(PromptTruncated):
+        llm.complete("s", "u", tag="t")
+    assert len(f.bodies) == 1 and sleeps == []
+
+
+def test_context_errors_reach_on_call_as_a_failed_call(fake):
+    f = fake([(200, ok("x", p=16384, e=5))])
+    llm = llm_for(f)
+    calls = []
+    llm.on_call = lambda tag, comp, cached: calls.append((tag, comp.finish_reason, comp.text))
+    with pytest.raises(PromptTruncated):
+        llm.complete("s", "u", tag="t1")
+    with pytest.raises(PromptTooLong):
+        llm.complete("s", "x" * 100_000, tag="t2")
+    assert calls == [("t1", "context_overflow", ""), ("t2", "context_overflow", "")]
+
+
+def test_trace_marks_context_overflow_call_as_failed(tmp_path):
+    from navigator.llm import Completion
+    from navigator.loop.trace import Tracer, load_trace
+    tr_ = Tracer(tmp_path)
+    hook = tr_.llm_hook(5)
+    hook("arc", Completion(text="", input_tokens=0, output_tokens=0, cost_usd=0.0,
+                           finish_reason="context_overflow"), False)
+    hook("arc", Completion(text="ok", input_tokens=1, output_tokens=1, cost_usd=0.0), False)
+    tr_.record(5, {}, {}, [], 0.0)
+    a, b = load_trace(tmp_path)[0].tool_calls
+    assert a["failed"] == "context_overflow" and "failed" not in b
+
+
+def test_shim_maps_prompt_errors_to_400_with_message(fake, shim_on, caplog):
+    f = fake([(200, ok("x", p=16384, e=1))])
+    s = shim_on(f)
+    code, out = _post(s.url, _req())
+    assert code == 400 and out["error"]["type"] == "context_length_exceeded"
+    assert "ollama.num_ctx" in out["error"]["message"] and "qwen3:8b" in out["error"]["message"]
+    assert s.context_error and "ollama.num_ctx" in s.context_error
+
+
+def test_shim_rejects_oversized_arc_request_for_ollama(fake, shim_on):
+    f = fake()
+    s = shim_on(f)
+    big = {"model": "qwen3:8b", "messages": [{"role": "system", "content": "S"},
+                                             {"role": "user", "content": "paper abstract " * 5000}]}
+    code, out = _post(s.url, big)
+    assert code == 400 and out["error"]["type"] == "context_length_exceeded"
+    assert "num_ctx" in out["error"]["message"] and f.bodies == []  # never forwarded to Ollama
+    assert s.context_error is not None
