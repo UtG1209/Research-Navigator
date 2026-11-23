@@ -103,3 +103,39 @@ def test_tracer_reopen_empty_file(tmp_path):
     assert p.read_text() == ""
     Tracer(tmp_path).record(1, "a", "b", [], 0.0)
     assert [t.stage for t in load_trace(tmp_path)] == [1]
+
+
+# ---------------- Task 21 Group D ----------------
+
+def test_D3_non_serialisable_input_keeps_pending_calls(tmp_path):
+    import pytest
+    t = Tracer(tmp_path)
+    t.emit(4, {"kind": "search", "query": "q", "cost_usd": 0.0})
+    with pytest.raises(Exception):
+        t.record(4, {"bad": object()}, {}, [], 0.0)
+    assert not (tmp_path / "trace.jsonl").exists() or (tmp_path / "trace.jsonl").read_text() == ""
+    t.record(4, {"ok": 1}, {}, [], 0.0)
+    assert load_trace(tmp_path)[0].tool_calls == [{"kind": "search", "query": "q", "cost_usd": 0.0}]
+
+
+def test_D3_threads_emit_and_record_without_loss(tmp_path):
+    import threading
+    t = Tracer(tmp_path)
+
+    def work(stage):
+        for i in range(50):
+            t.emit(stage, {"kind": "search", "i": i, "cost_usd": 0.0})
+        t.record(stage, {}, {}, [], 0.0)
+    th = [threading.Thread(target=work, args=(s,)) for s in range(8)]
+    for x in th:
+        x.start()
+    for x in th:
+        x.join()
+    recs = load_trace(tmp_path)
+    assert sorted(r.stage for r in recs) == list(range(8)) and all(len(r.tool_calls) == 50 for r in recs)
+    assert hasattr(t, "_lock")
+
+
+def test_D3_docstring_states_contextvar_does_not_propagate_to_threads():
+    from navigator.loop import trace
+    assert "does NOT propagate into thread pools" in trace.__doc__

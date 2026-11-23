@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -375,8 +376,8 @@ def _check_location(path: Path, *repos: Path) -> Path:
     if not path.name.startswith(COPY_PREFIX):
         raise NotAnImproverCopy(f"{path}: an improver copy's name starts with {COPY_PREFIX!r}")
     real = tmp / below
-    def fold(p: Path) -> Path:  # a case variant of the repo path is the repo on a case-insensitive file system
-        return Path(os.path.normcase(str(p)).casefold())
+    def fold(p: Path) -> Path:  # a case (or NFC/NFD) variant of the repo path is the repo on APFS/HFS+
+        return Path(unicodedata.normalize("NFC", os.path.normcase(str(p)).casefold()))
 
     for r in {REPO_ROOT, *repos}:
         r = Path(os.path.realpath(r))
@@ -417,6 +418,8 @@ def _rmtree(real: Path) -> None:
 
     def retry(func, p, exc):
         ap = Path(os.path.abspath(p))
+        if func is os.open:  # os.open needs flags: never retried with one argument; unrecoverable here
+            raise CopyCleanupFailed(f"improver copy {real}: cannot open {p} to delete it ({exc})") from exc
         if func is os.path.islink or ap == real or os.path.islink(p) or ap in tried:
             raise exc
         parent = Path(os.path.realpath(ap.parent))
@@ -441,10 +444,15 @@ def cleanup_copy(workdir: Path) -> None:
     _unlock_tree(real)
     try:
         _rmtree(real)
-    except OSError as e:  # the registry entry stays, so the copy is not forgotten
-        if real.is_dir() and not real.is_symlink() and not (real / COPY_MARKER).exists():
-            (real / COPY_MARKER).write_text(_COPIES[real][0])  # rmtree may have removed it: allow a retry
-        raise CopyCleanupFailed(f"improver copy {real} was not removed and is left on disk: {e}") from e
+    except (OSError, CopyCleanupFailed) as e:  # the registry entry stays, so the copy is not forgotten
+        err = e if isinstance(e, CopyCleanupFailed) else CopyCleanupFailed(
+            f"improver copy {real} was not removed and is left on disk: {e}")
+        try:
+            if real.is_dir() and not real.is_symlink() and not (real / COPY_MARKER).exists():
+                (real / COPY_MARKER).write_text(_COPIES[real][0])  # rmtree may have removed it: allow a retry
+        except OSError as me:  # never masks the cleanup failure
+            err.add_note(f"the copy marker could not be restored ({me}); a retry will refuse this copy")
+        raise err from e
     del _COPIES[real]
 
 

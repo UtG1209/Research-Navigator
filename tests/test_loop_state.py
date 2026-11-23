@@ -144,3 +144,60 @@ def test_frozen_round_hand_edit_to_other_valid_state_detected(tmp_path):
     with pytest.raises(FrozenStateMismatch):
         load_frozen_state(runs)
     assert s1["round"] == 1
+
+
+# ---------------- Task 21 Group D ----------------
+
+def _dead_pid():
+    import subprocess
+    import sys
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_D2_break_lock_logs_stale_pid(tmp_path, caplog):
+    import logging
+    pid = _dead_pid()
+    (tmp_path / "loop.lock").write_text(json.dumps({"pid": pid, "started": "x"}))
+    with pytest.raises(state.LoopLocked):
+        with state.loop_lock(tmp_path):
+            pass
+    with caplog.at_level(logging.WARNING, logger="navigator.loop.state"):
+        with state.loop_lock(tmp_path, break_lock=True):
+            pass
+    assert any(str(pid) in r.getMessage() and "break-lock" in r.getMessage() for r in caplog.records)
+
+
+def test_D2_lock_file_is_never_empty_when_it_appears(tmp_path, monkeypatch):
+    import os
+    seen = []
+    real_link = os.link
+
+    def link(src, dst, *a, **k):  # the lock appears by link: its content is already complete
+        seen.append(json.loads(open(src).read()))
+        return real_link(src, dst, *a, **k)
+    monkeypatch.setattr(os, "link", link)
+    with state.loop_lock(tmp_path) as p:
+        assert json.loads(p.read_text())["pid"] == os.getpid()
+    assert seen and seen[0]["pid"] == os.getpid()
+    assert not list(tmp_path.glob(".loop.lock*"))  # no temp file left behind
+    with state.loop_lock(tmp_path):  # a held lock refuses a second holder (same process pid is alive)
+        with pytest.raises(state.LoopLocked):
+            with state.loop_lock(tmp_path):
+                pass
+
+
+def test_D2_atomic_write_text_fsyncs_directory(tmp_path, monkeypatch):
+    import os
+    import stat as st
+    dirs = []
+    real = os.fsync
+
+    def fsync(fd):
+        if st.S_ISDIR(os.fstat(fd).st_mode):
+            dirs.append(fd)
+        return real(fd)
+    monkeypatch.setattr(os, "fsync", fsync)
+    state.atomic_write_text(tmp_path / "x.json", "{}")
+    assert dirs and (tmp_path / "x.json").read_text() == "{}"

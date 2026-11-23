@@ -5,11 +5,18 @@ LLM calls reach it through `Tracer.llm_hook(stage)` (pass as `LLM(on_call=...)`)
 Other tool calls (PastSearch, Task 4) call `emit_tool_call(stage, {...})`, which
 goes to the tracer made active with `with tracer.active():`. Buffered calls and
 their cost are folded into the next `record()` for that stage.
+
+Threads: the active tracer is a ContextVar, which does NOT propagate into thread pools (a ThreadPoolExecutor worker
+starts with the default context, so emit_tool_call there is a silent no-op). Run the worker under
+contextvars.copy_context().run(...) or call tracer.emit directly. emit, the pending buffer and the file append are
+guarded by one lock per Tracer, so calls from several threads are not lost or interleaved. record serialises the
+line BEFORE taking the stage's pending calls, so a non-serialisable input raises and leaves them buffered.
 """
 import contextlib
 import contextvars
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +41,7 @@ class Tracer:
         run_dir.mkdir(parents=True, exist_ok=True)
         self.path = run_dir / "trace.jsonl"
         self._pending: dict[int, list[dict]] = {}
+        self._lock = threading.Lock()
         if self.path.exists() and (data := self.path.read_bytes()) and not data.endswith(b"\n"):
             keep = data.rfind(b"\n") + 1
             try:
@@ -48,7 +56,8 @@ class Tracer:
                     f.write(b"\n")
 
     def emit(self, stage: int, call: dict) -> None:
-        self._pending.setdefault(stage, []).append(call)
+        with self._lock:
+            self._pending.setdefault(stage, []).append(call)
 
     def llm_hook(self, stage: int):
         def hook(tag: str, comp: Completion, cached: bool) -> None:
@@ -65,16 +74,20 @@ class Tracer:
             _active.reset(token)
 
     def record(self, stage: int, inputs, outputs, tool_calls: list[dict], cost_usd: float) -> None:
-        calls = list(tool_calls) + self._pending.pop(stage, [])
-        cost = cost_usd + sum(c["cost_usd"] for c in calls if c.get("kind") == "llm")
-        line = StageTrace(stage=stage, inputs=inputs, outputs=outputs, tool_calls=calls, cost_usd=cost)
-        with self.path.open("a") as f:  # append only; only an unterminated fragment is ever truncated (__init__)
-            f.write(line.model_dump_json() + "\n")  # single write, then flush
-            f.flush()
+        with self._lock:
+            calls = list(tool_calls) + list(self._pending.get(stage, []))
+            cost = cost_usd + sum(c["cost_usd"] for c in calls if c.get("kind") == "llm")
+            text = StageTrace(stage=stage, inputs=inputs, outputs=outputs, tool_calls=calls,
+                              cost_usd=cost).model_dump_json()  # raises here: the pending calls stay buffered
+            self._pending.pop(stage, None)
+            with self.path.open("a") as f:  # append only; only an unterminated fragment is ever truncated (__init__)
+                f.write(text + "\n")  # single write, then flush
+                f.flush()
 
 
 def emit_tool_call(stage: int, call: dict) -> None:
-    """For PastSearch: no-op when no tracer is active."""
+    """For PastSearch: no-op when no tracer is active (also in a thread pool worker: the ContextVar does not
+    propagate there, see the module docstring)."""
     if (t := _active.get()) is not None:
         t.emit(stage, call)
 

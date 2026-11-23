@@ -22,6 +22,7 @@ from navigator.loop.allowlist import C_CONFIG, DEFAULT_ALLOWLIST, safe_path
 from navigator.loop.noise import METRICS
 from navigator.topics.loader import load_split
 
+log = logging.getLogger(__name__)
 RULE = "argmax dev mean_match, ties to earliest round"
 OVERRIDES_REL = "navigator/loop/overrides"
 
@@ -260,6 +261,21 @@ def atomic_write_text(path: Path, text: str) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+    _fsync_dir(path.parent)
+
+
+def _fsync_dir(d: Path) -> None:
+    """fsync a directory so a rename or link in it survives a crash (best effort: not every OS allows it)."""
+    try:
+        fd = os.open(d, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 # ---------------- protocol record, spend file and caps (shared by the loop and the test experiment) ----------------
@@ -345,22 +361,32 @@ def loop_lock(dir_: Path, break_lock: bool = False):
     path = Path(dir_) / "loop.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     token = {"pid": os.getpid(), "started": datetime.now(timezone.utc).isoformat()}
-    for attempt in (0, 1):
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            break
-        except FileExistsError:
-            try:
-                pid = int(json.loads(path.read_text())["pid"])
-            except (OSError, ValueError, KeyError, TypeError):
-                pid = None
-            if pid is not None and _alive(pid):
-                raise LoopLocked(f"{path} is held by running pid {pid}: another loop or --finish is active")
-            if not break_lock or attempt:
-                raise LoopLocked(f"stale {path} from dead pid {pid}: check no loop is running, then pass --break-lock")
-            path.unlink(missing_ok=True)
-    with os.fdopen(fd, "w") as f:
+    # written in full to a temp file, then linked into place (exclusive): a reader never sees an empty lock
+    tmp = path.with_name(f".loop.lock.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+    with tmp.open("w") as f:
         f.write(json.dumps(token))
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        for attempt in (0, 1):
+            try:
+                os.link(tmp, path)
+                break
+            except FileExistsError:
+                try:
+                    pid = int(json.loads(path.read_text())["pid"])
+                except (OSError, ValueError, KeyError, TypeError):
+                    pid = None
+                if pid is not None and _alive(pid):
+                    raise LoopLocked(f"{path} is held by running pid {pid}: another loop or --finish is active")
+                if not break_lock or attempt:
+                    raise LoopLocked(f"stale {path} from dead pid {pid}: check no loop is running, then pass "
+                                     "--break-lock")
+                log.warning("--break-lock: removing stale %s of dead pid %s", path, pid)
+                path.unlink(missing_ok=True)
+    finally:
+        tmp.unlink(missing_ok=True)
+    _fsync_dir(path.parent)
     try:
         yield path
     finally:

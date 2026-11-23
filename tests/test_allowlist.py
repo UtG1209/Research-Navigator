@@ -620,3 +620,55 @@ def test_check_location_refuses_case_variant_of_repo_inside_temp(repo, tmp_path)
     with pytest.raises(NotAnImproverCopy):
         apply_diff(mod(OV), repo, DEFAULT_ALLOWLIST, dest=variant)
     assert not (repo / "improver-x").exists()
+
+
+# ---------------- Task 21 Group D ----------------
+
+def test_D1_rmtree_open_failure_is_unrecoverable_and_names_path(repo, tmp_path, monkeypatch):
+    dest = copy_of(repo, tmp_path)
+    real = _resolved(dest)
+    victim = real / "navigator"
+
+    def fake_rmtree(path, onexc):
+        onexc(os.open, str(victim), PermissionError(13, "denied", str(victim)))  # would TypeError if retried
+    monkeypatch.setattr(allowlist.shutil, "rmtree", fake_rmtree)
+    with pytest.raises(CopyCleanupFailed, match=re.escape(str(victim))) as e:
+        cleanup_copy(dest)
+    assert not isinstance(e.value.__cause__, TypeError) and real in allowlist._COPIES
+    monkeypatch.undo()
+    cleanup_copy(dest)
+    assert not dest.exists()
+
+
+def test_D1_marker_rewrite_failure_does_not_mask_cleanup_failure(repo, tmp_path, monkeypatch):
+    dest = copy_of(repo, tmp_path)
+    real = _resolved(dest)
+
+    def fake_rmtree(path, onexc):
+        (Path(path) / allowlist.COPY_MARKER).unlink()
+        raise PermissionError(13, "denied", str(path))
+    real_write = Path.write_text
+
+    def write_text(self, *a, **k):
+        if self.name == allowlist.COPY_MARKER:
+            raise OSError(28, "No space left on device")
+        return real_write(self, *a, **k)
+    monkeypatch.setattr(allowlist.shutil, "rmtree", fake_rmtree)
+    monkeypatch.setattr(Path, "write_text", write_text)
+    with pytest.raises(CopyCleanupFailed, match=re.escape(str(real))) as e:
+        cleanup_copy(dest)
+    assert any("marker could not be restored" in n for n in getattr(e.value, "__notes__", []))
+    monkeypatch.undo()
+    allowlist._COPIES.pop(real, None)
+    allowlist._unlock_tree(real)
+    import shutil
+    shutil.rmtree(real)
+
+
+def test_D1_check_location_refuses_nfd_variant_of_repo(tmp_path):
+    import unicodedata
+    nfc = tmp_path / unicodedata.normalize("NFC", "répo")
+    nfc.mkdir()
+    nfd = tmp_path / unicodedata.normalize("NFD", "répo") / "improver-x"
+    with pytest.raises(NotAnImproverCopy, match="repository"):
+        allowlist._check_location(nfd, nfc)
