@@ -10,6 +10,7 @@ A state is the content of the override files (README.md excluded) and C.yaml; it
 import contextlib
 import hashlib
 import json
+import logging
 import math
 import os
 import shutil
@@ -198,6 +199,39 @@ def save_eval(runs_dir: Path, sha: str, data: dict) -> None:
     tmp = p.with_name("eval.json.tmp")
     tmp.write_text(json.dumps(data))
     os.replace(tmp, p)
+
+
+def load_unit(f: Path) -> dict | None:
+    """A finished unit file, or None. Files are written atomically, so a parse error means an outside edit: warn
+    and recompute (assistant call, like the loop's torn records). Shared by the experiment and the dev baseline."""
+    f = Path(f)
+    if not f.exists():
+        return None
+    try:
+        return json.loads(f.read_text())
+    except ValueError:
+        logging.getLogger(__name__).warning("unreadable unit file %s: recomputing it", f)
+        return None
+
+
+def write_once(path: Path, rec: dict) -> None:
+    """Exclusive create through a link: never overwrites (FileExistsError). The temp file is fsynced before the
+    link and the directory after it."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with tmp.open("w") as f:
+        f.write(json.dumps(rec, indent=2))
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.link(tmp, path)
+    finally:
+        tmp.unlink()
+    fd = os.open(path.parent, os.O_RDONLY)  # the new directory entry survives a crash
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def atomic_write_text(path: Path, text: str) -> None:

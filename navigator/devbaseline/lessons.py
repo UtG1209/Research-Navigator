@@ -154,8 +154,9 @@ def _check_seeds(seeds: list[int]) -> list[int]:
 
 def build_dev_seed(deps, *, dev_topics: list[str], seeds: list[int], out_dir: Path | None = None, runs_dir: Path,
                    dry_run: bool = False, break_lock: bool = False) -> LessonsReport:
-    """deps: cfg, spend, protocol(), arc_commit(), run_a_harvest(topic_id, area, seed, run_dir, harvest_dir).
-    Every check runs before any spend; a budget stop returns a report with stop_reason and stays resumable."""
+    """deps: cfg, spend, protocol(), arc_commit(), guards(), run_a_harvest(topic_id, area, seed, run_dir, harvest_dir).
+    Every check runs before any spend; the leak guards (they spend) are the last precondition before the first unit,
+    also in a dry run. A budget stop returns a report with stop_reason and stays resumable."""
     topics, seeds = _check_topics(dev_topics, dry_run), _check_seeds(seeds)
     base = loop_dir(Path(runs_dir), dry_run)
     dry_out = base / "lessons" / "dev_seed"
@@ -177,6 +178,8 @@ def build_dev_seed(deps, *, dev_topics: list[str], seeds: list[int], out_dir: Pa
         restore_spend(deps.spend, work)
         try:
             deps.spend.new_round()
+            deps.spend.new_run()
+            guards = [g.model_dump(mode="json") for g in deps.guards() or []]
             for t in topics:
                 for k in seeds:
                     rep.units_run += _harvest_unit(deps, work, t, k)
@@ -186,7 +189,7 @@ def build_dev_seed(deps, *, dev_topics: list[str], seeds: list[int], out_dir: Pa
             return rep
         finally:
             save_spend(deps.spend, work)
-        return _write(rep, work, out_dir, topics, seeds, frozenset(topics), max_lessons, ph, deps, dry_run)
+        return _write(rep, work, out_dir, topics, seeds, frozenset(topics), max_lessons, ph, deps, dry_run, guards)
 
 
 def _harvest_unit(deps, work: Path, t: str, k: int) -> int:
@@ -205,7 +208,7 @@ def _harvest_unit(deps, work: Path, t: str, k: int) -> int:
     return 1
 
 
-def _write(rep, work, out_dir, topics, seeds, allowed, max_lessons, ph, deps, dry_run) -> LessonsReport:
+def _write(rep, work, out_dir, topics, seeds, allowed, max_lessons, ph, deps, dry_run, guards) -> LessonsReport:
     harvests, units = [], {}
     for t in topics:
         for k in seeds:
@@ -237,7 +240,7 @@ def _write(rep, work, out_dir, topics, seeds, allowed, max_lessons, ph, deps, dr
            "source_topics": src, "seeds": seeds, "topics_run": topics, "dry_run": dry_run,
            "store_sha256": hashlib.sha256(store.read_bytes()).hexdigest(), "arc_commit": proto["arc_commit"],
            "config_hash": proto.get("base_yaml_scientific_sha256") or protocol_hash(proto), "protocol_hash": ph,
-           "variant": HARVEST_VARIANT, "created": _now(), "units": units,
+           "variant": HARVEST_VARIANT, "created": _now(), "units": units, "guards": guards,
            "provenance": [provs for _, provs in kept]}
     atomic_write_text(manifest, json.dumps(man, indent=2))
     for f in (store, manifest):  # read-only: the store is frozen (commit it; never edit it)

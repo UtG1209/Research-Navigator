@@ -17,13 +17,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-from navigator.devbaseline.baseline import BaselineAlreadyDone, LabelingInputError, export_labeling_inputs, run_dev_baseline
-from navigator.devbaseline.lessons import LessonsStoreExists, NoLessonsHarvested, build_dev_seed
-from navigator.experiment_deps import RealExperimentDeps
-from navigator.loop.state import loop_dir
+from navigator.devbaseline.baseline import (BaselineAlreadyDone, LabelingInputError, UnfinishedBaseline,
+                                            export_labeling_inputs, run_dev_baseline)
+from navigator.devbaseline.lessons import (LessonProvenanceError, LessonsStoreExists, NoLessonsHarvested,
+                                           build_dev_seed)
+from navigator.experiment_deps import MissingInput, RealExperimentDeps
+from navigator.guards.models import LeakDetected
+from navigator.labeling.make_pairs import PromptMismatch, StaleLabelingInputs
+from navigator.loop.state import LoopLocked, ProtocolChanged, ProtocolFileCorrupt, SpendCapMissing, loop_dir
+from navigator.systems.arc_runner import EmptyLessonsStore, ShimPortInUse
 from navigator.systems.factory import ROOT
+from navigator.topics.loader import TopicNotAllowed
 
 RUNS_DIR = ROOT / "runs" / "loop"  # the loop's runs dir: the same lock as the loop and the experiment
+# every project refusal these commands can raise: a message on stderr and exit 2, never a traceback (review M-9)
+REFUSALS = (EmptyLessonsStore, TopicNotAllowed, ProtocolChanged, ProtocolFileCorrupt, LoopLocked, LessonProvenanceError,
+            MissingInput, PromptMismatch, UnfinishedBaseline, NoLessonsHarvested, LessonsStoreExists,
+            BaselineAlreadyDone, LabelingInputError, StaleLabelingInputs, SpendCapMissing, LeakDetected, ShimPortInUse)
 _FLAG = {"per_run": "--per-run-cap", "per_round": "--per-round-cap", "total": "--total-cap"}
 # docs/cost-estimate.md, per-run assumptions (input, output tokens): ARC stages 1-8, S, judge per scored run
 ARC_TOKENS, S_TOKENS, JUDGE_TOKENS = (250_000, 80_000), (30_000, 6_000), (80_000, 20_000)
@@ -112,17 +122,23 @@ def main(argv: list[str] | None = None) -> int:
         if name == "build-lessons":
             p.add_argument("--seeds", type=int, default=1, help="seeds per dev topic (default 1)")
         else:
-            p.add_argument("--new-baseline", action="store_true", help="archive a finished baseline and rerun")
+            p.add_argument("--new-baseline", action="store_true", help="archive a FINISHED baseline and rerun")
+            p.add_argument("--archive-unfinished", action="store_true",
+                           help="archive an unfinished baseline (instead of resuming it) and start over")
     e = sub.add_parser("export-labeling-inputs")
     e.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
     e.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
+    try:
+        return _run(a)
+    except REFUSALS as err:
+        print(f"refusing: {type(err).__name__}: {err}", file=sys.stderr)
+        return 2
+
+
+def _run(a) -> int:
     if a.cmd == "export-labeling-inputs":
-        try:
-            p = export_labeling_inputs(a.runs_dir, a.out)
-        except LabelingInputError as err:
-            print(f"refusing: {err}", file=sys.stderr)
-            return 2
+        p = export_labeling_inputs(a.runs_dir, a.out)
         print(f"wrote {p}; next: python -m navigator.labeling.cli make-pairs --inputs {p} --out-dir labeling")
         return 0
     cfg = _budgets(a)
@@ -141,16 +157,13 @@ def main(argv: list[str] | None = None) -> int:
         print(estimate(cfg, 2 * len(topics) * cfg.seeds, len(topics) * cfg.seeds, 3 * len(topics) * cfg.seeds))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     deps = _make_deps(cfg, a.runs_dir, dry)
-    try:
-        if a.cmd == "build-lessons":
-            rep = build_dev_seed(deps, dev_topics=topics, seeds=list(range(a.seeds)), runs_dir=a.runs_dir,
-                                 dry_run=dry, break_lock=a.break_lock)
-        else:
-            rep = run_dev_baseline(deps, dev_topics=topics, seeds=list(range(cfg.seeds)), runs_dir=a.runs_dir,
-                                   dry_run=dry, new_baseline=a.new_baseline, break_lock=a.break_lock)
-    except (LessonsStoreExists, NoLessonsHarvested, BaselineAlreadyDone) as err:
-        print(f"refusing: {err}", file=sys.stderr)
-        return 2
+    if a.cmd == "build-lessons":
+        rep = build_dev_seed(deps, dev_topics=topics, seeds=list(range(a.seeds)), runs_dir=a.runs_dir, dry_run=dry,
+                             break_lock=a.break_lock)
+    else:
+        rep = run_dev_baseline(deps, dev_topics=topics, seeds=list(range(cfg.seeds)), runs_dir=a.runs_dir,
+                               dry_run=dry, new_baseline=a.new_baseline, archive_unfinished=a.archive_unfinished,
+                               break_lock=a.break_lock)
     if rep.stop_reason == "budget":
         return _stopped(rep, deps)
     if a.cmd == "run-baseline":

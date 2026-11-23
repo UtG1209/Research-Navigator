@@ -26,12 +26,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from navigator.experiment import _load, _write_once
 from navigator.experiment_deps import MissingInput
 from navigator.isolation import snapshot as _snapshot
 from navigator.llm import BudgetExceeded
-from navigator.loop.state import (atomic_write_text, budget_scope, check_caps, check_protocol, loop_dir, loop_lock,
-                                  restore_spend, save_spend)
+from navigator.loop.state import (atomic_write_text, budget_scope, check_caps, check_protocol, load_unit,
+                                  loop_dir, loop_lock, restore_spend, save_spend, write_once)
 from navigator.scoring import future_pool, metrics
 from navigator.scoring.judge import PROMPT_PATH, PROMPT_VERSION
 from navigator.systems.arc_runner import EmptyLessonsStore
@@ -52,6 +51,10 @@ class BaselineAlreadyDone(RuntimeError):
 
 
 class LabelingInputError(ValueError):
+    pass
+
+
+class UnfinishedBaseline(RuntimeError):
     pass
 
 
@@ -90,9 +93,13 @@ def _order(systems) -> list[str]:
 
 
 def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=("A", "B", "S"), runs_dir: Path,
-                     dry_run: bool = False, new_baseline: bool = False, break_lock: bool = False) -> BaselineReport:
-    """deps: cfg, spend, judge_llm, embedder, future, past, protocol(), run_system(system, topic, area, seed, None).
-    Every check runs before any spend."""
+                     dry_run: bool = False, new_baseline: bool = False, archive_unfinished: bool = False,
+                     break_lock: bool = False) -> BaselineReport:
+    """deps: cfg, spend, judge_llm, embedder, future, past, protocol(), guards(), run_system(system, topic, area,
+    seed, None). Order: arguments, frozen store, lock, archive rule, DONE, protocol (compare), caps, protocol
+    (write), spend restored, then the leak guards (they spend; the last precondition, also in a dry run), then units.
+    new_baseline archives a FINISHED baseline only; an unfinished one raises UnfinishedBaseline unless
+    archive_unfinished (which archives it, finished or not). Nothing is ever deleted."""
     topics, order = _topics(dev_topics, dry_run), _order(systems)
     if not seeds or len(set(seeds)) != len(seeds) or not all(type(k) is int and k >= 0 for k in seeds):
         raise ValueError(f"seeds must be distinct non-negative ints, got {seeds!r}")
@@ -104,7 +111,11 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
     base = loop_dir(Path(runs_dir), dry_run)
     out = base / "dev_baseline"
     with loop_lock(base, break_lock):
-        if new_baseline and out.exists():
+        finished = (out / "DONE.json").exists()
+        if new_baseline and out.exists() and not finished and not archive_unfinished:
+            raise UnfinishedBaseline(f"{out} holds an unfinished baseline: resume it (rerun without --new-baseline) "
+                                     "or pass --archive-unfinished to archive it and start over")
+        if (new_baseline or archive_unfinished) and out.exists():
             dest = base / f"dev_baseline.archived-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
             os.rename(out, dest)  # never delete a baseline that may already have been labeled
             log.warning("archived the previous dev baseline to %s", dest)
@@ -122,6 +133,8 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
         started = _now()
         try:
             deps.spend.new_round()  # one invocation is one round for the per-round cap, as in the experiment
+            deps.spend.new_run()
+            guards = deps.guards()  # the leak guards, last precondition before the first unit (as loop, experiment)
             pools = {t: _pool(deps, out, t) for t in topics}  # system-independent, before any system runs
             for t in topics:
                 for k in seeds:
@@ -134,11 +147,12 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
             rep.done = {"protocol_hash": ph, "systems": order, "topics": topics, "seeds": seeds, "dry_run": dry_run,
                         "judge_prompt_version": PROMPT_VERSION, "judge_prompt_sha256": prompt_sha256(),
                         "judge_mode": JUDGE_MODE, "k": K, "unfrozen_judge": UNFROZEN_JUDGE_EXCEPTION,
+                        "guards": [g.model_dump(mode="json") for g in guards or []],
                         "pool_sizes": {t: len(p) for t, p in pools.items()},
                         "excluded_topics": [t for t in topics if len(pools[t]) < metrics.MIN_POOL],
                         "counts": {"gap_units": len(order) * len(topics) * len(seeds), "pools": len(topics)},
                         "spend_total_usd": deps.spend.total, "started": started, "finished": _now()}
-            _write_once(out / "DONE.json", rep.done)
+            write_once(out / "DONE.json", rep.done)
         except BudgetExceeded as e:
             rep.stop_reason, rep.stop_scope = "budget", budget_scope(e)
             log.warning("dev baseline stopped by the %s spend cap: %s", rep.stop_scope, e)
@@ -149,7 +163,7 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
 
 def _pool(deps, out: Path, t: str) -> list[Paper]:
     f = out / "pools" / f"{t}.json"
-    if (rec := _load(f)) is not None:
+    if (rec := load_unit(f)) is not None:
         return [Paper.model_validate(p) for p in rec["papers"]]
     deps.spend.new_run()
     pool, meta = future_pool.topic_pool(deps.future, deps.past, topic_area(t))  # the ONE shared pool path (D57)
@@ -160,7 +174,7 @@ def _pool(deps, out: Path, t: str) -> list[Paper]:
 
 def _system_unit(deps, out: Path, s: str, t: str, k: int) -> int:
     f = out / "gaps" / s / t / f"seed{k}.json"
-    if _load(f) is not None:
+    if load_unit(f) is not None:
         return 0
     deps.spend.new_run()  # the same per-run cap for every unit
     started, cost0 = _now(), deps.spend.total
@@ -173,9 +187,9 @@ def _system_unit(deps, out: Path, s: str, t: str, k: int) -> int:
 
 def _score_unit(deps, out: Path, s: str, t: str, k: int, pool: list[Paper]) -> None:
     f = out / "scores" / s / t / f"seed{k}.json"
-    if _load(f) is not None:
+    if load_unit(f) is not None:
         return
-    gaps = [Gap.model_validate(g) for g in _load(out / "gaps" / s / t / f"seed{k}.json")["gaps"]]
+    gaps = [Gap.model_validate(g) for g in load_unit(out / "gaps" / s / t / f"seed{k}.json")["gaps"]]
     deps.spend.new_run()
     if len(pool) < metrics.MIN_POOL:  # excluded topic: no judge call, no candidates
         results = None
@@ -216,8 +230,8 @@ def export_labeling_inputs(runs_dir: Path, out_path: Path) -> Path:
     for s in systems:
         for t in topics:
             for k in seeds:
-                g = _load(out / "gaps" / s / t / f"seed{k}.json")
-                sc = _load(out / "scores" / s / t / f"seed{k}.json")
+                g = load_unit(out / "gaps" / s / t / f"seed{k}.json")
+                sc = load_unit(out / "scores" / s / t / f"seed{k}.json")
                 if g is None or sc is None:
                     raise LabelingInputError(f"{s}/{t}/seed{k}: unit file missing")
                 if sc["prompt_sha256"] != sha:
@@ -230,7 +244,7 @@ def export_labeling_inputs(runs_dir: Path, out_path: Path) -> Path:
                 scores.setdefault(s, {}).setdefault(t, []).extend(sc["scores"])
     pools = {}
     for t in topics:
-        if (rec := _load(out / "pools" / f"{t}.json")) is None:
+        if (rec := load_unit(out / "pools" / f"{t}.json")) is None:
             raise MissingInput(f"pool of {t} missing")
         pools[t] = [Paper.model_validate(p).model_dump(mode="json") for p in rec["papers"]]
     data = {"format": "navigator-labeling-inputs-v1", "prompt_sha256": sha,

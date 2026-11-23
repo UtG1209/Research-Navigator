@@ -42,6 +42,7 @@ from navigator.isolation import snapshot as _snapshot
 from navigator.llm import BudgetExceeded
 from navigator.loop.state import (FrozenState, FrozenStateMismatch, atomic_write_text, budget_scope, check_caps,
                                   check_protocol, load_frozen_state, loop_lock, restore_spend, save_spend, state_hash)
+from navigator.loop.state import load_unit as _load, write_once as _write_once  # shared with the dev baseline
 from navigator.scoring import freeze
 from navigator.scoring.metrics import MIN_POOL
 from navigator.scoring.null_baselines import null_gaps
@@ -239,18 +240,6 @@ class _Ctx:
     units_run: int = 0
 
 
-def _load(f: Path) -> dict | None:
-    """A finished unit file, or None. Files are written atomically, so a parse error means an outside edit: warn
-    and recompute (assistant call, like the loop's torn records)."""
-    if not f.exists():
-        return None
-    try:
-        return json.loads(f.read_text())
-    except ValueError:
-        log.warning("unreadable unit file %s: recomputing it", f)
-        return None
-
-
 def _begin(c: _Ctx, f: Path, kind: str, system: str | None, t: str, k: int | None) -> dict:
     """Log a unit start; a unit the log shows FINISHED whose file is gone is a re-roll attempt: UnitFileMissing."""
     key = f"{kind}/{system}/{t}/{k}"
@@ -424,21 +413,3 @@ def _done(c: _Ctx, pools: dict[str, list[Paper]], started: str) -> dict:
            "finished": _now()}
     _write_once(c.out / "DONE.json", rec)
     return rec
-
-
-def _write_once(path: Path, rec: dict) -> None:
-    """Exclusive create through a link: never overwrites (FileExistsError)."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with tmp.open("w") as f:
-        f.write(json.dumps(rec, indent=2))
-        f.flush()
-        os.fsync(f.fileno())
-    try:
-        os.link(tmp, path)
-    finally:
-        tmp.unlink()
-    fd = os.open(path.parent, os.O_RDONLY)  # the new directory entry survives a crash
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)

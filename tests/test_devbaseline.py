@@ -102,6 +102,14 @@ class FakeDeps:
         self.calls, self.unit_cost, self.fail = [], unit_cost, set(fail)
         self.lessons = lessons or (lambda t, k: [lesson(f"{t} seed {k} stage failed")])
         self.proto, self.crash_on = proto or {"v": 1}, crash_on
+        self.guard_error = None
+
+    def guards(self):
+        from navigator.guards.models import GuardResult
+        self.calls.append(("guards",))
+        if self.guard_error is not None:
+            raise self.guard_error
+        return [GuardResult(passed=True, details=["fake"])]
 
     def protocol(self):
         return dict(self.proto)
@@ -212,6 +220,7 @@ def test_build_dev_seed_merges_dedups_and_records_provenance(tmp_path):
     deps = FakeDeps(lessons=les)
     rep = build(deps, tmp_path, topics=DEV[:2], seeds=(0, 1))
     assert [c for c in deps.calls if c[0] == "harvest"] == [("harvest", t, k) for t in DEV[:2] for k in (0, 1)]
+    assert deps.calls[0] == ("guards",)
     rows = store_rows(rep.store.parent)
     assert len(rows) == 3 and rep.n_lessons == 3
     assert all(tuple(r) == ls.LESSON_FIELDS for r in rows)  # ARC's exact record schema, nothing extra
@@ -267,7 +276,7 @@ def test_build_dev_seed_zero_lessons_raises_with_honest_message(tmp_path):
     with pytest.raises(ls.NoLessonsHarvested, match="B would equal A") as e:
         build(deps, tmp_path)
     assert "option" in str(e.value).lower()
-    assert len(deps.calls) == 2 and not (tmp_path / "store" / "lessons.jsonl").exists()
+    assert [c[0] for c in deps.calls] == ["guards", "harvest", "harvest"] and not (tmp_path / "store" / "lessons.jsonl").exists()
     assert not (tmp_path / "store" / "MANIFEST.json").exists()
 
 
@@ -609,11 +618,11 @@ def test_cli_dry_run_default_writes_only_under_dry(tmp_path, cli_deps, _isolate)
     runs = tmp_path / "runs"
     assert cli.main(["build-lessons", "--total-cap", "5", "--runs-dir", str(runs)]) == 0
     assert cli_deps[0].dry is True
-    assert {c[1] for c in cli_deps[0].calls} == set(DRY)  # dry topics, default dry mode
+    assert {c[1] for c in cli_deps[0].calls if c[0] == "harvest"} == set(DRY)  # dry topics, default dry mode
     assert (runs / "dry" / "lessons" / "dev_seed" / "lessons.jsonl").exists()
     assert cli.main(["run-baseline", "--total-cap", "5", "--runs-dir", str(runs)]) == 0
     assert (runs / "dry" / "dev_baseline" / "DONE.json").exists()
-    assert {c[2] for c in cli_deps[1].calls} == set(DRY)
+    assert {c[2] for c in cli_deps[1].calls if c[0] == "run"} == set(DRY)
     assert sorted(p.name for p in runs.iterdir()) == ["dry"]  # nothing outside runs/dry
     assert sorted(p.name for p in _isolate.iterdir()) == real_seed  # the real store is untouched
     assert cli.main(["export-labeling-inputs", "--runs-dir", str(runs), "--out", str(tmp_path / "i.json")]) == 2
@@ -631,7 +640,7 @@ def test_cost_estimate_printed_before_live_run(tmp_path, cli_deps, frozen_store,
     assert cli.main(["run-baseline", "--live", "--confirm-live", "--total-cap", "50", "--runs-dir", str(runs)]) == 0
     assert seen and "estimate" in seen[0].lower() and "USD" in seen[0] and "tokens" in seen[0]
     assert "60 ARC runs" in seen[0] and "30 S runs" in seen[0]  # 10 dev topics x 3 seeds, A and B; S
-    assert {c[2] for c in cli_deps[0].calls} == set(DEV)
+    assert {c[2] for c in cli_deps[0].calls if c[0] == "run"} == set(DEV)
     out = tmp_path / "inputs.json"
     assert cli.main(["export-labeling-inputs", "--runs-dir", str(runs), "--out", str(out)]) == 0
     assert json.loads(out.read_text())["prompt_sha256"] == PROMPT_SHA
@@ -651,3 +660,118 @@ def test_cli_budget_stop_exit_3(tmp_path, cli_deps, frozen_store, capsys):
     finally:
         FakeDeps.__init__ = orig
     assert "resumable" in capsys.readouterr().err
+
+
+# ---------------- review fixes: guards, no experiment import, archive rules, CLI refusals ----------------
+
+from navigator.guards.models import LeakDetected  # noqa: E402
+
+
+def test_build_dev_seed_failing_guard_spends_nothing(tmp_path):
+    deps = FakeDeps()
+    deps.guard_error = LeakDetected("post-T quiz answered")
+    with pytest.raises(LeakDetected):
+        build(deps, tmp_path)
+    assert deps.calls == [("guards",)] and deps.spend.total == 0
+    assert not (tmp_path / "runs" / "dev_seed_harvest" / "units").exists()
+    assert not (tmp_path / "store").exists()
+
+
+def test_run_dev_baseline_failing_guard_spends_nothing(tmp_path, frozen_store):
+    deps = FakeDeps()
+    deps.guard_error = LeakDetected("search control leaked")
+    with pytest.raises(LeakDetected):
+        baseline(deps, tmp_path)
+    out = tmp_path / "runs" / "dev_baseline"
+    assert deps.calls == [("guards",)] and deps.future.calls == [] and deps.judge_t.calls == 0
+    assert not (out / "pools").exists() and not (out / "gaps").exists() and not (out / "DONE.json").exists()
+
+
+def test_guards_called_after_cheap_preconditions_before_first_unit(tmp_path, frozen_store):
+    deps = FakeDeps()
+    rep = baseline(deps, tmp_path)
+    assert deps.calls[0] == ("guards",) and deps.calls.count(("guards",)) == 1 and rep.done["guards"]
+    h = FakeDeps()
+    r = build(h, tmp_path / "h")
+    assert h.calls[0] == ("guards",) and json.loads(r.manifest.read_text())["guards"]
+    d = FakeDeps()
+    baseline(d, tmp_path / "dry", topics=DRY[:1], seeds=(0,), dry_run=True)  # a dry run makes real calls too
+    assert d.calls[0] == ("guards",)
+    # every cheap refusal comes first: no guard call (they spend LLM calls)
+    nocap = FakeDeps(budgets=Budgets.model_construct(per_run_usd=float("inf"), per_round_usd=1, total_usd=1))
+    from navigator.loop.state import SpendCapMissing
+    with pytest.raises(SpendCapMissing):
+        baseline(nocap, tmp_path / "nocap")
+    changed = FakeDeps(proto={"v": 9})
+    with pytest.raises(bl.BaselineAlreadyDone):  # a finished baseline is refused before any protocol work
+        baseline(changed, tmp_path)
+    exists = FakeDeps()
+    with pytest.raises(ls.LessonsStoreExists):
+        build(exists, tmp_path / "h", out=r.store.parent)
+    assert nocap.calls == changed.calls == exists.calls == []
+
+
+def test_dev_modules_do_not_import_experiment():
+    for m in sorted((ROOT / "navigator" / "devbaseline").glob("*.py")):
+        for n in ast.walk(ast.parse(m.read_text())):
+            names = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+                [n.module or ""] if isinstance(n, ast.ImportFrom) else []
+            assert "navigator.experiment" not in names, f"{m.name} imports navigator.experiment"
+
+
+def _unfinished(tmp_path):
+    deps = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=1, total_usd=1), unit_cost=0.6)
+    assert baseline(deps, tmp_path).stop_reason == "budget"
+    return tmp_path / "runs" / "dev_baseline"
+
+
+def test_new_baseline_refuses_unfinished_without_flag(tmp_path, frozen_store):
+    out = _unfinished(tmp_path)
+    before = sorted(p.relative_to(out) for p in out.rglob("*"))
+    deps = FakeDeps()
+    with pytest.raises(bl.UnfinishedBaseline, match="archive-unfinished"):
+        baseline(deps, tmp_path, new_baseline=True)
+    assert deps.calls == [] and sorted(p.relative_to(out) for p in out.rglob("*")) == before
+
+
+def test_new_baseline_archives_finished(tmp_path, frozen_store):
+    baseline(FakeDeps(), tmp_path, seeds=(0,))
+    rep = baseline(FakeDeps(), tmp_path, seeds=(0,), new_baseline=True)
+    archived = [p for p in (tmp_path / "runs").iterdir() if p.name.startswith("dev_baseline.archived-")]
+    assert len(archived) == 1 and (archived[0] / "DONE.json").exists() and rep.done is not None
+
+
+def test_archive_unfinished_flag_archives_not_deletes(tmp_path, frozen_store):
+    out = _unfinished(tmp_path)
+    files = {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    rep = baseline(FakeDeps(), tmp_path, archive_unfinished=True)
+    archived = [p for p in (tmp_path / "runs").iterdir() if p.name.startswith("dev_baseline.archived-")]
+    assert len(archived) == 1 and rep.done is not None
+    assert {p.relative_to(archived[0]): p.read_bytes() for p in archived[0].rglob("*") if p.is_file()} == files
+
+
+def _refusals():
+    from navigator.devbaseline.baseline import BaselineAlreadyDone, LabelingInputError, UnfinishedBaseline
+    from navigator.experiment_deps import MissingInput
+    from navigator.labeling.make_pairs import PromptMismatch, StaleLabelingInputs
+    from navigator.loop.state import ProtocolChanged, ProtocolFileCorrupt, SpendCapMissing
+    from navigator.systems.arc_runner import ShimPortInUse
+    return [EmptyLessonsStore("x"), TopicNotAllowed("x"), ProtocolChanged("x"), ProtocolFileCorrupt("x"),
+            LoopLocked("x"), ls.LessonProvenanceError("x"), MissingInput("x"), PromptMismatch("x"),
+            UnfinishedBaseline("x"), ls.NoLessonsHarvested("x"), ls.LessonsStoreExists("x"), BaselineAlreadyDone("x"),
+            LabelingInputError("x"), StaleLabelingInputs("x"), SpendCapMissing("x"), LeakDetected("x"),
+            ShimPortInUse("x")]
+
+
+@pytest.mark.parametrize("exc", _refusals(), ids=lambda e: type(e).__name__)
+@pytest.mark.parametrize("cmd", ["build-lessons", "run-baseline", "export-labeling-inputs"])
+def test_cli_refusals_exit_2_without_traceback(tmp_path, cli_deps, monkeypatch, capsys, exc, cmd):
+    def boom(*a, **k):
+        raise exc
+    for name in ("build_dev_seed", "run_dev_baseline", "export_labeling_inputs"):
+        monkeypatch.setattr(cli, name, boom)
+    args = [cmd, "--runs-dir", str(tmp_path / "runs")]
+    args += ["--out", str(tmp_path / "o.json")] if cmd == "export-labeling-inputs" else ["--total-cap", "5"]
+    assert cli.main(args) == 2
+    err = capsys.readouterr().err
+    assert "refusing" in err and type(exc).__name__ in err and "Traceback" not in err

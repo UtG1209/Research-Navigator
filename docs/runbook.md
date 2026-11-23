@@ -55,7 +55,7 @@ Put `SEMANTIC_SCHOLAR_API_KEY` in `.env`. Without it, the Semantic Scholar sourc
 
 ## 4. The dev-seed lessons store (B and C) and the dev baseline (Task 19)
 
-Run these before labeling, in this order. None of them is run by the loop or the experiment. All three use the dev topics only and hold `runs/loop/loop.lock`, so they cannot run beside the loop or the experiment. `build-lessons` and `run-baseline` run in dry mode by default (dry topics, everything under `runs/loop/dry/`). A dry run still calls the LLMs, so it needs `--total-cap` too. Each command prints a cost and token estimate before it starts. A budget stop exits 3 and can be resumed: rerun with a raised cap.
+Run these before labeling, in this order. None of them is run by the loop or the experiment. All three use the dev topics only and hold `runs/loop/loop.lock`, so they cannot run beside the loop or the experiment. `build-lessons` and `run-baseline` run in dry mode by default (dry topics, everything under `runs/loop/dry/`). A dry run still calls the LLMs, so it needs `--total-cap` too. Each command prints a cost and token estimate before it starts, and runs the leak guards (they make LLM and search calls) after its free checks and before the first run; a failed guard stops it before any run. A budget stop exits 3 and can be resumed: rerun with a raised cap.
 
 1. Dry run of both, small caps:
 
@@ -72,7 +72,7 @@ Run these before labeling, in this order. None of them is run by the loop or the
    ```
 
    Read the printed summary. For stages 1-8 ARC's lessons are failure and decision notes, so B may stay close to A. **UNVERIFIED LIVE**: nobody knows yet how many lessons this yields.
-3. Dev baseline: S, A and B on the 10 dev topics, 3 seeds each (60 ARC runs plus 30 S runs), the future pools, and per-candidate judge scores with the current, not yet frozen, judge prompt. Output goes to `runs/loop/dev_baseline/`. A finished baseline is rerun only with `--new-baseline`, which archives the old directory.
+3. Dev baseline: S, A and B on the 10 dev topics, 3 seeds each (60 ARC runs plus 30 S runs), the future pools, and per-candidate judge scores with the current, not yet frozen, judge prompt. Output goes to `runs/loop/dev_baseline/`. A finished baseline is rerun only with `--new-baseline`, which archives the old directory. An unfinished one is resumed by rerunning the same command; `--new-baseline` refuses it, and only `--archive-unfinished` archives it and starts over. Nothing is deleted.
 
    ```
    uv run python -m navigator.devbaseline run-baseline --live --confirm-live --total-cap 40
