@@ -58,7 +58,27 @@ def _start(runs_dir: Path, dry_run: bool, cap: float, rounds: int, *, budgets=No
     if msg := stop_message(res):
         print(msg, file=sys.stderr)
         return 3
+    if dry_run:
+        return _replay_go_no_go(res.replay_check)
     return 0
+
+
+REPLAY_MESSAGES = {
+    "unavailable": "the regression replay of a single ARC stage from a snapshot FAILED in the dry round: the live "
+                   "loop would drop every gated round after round 1 (\"regression replay unavailable\"), so C would "
+                   "stay at its start state. Do not start the live loop; fix stage replay first.",
+    "not_exercised": "the dry round reached no regression replay (no case was replayed), so whether ARC can replay "
+                     "one stage from a snapshot is unverified: the live loop would drop every gated round after round "
+                     "1 if it cannot. Do not start the live loop until a dry run reports replay_check: ok."}
+
+
+def _replay_go_no_go(check: str | None) -> int:
+    """Exit 4 unless the dry round proved stage replay works (final review I5)."""
+    print(f"replay_check: {check}")
+    if check == "ok":
+        return 0
+    print(f"NO-GO: {REPLAY_MESSAGES.get(check, REPLAY_MESSAGES['not_exercised'])}", file=sys.stderr)
+    return 4
 
 
 def main(argv: list[str] | None = None) -> int:

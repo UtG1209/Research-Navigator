@@ -78,6 +78,7 @@ class LoopResult:
     stop_reason: str | None = None
     stop_scope: str | None = None
     frozen: dict | None = None
+    replay_check: str | None = None  # dry run only: ok | unavailable | not_exercised (go/no-go, final review I5)
 
 
 # ---------------- spend across invocations (M-6) ----------------
@@ -284,6 +285,9 @@ def _round(n, deps, out, ph, repo_root, topics, seeds, noise, prior, approver, d
         after_sha = state_hash(cov, ccp)
         suite = run_regression(suite_dir, _accepted_replay(deps, out, ph, before_sha, ov, cp),
                                lambda case: deps.replay_case(case, cov, ccp, f"{ph}/{after_sha}"))
+        if dry_run:  # go/no-go: can ARC replay one stage from a snapshot at all? (final review I5)
+            check = "unavailable" if suite.unavailable else "ok" if suite.n_cases else "not_exercised"
+            append_round(out, {"round": n, "step": "replay_check", "result": check, "n_cases": suite.n_cases})
         verify_unchanged_outside_allowlist(copy, manifest)
         common = {"before_state": before_sha, "after_state": after_sha, "n_cases": suite.n_cases,
                   "cases": suite.cases}
@@ -421,6 +425,9 @@ def _run(deps, rounds, dry_run, approver, out, repo_root, topics, allowed) -> Lo
         _save_spend(deps, out)
     res.rounds_run = len(done)
     res.kept = sorted(k for k, r in done.items() if r["outcome"] == "kept")
+    if dry_run:
+        checks = [r["result"] for r in read_rounds(out) if r["step"] == "replay_check"]
+        res.replay_check = checks[-1] if checks else "not_exercised"  # no replay reached: not verified
     if not dry_run and res.stop_reason is None and all(k in done for k in range(1, rounds + 1)):
         res.frozen = write_frozen_round(out, load_states(out), _counts(out, read_rounds(out)))
     return res

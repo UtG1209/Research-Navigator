@@ -1095,3 +1095,44 @@ def test_A6_guards_new_run_does_not_distort_spend_on_resume(tmp_path, repo):
     assert d1.run_before_guards == 0 and d2.run_before_guards == 0  # restored total never lands in the run bucket
     assert d1.run_at_eval[0] == 0  # the guards' spend is not charged to the baseline evaluation's run bucket
     # (later evaluations: run_phase1 itself starts every ARC run with new_run and its checkpoint's spend)
+
+
+# ================= final review I5: stage replay is a go/no-go of the dry run =================
+
+def _dry_cli(monkeypatch, tmp_path, repo, **kw):
+    made = []
+
+    def make(cfg, loop_dir, dry_run, topics):
+        made.append(FakeDeps(tmp_path, budgets=cfg.budgets, **kw))
+        return made[-1]
+    monkeypatch.setattr(cli, "_make_deps", make)
+    monkeypatch.setattr(cli, "REPO_ROOT", repo)
+    monkeypatch.setattr(cli, "_approver", lambda: ScriptedApprover(["approve"]))
+    return cli.main(["--dry-run", "--total-cap", "100", "--runs-dir", str(tmp_path / "runs")])
+
+
+def _checks(tmp_path):
+    return [r for r in read_rounds(tmp_path / "runs" / "dry") if r["step"] == "replay_check"]
+
+
+def test_I5_dry_run_replay_ok_records_and_exits_0(tmp_path, repo, monkeypatch, capsys):
+    assert _dry_cli(monkeypatch, tmp_path, repo, failures=GAPFAIL) == 0
+    assert [r["result"] for r in _checks(tmp_path)] == ["ok"]
+    assert "replay_check: ok" in capsys.readouterr().out
+
+
+def test_I5_dry_run_replay_unavailable_exits_4(tmp_path, repo, monkeypatch, capsys):
+    rc = _dry_cli(monkeypatch, tmp_path, repo, failures=GAPFAIL, replay_pass=lambda c, copy: OSError("no replay"))
+    out = capsys.readouterr()
+    assert rc == 4 and [r["result"] for r in _checks(tmp_path)] == ["unavailable"]
+    assert "replay_check: unavailable" in out.out and "would drop every gated round after round 1" in out.err
+
+
+def test_I5_dry_run_without_any_replay_is_not_a_go(tmp_path, repo, monkeypatch, capsys):
+    assert _dry_cli(monkeypatch, tmp_path, repo) == 4  # no failure, no case: replay never exercised
+    assert "replay_check: not_exercised" in capsys.readouterr().out
+
+
+def test_I5_live_run_records_no_replay_check(tmp_path, repo):
+    res = go(FakeDeps(tmp_path, failures=GAPFAIL), repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert res.replay_check is None and not [r for r in read_rounds(tmp_path / "runs") if r["step"] == "replay_check"]

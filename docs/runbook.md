@@ -186,6 +186,13 @@ uv run python -m navigator.loop --dry-run --total-cap 5
 
 This is one round on the dry topics, under `runs/loop/dry/`. It never writes states or a frozen round. **UNVERIFIED LIVE**.
 
+Go/no-go for the live loop: the dry round must prove that ARC can replay one stage from a snapshot (the regression suite depends on it). The CLI prints `replay_check: ok|unavailable|not_exercised`, and `runs/loop/dry/rounds.jsonl` records it as a `replay_check` row.
+- `ok` (exit 0): go.
+- `unavailable` (exit 4): replay failed. The live loop would drop every gated round after round 1, and C would stay at its start state (a silent null H1). Fix stage replay before step 9.
+- `not_exercised` (exit 4): the dry round produced no regression case, so replay was never tried. Rerun the dry run (other dry topics or seeds) until it reports `ok`.
+
+The report also prints how many live rounds were dropped because replay was unavailable.
+
 ## 9. Live loop
 
 ```

@@ -833,3 +833,13 @@ def test_C1_report_shows_no_candidate_gaps_apart_from_failed(tree):
     sy = _section(tree().report(), "## Systems")
     line = next(x for x in sy.splitlines() if x.startswith("- ok gaps with no candidates"))
     assert "apart from n_failed" in line and "A not recorded" in line  # fixture Scores predate the field
+
+
+def test_I5_report_counts_replay_unavailable_drops(tree):
+    rows = [{"round": 1, "step": "done", "outcome": "kept", "reasons": ["all checks passed and human approved"]},
+            {"round": 2, "step": "done", "outcome": "dropped", "reasons": ["regression replay unavailable"]},
+            {"round": 3, "step": "done", "outcome": "dropped", "reasons": ["regression replay unavailable"]},
+            {"round": 4, "step": "done", "outcome": "dropped", "reasons": ["regression tests failed"]}]
+    lp = _section(tree(rounds=rows).report(), "## The loop")
+    assert "dropped by regression: 3" in lp
+    assert "dropped because the regression replay was unavailable: 2" in lp

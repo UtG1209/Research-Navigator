@@ -623,6 +623,9 @@ def _loop(d: Data) -> list[str]:
            f"- kept: {sum(r.get('outcome') == 'kept' for r in done)}",
            f"- dropped by metric: {sum(bool(set(r.get('reasons', [])) & _METRIC_REASONS) for r in dropped)}",
            f"- dropped by regression: {sum(bool(set(r.get('reasons', [])) & _REGRESSION_REASONS) for r in dropped)}",
+           f"- of these, dropped because the regression replay was unavailable: "
+           f"{sum('regression replay unavailable' in r.get('reasons', []) for r in dropped)} (if this equals the "
+           "gated rounds, C never changed because ARC could not replay a stage, not because no change helped)",
            f"- rejected or skipped proposals: {sum(r.get('outcome') in ('rejected', 'skipped') for r in done)}",
            f"- vetoed: {gate.count_vetoes(d.runs_dir / 'vetoes.jsonl')} (human vetoes count as part of system C)",
            *[f"  - round {r['round']} vetoed (diff {r.get('diff_sha256', '')[:12]})" for r in vetoes],
