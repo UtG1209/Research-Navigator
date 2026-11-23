@@ -143,12 +143,20 @@ Follow docs/labeling-howto.md exactly. In short:
 
 ## 7. Noise floor (Task 14)
 
-**OPEN ITEM**: no CLI driver exists. The loop needs `runs/noise.json`, written by `navigator.loop.noise.measure(run_eval, repeats>=3, seeds=..., out_path=runs/noise.json, meta=...)`, where:
+The loop's gate needs `runs/loop/noise.json`: the noise of ONE full dev evaluation of the unchanged agent (D64). Write it with the driver, dry run first:
 
-- `run_eval(seed)` evaluates the UNCHANGED agent on all dev topics with the LLM cache bypassed and returns the dev mean_match, false_gap_rate and specificity;
-- `meta` must equal `navigator.loop.deps.noise_meta(cfg, dev_topics, base_config, judge_prompt)`.
+```
+uv run python -m navigator.noise_cli --dry-run --total-cap 5
+uv run python -m navigator.noise_cli --live --confirm-live --total-cap 40 --per-run-cap 2 --per-round-cap 40
+```
 
-Without the file, the loop stops with NoiseProtocolMismatch. Write the driver as a planned task. **UNVERIFIED LIVE**.
+- Default `--estimator single-seed`: 5 full dev evaluations with one seed each (seeds 2000-2004), noise = sd / sqrt(seeds per evaluation). `--estimator repeats --repeats 5` runs full gate-protocol evaluations instead (n >= 3, costs seeds-per-evaluation times more).
+- The cost estimate is printed first. A live run needs `--confirm-live` and all three caps. A budget stop exits 3; rerun with a raised cap (finished evaluations are cached).
+- A rerun with the same protocol resumes and spends nothing; a file from another protocol is refused unless `--overwrite`. It refuses to run while the loop holds `runs/loop/loop.lock`.
+- A zero noise on any metric (that metric was identical in every repeat) is refused with exit 2 and is written only with `--allow-zero`; the gate refuses it anyway. Measure with more seeds or repeats instead.
+- The dry run writes `runs/loop/dry/noise.json` only; the gate never loads it.
+
+Without the live file, the loop stops with NoiseProtocolMismatch. **UNVERIFIED LIVE**.
 
 ## 8. Loop dry run
 

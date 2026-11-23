@@ -179,7 +179,7 @@ class RealDeps:
         return cls(cfg, loop_dir, dry_run=dry_run, topics=topics, agent=agent, judge_llm=judge,
                    past_search=PastSearch(sources, cfg.T, cache),
                    future_pool=FuturePool(sources, cfg.T, cfg.scoring_date, cache),
-                   noise_path=noise_path or ROOT / "runs" / "noise.json")
+                   noise_path=noise_path or ROOT / "runs" / "loop" / "noise.json")  # noise_cli writes it
 
     # ---- preconditions ----
 
@@ -200,7 +200,7 @@ class RealDeps:
         from navigator.topics.loader import load_split
         if not self.noise_path.exists():
             raise NoiseProtocolMismatch(f"{self.noise_path} missing: measure the noise floor of the unchanged agent "
-                                        "on the dev protocol first (navigator/loop/noise.py measure)")
+                                        "on the dev protocol first (python -m navigator.noise_cli --live)")
         meta = noise_meta(self.cfg, load_split().dev, ROOT / "navigator/config/base.yaml", PROMPT_PATH)
         return load_gate_noise(self.noise_path, meta)
 

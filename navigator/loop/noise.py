@@ -167,7 +167,8 @@ def load_noise(path: Path, expected_meta: dict) -> NoiseResult:
     return res
 
 
-def _protocol(meta: dict | None, estimator: str) -> dict:
+def stored_protocol(meta: dict | None, estimator: str) -> dict:
+    """The protocol as written to the file: the caller's meta plus noise_definition and estimator."""
     meta = dict(meta or {})
     if meta.get("noise_definition", NOISE_DEFINITION) != NOISE_DEFINITION:
         raise ValueError(f"noise_definition must be {NOISE_DEFINITION!r}")
@@ -210,7 +211,7 @@ def measure(run_eval: Callable[[int], float | dict[str, float]], repeats: int = 
     if len(seeds) != repeats:
         raise ValueError("need one seed per repeat")
     _check_seeds(seeds)
-    return _measure(run_eval, seeds, out_path, _protocol(meta, REPEATS_SD), overwrite, eval_sd, REPEATS_SD)
+    return _measure(run_eval, seeds, out_path, stored_protocol(meta, REPEATS_SD), overwrite, eval_sd, REPEATS_SD)
 
 
 def measure_from_single_seed_runs(run_eval_one_seed: Callable[[int], float | dict[str, float]],
@@ -228,5 +229,5 @@ def measure_from_single_seed_runs(run_eval_one_seed: Callable[[int], float | dic
     if clash := sorted(set(seeds) & set(range(seeds_per_evaluation))):
         raise ValueError(f"seeds {clash} are the loop's evaluation seeds: noise seeds must be disjoint")
     _check_seeds(seeds)
-    return _measure(run_eval_one_seed, seeds, out_path, _protocol(meta, SINGLE_SEED), overwrite,
+    return _measure(run_eval_one_seed, seeds, out_path, stored_protocol(meta, SINGLE_SEED), overwrite,
                     lambda v: se_from_seed_means(v, seeds_per_evaluation), SINGLE_SEED)
