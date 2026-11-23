@@ -1,4 +1,6 @@
 import json
+import re
+import sys
 import importlib.util
 import shutil
 import subprocess
@@ -348,3 +350,89 @@ def test_B4_snapshot_restamps_2020_lesson_so_it_is_visible(tmp_path, seed_dir):
     rec = json.loads((p / "evolution" / "lessons.jsonl").read_text())
     ts = datetime.fromisoformat(rec["timestamp"])
     assert rec["text"] == "x" and datetime.now(timezone.utc) - ts < timedelta(minutes=5)  # inside ARC's 90 days
+
+
+# ---------------- final review I6: the ARC image carries only what the container runs ----------------
+
+def _dockerignore_rules():
+    out = []
+    for ln in (ROOT / ".dockerignore").read_text().splitlines():
+        ln = ln.strip()
+        if ln and not ln.startswith("#"):
+            neg = ln.startswith("!")
+            pat = ln[1:] if neg else ln
+            rx = "".join(".*" if t == "**" else "[^/]*" if t == "*" else "[^/]" if t == "?" else re.escape(t)
+                         for t in re.findall(r"\*\*|\*|\?|[^*?]+", pat.strip("/")))
+            out.append((neg, re.compile(rx + r"\Z")))
+    return out
+
+
+def _in_context(rel: str, rules) -> bool:
+    """Docker's .dockerignore semantics (pure Python): a rule matches a path or any of its parent directories, the
+    last matching rule wins, `!` re-includes. Cannot prove what a real `docker build` sends; it checks the rules."""
+    parts = rel.split("/")
+    prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    keep = True
+    for neg, rx in rules:
+        if any(rx.match(p) for p in prefixes):
+            keep = neg
+    return keep
+
+
+def _copy_sources():
+    out = []
+    for ln in (ROOT / "docker/arc.Dockerfile").read_text().splitlines():
+        if ln.strip().upper().startswith("COPY "):
+            out += ln.split()[1:-1]
+    return out
+
+
+def _image_files():
+    """Repo files a build would put in the image: under a COPY source and kept by .dockerignore."""
+    files = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True).stdout.split()
+    rules, srcs = _dockerignore_rules(), _copy_sources()
+    return {f for f in files if _in_context(f, rules) and any(f == s or f.startswith(s.rstrip("/") + "/")
+                                                              for s in srcs)}
+
+
+FORBIDDEN_IN_IMAGE = ["navigator/guards/known_later.json", "navigator/guards/quiz.json",
+                      "navigator/guards/search_control.json", "navigator/topics/split.json",
+                      "navigator/topics/key_papers.json", "navigator/topics/topics.json",
+                      "navigator/scoring/judge_prompt.txt", "navigator/scoring/judge.py",
+                      "navigator/labeling/cli.py", "navigator/loop/gate.py", "navigator/devbaseline/lessons.py",
+                      "navigator/integrity/rate.py", "navigator/experiment.py", "tests/test_guards.py",
+                      "docs/runbook.md", "scripts/build_guard_data.py"]
+NEEDED_IN_IMAGE = ["navigator/__init__.py", "navigator/types.py", "navigator/llm.py", "navigator/config/__init__.py",
+                   "navigator/config/loader.py", "navigator/loop/__init__.py", "navigator/loop/trace.py",
+                   "navigator/search/__init__.py", "navigator/search/cache.py", "navigator/search/sources.py",
+                   "navigator/search/timesplit.py", "navigator/systems/__init__.py", "navigator/systems/arc_entry.py",
+                   "docker/search_proxy.py", "pyproject.toml"]
+
+
+def test_I6_image_has_no_post_T_guard_data_split_or_judge():
+    files = _image_files()
+    rules = _dockerignore_rules()
+    for f in FORBIDDEN_IN_IMAGE:
+        assert f not in files, f"{f} would be in the ARC image"
+        assert not _in_context(f, rules), f"{f} is in the docker build context (.dockerignore)"
+    assert not any(f.startswith(("navigator/guards/", "navigator/topics/", "navigator/scoring/", "navigator/labeling/",
+                                 "navigator/devbaseline/", "navigator/integrity/", "tests/", "docs/", "scripts/"))
+                   for f in files)
+    assert "COPY navigator /app/navigator" not in (ROOT / "docker/arc.Dockerfile").read_text()
+
+
+def test_I6_image_has_every_module_the_container_imports():
+    files = _image_files()
+    assert all(f in files for f in NEEDED_IN_IMAGE), sorted(set(NEEDED_IN_IMAGE) - files)
+    # the container's imports: arc_entry (python -m navigator.systems.arc_entry) and search_proxy's PastSearch
+    code = ("import sys; import navigator.systems.arc_entry, navigator.search.timesplit, navigator.search.cache, "
+            "navigator.search.sources; print(' '.join(sorted(m for m in sys.modules if m.startswith('navigator'))))")
+    mods = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT).stdout.split()
+    for m in mods:
+        path = m.replace(".", "/")
+        assert f"{path}.py" in files or f"{path}/__init__.py" in files, f"{m} is imported in the container but missing"
+
+
+def test_I6_dockerignore_matcher_semantics():
+    rules = [(False, re.compile(r"a/[^/]*\Z")), (True, re.compile(r"a/b\Z"))]
+    assert not _in_context("a/c/x.py", rules) and _in_context("a/b/x.py", rules) and _in_context("z.py", rules)

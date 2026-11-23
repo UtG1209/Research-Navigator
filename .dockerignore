@@ -8,3 +8,27 @@ cache/
 navigator/lessons/dev_seed/
 vendor/AutoResearchClaw/docs/
 vendor/AutoResearchClaw/.git
+tests/
+docs/
+scripts/
+**/__pycache__
+# navigator/: a whitelist of what the container imports (final review I6); everything else (guards with post-T
+# data, topics with the split and key papers, scoring with the judge prompt, labeling, loop, devbaseline,
+# integrity, lessons, experiment and report) stays out of the build context
+navigator/*
+!navigator/__init__.py
+!navigator/types.py
+!navigator/llm.py
+!navigator/config/
+navigator/config/*
+!navigator/config/__init__.py
+!navigator/config/loader.py
+!navigator/loop/
+navigator/loop/*
+!navigator/loop/__init__.py
+!navigator/loop/trace.py
+!navigator/search/
+!navigator/systems/
+navigator/systems/*
+!navigator/systems/__init__.py
+!navigator/systems/arc_entry.py
