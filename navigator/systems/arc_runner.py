@@ -124,7 +124,9 @@ def _check_snapshot_age(system: str, run_dir: Path, ck: dict) -> None:
     if age > MAX_SNAPSHOT_AGE_DAYS:
         raise SnapshotTooOld(f"{run_dir}: its snapshot was created {age} days ago (> {MAX_SNAPSHOT_AGE_DAYS}); ARC "
                              "drops lessons older than about 90 days, so resuming would run without the dev lessons. "
-                             "Do not resume it: record this in decisions.md and start the unit in a new run dir.")
+                             "Do not resume it: record this in decisions.md. Outside the test experiment, start the unit in a new "
+                             "run dir; inside it that is a forbidden re-roll: record a protocol deviation (runbook "
+                             "section 11).")
 
 
 def docker_launch(cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s, run_label) -> ExitInfo:

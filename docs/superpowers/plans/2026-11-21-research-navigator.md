@@ -6,7 +6,7 @@
 
 **Architecture:** AutoResearchClaw (ARC) is a pinned submodule used as the pipeline, run in an isolated container; our package `navigator/` wraps it with a date-filtered cached search layer, tracing, scoring, guards, evals and an improver loop. Agent LLM runs on Groq (open-source, OpenAI-compatible API); judge runs on Claude (different provider).
 
-**Tech Stack:** Python 3.11+, uv, pytest, httpx, pydantic, sqlite3, `openai` SDK (Groq base_url), `anthropic` SDK, `sentence-transformers` (SPECTER v1 allenai-specter; originally SPECTER2, which needs the `adapters` package, see D34), scipy/numpy, Docker, ARC (`vendor/AutoResearchClaw`).
+**Tech Stack:** Python 3.12+ (shutil.rmtree onexc, D45), uv, pytest, httpx, pydantic, sqlite3, `groq` SDK, `anthropic` SDK, `sentence-transformers` (SPECTER v1 allenai-specter; originally SPECTER2, which needs the `adapters` package, see D34), scipy/numpy, Docker, ARC (`vendor/AutoResearchClaw`).
 
 **Spec:** `docs/superpowers/specs/2026-11-21-research-navigator-design.md` (includes rev 2)
 

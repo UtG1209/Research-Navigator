@@ -1,5 +1,7 @@
 # Cost estimate and model verification
 
+> WARNING (2026-11-22): at the free-tier limits in base.yaml (200K agent tokens per day) the dev baseline alone needs about 104 days, and one ARC run (about 330K tokens) exceeds a day's cap. Whether to pay for a higher tier or scale the study down is an OPEN team decision: decisions.md D82. Do not start a live dev-topic step before it is made.
+
 Looked up 2026-11-21 from official docs. Token counts per run are my assumptions (no ARC run has been executed); prices and limits are from the sources below.
 
 ## Verified facts

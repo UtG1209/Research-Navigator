@@ -33,10 +33,12 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 
 ## D8. Matcher is SPECTER2; no web UI; CLI and files only
 - Date: 2026-11-21. Decided by: assistant call.
+- Amended by D34: the matcher is SPECTER v1 (allenai-specter); SPECTER2 needs the `adapters` package.
 
 ## D9. Noise rule: gain must exceed 2 times the standard error of the dev mean (at least 3 uncached repeats)
 - Date: 2026-11-21. Decided by: assistant call after cold review. Supersedes the first draft "max absolute per-topic difference of two repeats".
 - Why: the first rule mixed units (per-topic max vs mean gain), came from n=2, and a cached repeat would measure zero noise.
+- Amended by D44 and D64: the noise is the sd of ONE full gate-protocol evaluation (sd_eval_v2), not the SE of the dev mean; the margin is k x sd_eval (k >= 2). D73 adds the false-keep rates with an estimated sd.
 
 ## D10. 3 seeds per topic; H1 is the only confirmatory test
 - Date: 2026-11-21. Decided by: assistant call after cold review.
@@ -59,10 +61,13 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - Why: a model with an older cutoff that only reads pre-T papers is weaker, not contaminated. It lowers all hit rates, which the null baselines calibrate. A pre-T control was added to the quiz guard.
 
 ## Open
-- USD budget caps (per run, per round, total).
-- Semantic Scholar API key.
-- Shaurya's progress on search layer and runner.
-- Final T, after the dry run.
+Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in code and passed per invocation (D53); the Semantic Scholar key is optional (runbook step 3); "Shaurya's progress on search layer and runner" is historical (Tasks 1-21 are built).
+- D82 (I3): pay for a higher Groq tier or scale the study down. Team decision, before any live dev step.
+- D83 (I4): what happens on a zero lessons yield. Team decision, before build-lessons runs live.
+- Final T, confirmed after the dry run.
+- Manual steps: hand labeling and the freeze; the key-paper review (ML04, ML06, ML21 off-topic, Task 13); the guard-data spot-check (Task 11); the review of the split and the area wording (D40-D42); the cross-split near-duplicates (Task 12b).
+- Not built: Task 18b (the phase-2 runner on test topics, the H2 report section); a dev-split null baseline.
+- Verify on the first dry run: the judge's pair-mode token limit (Task 9), ARC's stage-5 quality_threshold scale (Task 15), stage replay (D79), and the thin search-control margin (9/10 against 8).
 
 ## D15. Pin ARC at be4ba47; run ARC in-process and monkeypatch search instead of patching ARC
 - Date: 2026-11-21. Decided by: implementer call (Task 1).
@@ -276,7 +281,7 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - Date: 2026-11-22. Decided by: controller rulings.
 - dev_mean_se = sample sd (ddof=1) / sqrt(n) over >= 3 full unchanged dev evaluations; fewer raises InsufficientRepeats, NaN/inf raises ValueError. gate_margin(k=2) = k * se.
 - se_from_seed_means(per_seed_dev_means, seeds_per_evaluation) = sd / sqrt(seeds_per_evaluation). Valid because per-seed dev means are independent repeats of a one-seed evaluation and the gate's evaluation is their average. NOT valid if the gate averages a different number of seeds than the protocol used here, or if the seeds are not independent.
-- measure() writes runs/noise.json atomically with the caller's meta recorded as `protocol`; identical meta resumes (returns the stored result), different meta raises NoiseProtocolMismatch unless overwrite=True; no partial measurements. load_noise(path, expected_meta) lets the gate refuse a file from another protocol. Zero variance logs a warning (suspect caching). Noise runs must go through the shim with use_cache=False (D29); the module only calls run_eval, so this is not enforced here, only tested with a fake transport.
+- measure() writes its out_path atomically (the live noise file is runs/loop/noise.json, written by the noise driver, D67) with the caller's meta recorded as `protocol`; identical meta resumes (returns the stored result), different meta raises NoiseProtocolMismatch unless overwrite=True; no partial measurements. load_noise(path, expected_meta) lets the gate refuse a file from another protocol. Zero variance logs a warning (suspect caching). Noise runs must go through the shim with use_cache=False (D29); the module only calls run_eval, so this is not enforced here, only tested with a fake transport.
 - Amended 2026-11-22 by D64 (Task 20): the gate's noise is NOT dev_mean_se. measure() now stores eval_sd = sample sd (ddof=1) of the repeat dev means (the sd of ONE full gate-protocol evaluation), because the gate compares two single evaluations. dev_mean_se is kept (SE of an average of repeats) and documented as unused by the gate. se_from_seed_means is unchanged and is the second estimator (measure_from_single_seed_runs).
 - Amended 2026-11-22 by D73 (Task 21 A3): with an ESTIMATED sd the per-attempt false-keep rate is about 15% at n=3 and 12% at n=5 (reviewer simulation); attempts sharing a `before` are correlated (about 24% chance of at least one false keep in 5 null attempts, versus 34% if independent).
 
@@ -590,3 +595,48 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - M14 (amends D75 C3): the agent-cutoff rule applies to pre-T quiz items only. Search-control papers need only a date before T.
 - M11: the two broad pytest.raises(Exception) now name TypeError (decide on a dict) and PydanticSerializationError (Tracer.record). test_measure_bypasses_llm_cache now sends identical requests through a real LLMShim whose LLM has a disk cache and counts transport calls; it fails if the shim's use_cache=False is changed to True (checked by hand).
 - Not done: the final review's M10 (the static split test does not catch iterating a pydantic Split, model_dump() or dict(split)); the coordinator's list used M10 for the weak-test items. Low risk (only our own code could do it), recorded here.
+
+## D82. OPEN: DECISION NEEDED BY TEAM. The study does not fit the free tier (final review I3)
+- Date: 2026-11-22. Recorded by: assistant (not decided). Status: OPEN.
+- Finding, in numbers:
+  - base.yaml gives the agent (openai/gpt-oss-120b on Groq) the free/developer limits: 200K tokens per day and 8K tokens per minute.
+  - One ARC run (stages 1-8) is estimated at about 330K tokens (devbaseline/cli.py ARC_TOKENS: 250K in plus 80K out, from docs/cost-estimate.md). That is more than a whole day's cap.
+  - The dev baseline at planned scale (60 ARC runs plus 30 S runs) needs about 21M agent tokens, about 104 days of the free tier.
+  - The realistic full study (about 206M agent tokens, docs/cost-estimate.md) would take more than 1,000 days.
+  - docs/cost-estimate.md already concluded that a paid tier is most likely required; D21 chose free tiers. The two are inconsistent.
+- Option 1, pay for a higher Groq tier (or another host for the same model):
+  - Estimated cost (docs/cost-estimate.md): about $53 of agent tokens plus $12 of judge tokens realistic, $99 plus $27 upper bound. That gives a spend cap of about $100 (realistic) to $170 (upper) with contingency.
+  - Wall clock: days instead of months.
+  - The exact tier and limits needed are unverified (they are on the logged-in console).
+- Option 2, scale the study down (fewer topics, seeds or rounds):
+  - Cheaper and possibly free.
+  - It changes what can be detected: H1 rests on 10 test topics already, fewer seeds raise the noise and the false-keep rate (D73), and fewer rounds give the loop fewer chances.
+  - Any cut is a design change (D21) and must be pre-registered before the dev baseline.
+- Option 3, keep the plan on the free tier and accept months of wall clock:
+  - No spend.
+  - B/C snapshots older than 60 days are refused on resume (SnapshotTooOld, D74 B4), and ARC drops lessons after about 90 days.
+  - The tree must stay frozen (no commits) for the whole one-shot experiment (D78, runbook section 11).
+  - The model or provider may change or be deprecated in between (gpt-oss-120b replaced llama-3.3-70b this way).
+- Until decided, no live dev-topic step (build-lessons, run-baseline, noise, loop) should start.
+
+## D83. OPEN: DECISION NEEDED BEFORE build-lessons RUNS LIVE. A zero lessons yield (final review I4)
+- Date: 2026-11-22. Recorded by: assistant (not decided). Status: OPEN. No code exists for any option.
+- What happens now:
+  - If ARC writes no lessons for stages 1-8 (they come only from failed or blocked stages and research decisions), build-lessons raises NoLessonsHarvested and writes nothing.
+  - B and C then refuse to run, because the experiment, the loop, the noise driver and run_phase1 all require a frozen store, and C builds on B. The study stops.
+  - D61's option "keep B and report it as identical to A" has no code path.
+- Option 1, stop and redesign B (for example, another pre-registered lessons source). Cost: design time and a new review. Nothing already spent is lost except the harvest.
+- Option 2, run C on an empty store with B dropped and flagged in the report:
+  - H3's C-vs-B comparison is replaced by C-vs-A only, and the report must say so.
+  - Cost: new code (an explicit flag through run_phase1, the loop, the noise driver and the experiment), its tests and a protocol change, all before any live run.
+- Option 3, harvest from more seeds or topics:
+  - Cost: more A_harvest runs; at about 330K tokens each this interacts with D82.
+  - The yield may still be zero for stages 1-8.
+- Option 4, run a few full pipelines (stages 1-23) to harvest. Cost: the most tokens per run, and phase-2 code paths that are not built (Task 18b).
+
+## D84. Documentation pass from the final review (M1, M4, M6, M7, M12)
+- Date: 2026-11-22. Decided by: controller ruling on the final review; details marked are assistant calls.
+- Runbook section 10: the clean-tree list includes vendor/, docker/ and .dockerignore; build the ARC image before the experiment and do not rebuild it until DONE.json (D78).
+- Runbook section 11: commit nothing at all (not even runs/) between the first start and DONE.json (M1). The command passes --per-round-cap 60 and --per-run-cap 1 explicitly, because one invocation is one round and base.yaml's per_round_usd of 30 would stop it at $30 (M12). SnapshotTooOld inside the experiment is a protocol deviation to record in decisions.md and the report, never a re-roll (M7; the error message now says so too).
+- Runbook step 4: chmod u+w navigator/lessons/dev_seed before a git operation that rewrites it. A team procedure for LessonLeak after a paid harvest: human review, an exclusion list recorded in decisions.md, and a reviewed rebuild (no exclusion code exists yet; assistant call: not built, to keep the store's write-once rule until the team decides) (M6).
+- M4: plan header (Python 3.12+, groq SDK), D8 and D9 amendment pointers, D44's noise path, and a refreshed Open list. CLAUDE.md is stale (it says 18 tasks, gives llama-3.3-70b-versatile as the agent default where base.yaml has openai/gpt-oss-120b, and names runs/overfit.jsonl, which the loop never writes, D48). It was NOT edited: changing CLAUDE.md needs the user's own approval. The proposed text is in final-fix-report.md.
