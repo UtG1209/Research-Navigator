@@ -565,3 +565,9 @@ Format: ID, date, decision, why, alternatives considered, decided by. "Assistant
 - frozen.json evidence records matcher_py_sha256 (the shortlist logic). It is recorded, not enforced at scoring time (assistant call: enforcing it would be a contract change for the scoring gate).
 - freeze.write_records serialises with allow_nan=False before touching any file: a NaN or inf in frozen.json or threshold.json raises ValueError and nothing is written.
 - M9: pair-scores catches BudgetExceeded, writes nothing and exits 3 with the resume instruction (rerun with a higher --cap; finished calls come from the LLM cache).
+
+## D78. Experiment protocol covers vendor/, docker/ and the ARC image; lessons hash from the verified store (final review I2, M2, M3; amends Task 17a)
+- Date: 2026-11-22. Decided by: controller ruling on the final review; details marked are assistant calls.
+- I2: experiment.GIT_PATHS adds vendor, docker and .dockerignore, so an uncommitted edit to ARC (git status reports modified submodule content), the Dockerfile or the build ignore list refuses the start and, through _reverify, DONE.json. The report has no separate path list (it checks named files), so nothing changed there. RealExperimentDeps.protocol() records arc_image_id = container.arc_image_id() (`docker image inspect --format {{.Id}} navigator-arc:latest`), injectable (image_id=...) and failing closed (ImageUnavailable) when docker or the image is missing. Assistant call: it sits in deps.protocol(), so the dev baseline and lessons build record it too.
+- M2: lessons_sha256 hashes MANIFEST.json plus snapshot.store_files() (verified), not a glob of *.jsonl; a stray file no longer changes it and a corrupt store raises before any spend.
+- M3: the A-must-run message no longer says the pools use A's papers (D57: pools are system-independent).

@@ -53,6 +53,24 @@ def arc_env(proxy_url: str, env: dict[str, str]) -> dict[str, str]:
             "HOME": "/work/home", **env}
 
 
+class ImageUnavailable(RuntimeError):
+    """The ARC image id cannot be read (docker missing, image not built): the protocol cannot name the image."""
+
+
+def arc_image_id(docker=None) -> str:
+    """The local id (sha256) of the ARC image, so a rebuilt image changes the experiment protocol (final review
+    I2). Fails closed: no docker or no image raises ImageUnavailable."""
+    try:
+        r = (docker or _docker)("image", "inspect", "--format", "{{.Id}}", IMAGE)
+    except OSError as e:
+        raise ImageUnavailable(f"docker could not run ({e}): the ARC image id is unknown") from None
+    iid = (r.stdout or "").strip()
+    if r.returncode or not iid.startswith("sha256:"):
+        raise ImageUnavailable(f"docker image inspect {IMAGE} failed: {(r.stderr or '').strip()[:300]} (build it "
+                               "first: docs/runbook.md step 2)")
+    return iid
+
+
 def build_image() -> None:
     r = _docker("build", "-f", str(ROOT / "docker/arc.Dockerfile"), "-t", IMAGE, str(ROOT))
     if r.returncode:

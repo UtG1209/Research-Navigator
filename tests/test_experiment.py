@@ -580,7 +580,7 @@ def real(env):
     judge = LLM(CFG.judge, tracker=tr, transport=JudgeTransport())
     fr = FakeRunners()
     deps = RealExperimentDeps(CFG, env, agent=agent, judge_llm=judge, past_search=object(), future_pool=FakePool(),
-                              run_phase1=fr.run_phase1, run_S=fr.run_S)
+                              run_phase1=fr.run_phase1, run_S=fr.run_S, image_id=lambda: "sha256:fake-image")
     return deps, fr, ex.load_frozen_state(env)
 
 
@@ -801,7 +801,10 @@ def test_real_protocol_hashes_the_inputs(real):
     for k in ("base_yaml_scientific_sha256", "a_yaml_sha256", "b_yaml_sha256", "judge_prompt_sha256",
               "judge_py_sha256", "s_prompt_sha256", "arc_base_prompts_sha256", "lessons_sha256"):
         assert len(p1[k]) == 64, k
-    (_snapshot.DEV_SEED / "more.jsonl").write_text("{}\n")
+    assert p1["arc_image_id"] == "sha256:fake-image"
+    (_snapshot.DEV_SEED / "more.jsonl").write_text("{}\n")  # a stray file is not part of the store (B2, final M2)
+    assert deps.protocol()["lessons_sha256"] == p1["lessons_sha256"]
+    write_store(_snapshot.DEV_SEED, json.dumps({"lesson": "another"}) + "\n")  # another frozen store
     assert deps.protocol()["lessons_sha256"] != p1["lessons_sha256"]
 
 
@@ -1154,3 +1157,57 @@ def test_B6_git_helpers_ignore_git_dir_and_work_tree(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_WORK_TREE", str(b))
     assert ex.checked_git_head(a) == ha != hb
     assert report._git(a, "rev-parse", "HEAD") == (0, ha)
+
+
+# ---------------- final review I2, M2, M3 ----------------
+
+def _git_repo(tmp_path):
+    import subprocess
+    r = tmp_path / "repo"
+    (r / "vendor/AutoResearchClaw").mkdir(parents=True)
+    (r / "vendor/AutoResearchClaw/runner.py").write_text("x = 1\n")
+    (r / "docker").mkdir()
+    (r / "docker/arc.Dockerfile").write_text("FROM python\n")
+    (r / ".dockerignore").write_text(".env\n")
+    for a in (["init", "-q"], ["add", "-A"], ["-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(r), *a], check=True, capture_output=True)
+    return r
+
+
+@pytest.mark.parametrize("path", ["vendor/AutoResearchClaw/runner.py", "docker/arc.Dockerfile", ".dockerignore"])
+def test_I2_dirty_vendor_docker_or_dockerignore_refused(path, tmp_path):
+    r = _git_repo(tmp_path)
+    head = ex.checked_git_head(r)
+    (r / path).write_text((r / path).read_text() + "# edited during the experiment\n")
+    with pytest.raises(ex.DirtyTree, match=path.split("/")[0]):
+        ex.checked_git_head(r)
+    assert head
+
+
+def test_I2_arc_image_id_fails_closed_and_is_in_protocol():
+    from types import SimpleNamespace
+    from navigator.isolation.container import ImageUnavailable, arc_image_id
+    ok = lambda *a: SimpleNamespace(returncode=0, stdout="sha256:abc\n", stderr="")  # noqa: E731
+    assert arc_image_id(ok) == "sha256:abc"
+    for bad in (lambda *a: SimpleNamespace(returncode=1, stdout="", stderr="No such image"),
+                lambda *a: SimpleNamespace(returncode=0, stdout="", stderr="")):
+        with pytest.raises(ImageUnavailable):
+            arc_image_id(bad)
+
+    def no_docker(*a):
+        raise FileNotFoundError("docker")
+    with pytest.raises(ImageUnavailable):
+        arc_image_id(no_docker)
+
+
+def test_I2_rebuilt_image_changes_protocol(real):
+    deps, _, _ = real
+    p1 = deps.protocol()
+    deps._image_id = lambda: "sha256:rebuilt"
+    assert deps.protocol()["arc_image_id"] != p1["arc_image_id"]
+
+
+def test_M3_order_message_does_not_claim_pools_use_A():
+    with pytest.raises(ValueError) as e:
+        ex._order(("B", "C"), CFG.seeds, CFG)
+    assert "system-independent" in str(e.value) and "pools use A" not in str(e.value)

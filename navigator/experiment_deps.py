@@ -64,7 +64,7 @@ class RealExperimentDeps:
     run_phase1 / run_S are injectable for tests (default: the real runner and S)."""
 
     def __init__(self, cfg: Config, runs_dir: Path, *, agent, judge_llm: LLM, past_search, future_pool,
-                 embedder=None, run_phase1=None, run_S=None):
+                 embedder=None, run_phase1=None, run_S=None, image_id=None):
         self.cfg, self.runs_dir, self.out = cfg, Path(runs_dir), Path(runs_dir) / "test_eval"
         self.agent, self.judge_llm, self.past, self.future, self.embedder = (agent, judge_llm, past_search,
                                                                              future_pool, embedder)
@@ -74,6 +74,9 @@ class RealExperimentDeps:
         if run_S is None:
             from navigator.systems.single_prompt import run_S
         self._run_phase1, self._run_S = run_phase1, run_S
+        if image_id is None:
+            from navigator.isolation.container import arc_image_id as image_id
+        self._image_id = image_id  # injectable for tests; the real one fails closed without docker
 
     @classmethod
     def build(cls, cfg: Config, runs_dir: Path) -> "RealExperimentDeps":
@@ -99,15 +102,17 @@ class RealExperimentDeps:
         from navigator.scoring.judge import PROMPT_PATH
         from navigator.systems.arc_runner import BASE_PROMPTS
         from navigator.systems.factory import ROOT
-        lessons = hashlib.sha256()
-        for f in sorted(snapshot.DEV_SEED.glob("*.jsonl")):
+        lessons = hashlib.sha256()  # MANIFEST.json plus the verified store files only (store_files; final M2)
+        man = snapshot.DEV_SEED / snapshot.MANIFEST
+        for f in ([man] if man.exists() else []) + snapshot.store_files():
             lessons.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
         return {"base_yaml_scientific_sha256": scientific_config_hash((ROOT / "navigator/config/base.yaml").read_text()),
                 "a_yaml_sha256": _sha(ROOT / "navigator/config/A.yaml"),
                 "b_yaml_sha256": _sha(ROOT / "navigator/config/B.yaml"),
                 "judge_prompt_sha256": _sha(PROMPT_PATH), "judge_py_sha256": _sha(JUDGE_PY),
                 "s_prompt_sha256": _sha(ROOT / "navigator/systems/prompts/single_prompt.txt"),
-                "arc_base_prompts_sha256": _sha(BASE_PROMPTS), "lessons_sha256": lessons.hexdigest()}
+                "arc_base_prompts_sha256": _sha(BASE_PROMPTS), "lessons_sha256": lessons.hexdigest(),
+                "arc_image_id": self._image_id()}  # a rebuilt ARC image is another protocol (final I2)
 
     def judge_frozen(self) -> None:
         from navigator.scoring.freeze import assert_frozen_matches, load_frozen

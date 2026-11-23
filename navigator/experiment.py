@@ -25,8 +25,8 @@ Outside test_eval, the append-only attempts log REPO_ATTEMPTS_LOG (runs/experime
 root, whatever --runs-dir is) records every start, unit start and finish, budget stop and completion. A completed
 run for the same frozen state refuses any new start, even from another runs dir or after test_eval was deleted;
 a unit that finished before but whose file is gone raises UnitFileMissing (no re-roll). The code version is part of
-the protocol: a clean git tree for navigator/, scripts/, tests/ and the project files, its HEAD, and the sha256 of
-the scoring and runner source files.
+the protocol: a clean git tree for navigator/, scripts/, tests/, vendor/ (ARC), docker/ and the project files, its
+HEAD, the ARC image id, and the sha256 of the scoring and runner source files.
 """
 import hashlib
 import json
@@ -77,7 +77,8 @@ class UnitFileMissing(RuntimeError):
 
 REPO_ATTEMPTS_LOG = ROOT / "runs" / "experiment_attempts.jsonl"
 ATTEMPTS_LOG = REPO_ATTEMPTS_LOG  # tests point this elsewhere
-GIT_PATHS = ("navigator", "scripts", "tests", "pyproject.toml", "uv.lock")
+# vendor (ARC, a submodule: git status reports its modified content), docker and .dockerignore build the ARC image
+GIT_PATHS = ("navigator", "scripts", "tests", "pyproject.toml", "uv.lock", "vendor", "docker", ".dockerignore")
 SOURCE_FILES = ("scoring/metrics.py", "scoring/future_pool.py", "scoring/null_baselines.py", "scoring/judge.py",
                 "scoring/matcher.py", "systems/arc_runner.py", "systems/single_prompt.py", "experiment.py",
                 "experiment_deps.py", "search/timesplit.py")  # timesplit holds key_terms
@@ -189,7 +190,7 @@ def _order(systems, seeds: int, cfg) -> list[str]:
     if not systems or len(set(systems)) != len(systems) or not set(systems) <= set(SYSTEMS):
         raise ValueError(f"systems must be distinct members of {SYSTEMS}, got {systems!r}")
     if "A" not in systems:
-        raise ValueError("A must run: S reads A's retrieved papers and the future pools use A's pre-T papers")
+        raise ValueError("A must run: S reads A's retrieved papers (the future pools are system-independent, D57)")
     if type(seeds) is not int or seeds != cfg.seeds:
         raise ValueError(f"seeds must equal cfg.seeds ({cfg.seeds}): the same seeds for every system, got {seeds!r}")
     return [s for s in SYSTEMS if s in systems]
