@@ -20,7 +20,7 @@ Definitions (decisions.md D35):
   Dev-time tests pass require_frozen=False, which then needs an explicit threshold (mode defaults to array).
 """
 from navigator.scoring import freeze
-from navigator.scoring.judge import PROMPT_PATH, empty_gap_result, has_content, judge_checked
+from navigator.scoring.judge import PROMPT_PATH, _judge_checked, empty_gap_result, has_content
 from navigator.scoring.matcher import top_k_similar
 from navigator.search.sources import ForbiddenInAgent, in_agent
 from navigator.types import Gap, Paper, Scores
@@ -28,6 +28,21 @@ from navigator.types import Gap, Paper, Scores
 K = 20
 MIN_POOL = 20
 PAST_LIMIT = 100
+
+
+class JudgeIsAgentProvider(ValueError):
+    """The judge LLM is from the agent's provider: the judge must stay a different provider (CLAUDE.md)."""
+
+
+def _check_provider(llm, agent_provider: str | None) -> None:
+    if agent_provider is None:
+        from navigator.config.loader import load_config
+        from navigator.systems.factory import ROOT
+        agent_provider = load_config(ROOT / "navigator/config/base.yaml").agent.provider
+    got = getattr(getattr(llm, "spec", None), "provider", None)
+    if got is not None and str(got).casefold() == str(agent_provider).casefold():
+        raise JudgeIsAgentProvider(f"the judge LLM's provider {got!r} is the agent's provider: refusing to score "
+                                   "(the judge must be a different provider from the agent)")
 
 
 def _guard(name: str) -> None:
@@ -39,7 +54,7 @@ def _best(gap, pool, llm, embedder, mode="array"):
     # has_content once per gap; an empty gap skips the matcher and the judge (ok=False, no call)
     if not has_content(gap.text):
         return empty_gap_result(gap, mode)
-    return judge_checked(gap, top_k_similar(gap, pool, K, embedder=embedder), llm, mode)
+    return _judge_checked(gap, top_k_similar(gap, pool, K, embedder=embedder), llm, mode)
 
 
 def _gate(llm, mode, threshold, require_frozen: bool) -> tuple[str, int]:
@@ -81,8 +96,12 @@ def _penalized(results, expected_gaps: int) -> float | None:
 
 def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Paper]], llm, threshold: int | None = None,
                  *, embedder=None, mode: str | None = None, expected_gaps: int = 10,
-                 require_frozen: bool = True) -> dict[str, Scores]:
+                 require_frozen: bool = True, agent_provider: str | None = None) -> dict[str, Scores]:
+    """agent_provider defaults to base.yaml's agent provider; a judge llm of the same provider is refused
+    (JudgeIsAgentProvider), on top of the config loader's check. n_no_candidates counts ok gaps whose shortlist was
+    empty (best None): they are in neither n_failed nor mean_match."""
     _guard("score_system")
+    _check_provider(llm, agent_provider)
     mode, threshold = _gate(llm, mode, threshold, require_frozen)
     out = {}
     for topic, gaps in gaps_by_topic.items():
@@ -97,7 +116,8 @@ def score_system(gaps_by_topic: dict[str, list[Gap]], pools: dict[str, list[Pape
                             mean_match=sum(bests) / len(bests) if bests else None,
                             hit_rate=_rate([b >= threshold for b in bests]),
                             failure_share=_rate([not r.ok for r in results]),
-                            mean_match_penalized=_penalized(results, expected_gaps))
+                            mean_match_penalized=_penalized(results, expected_gaps),
+                            n_no_candidates=sum(r.ok and r.best is None for r in results))
     return out
 
 

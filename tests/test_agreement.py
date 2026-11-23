@@ -671,3 +671,44 @@ def test_pairs_key_records_prompt_sha(tmp_path, monkeypatch):
                                      for x in (f"--{k.replace('_', '-')}", str(tmp_path / f"{k}.json"))],
                      "--out-dir", str(tmp_path / "b"), "--n", "5"]) == 0
     assert json.loads((tmp_path / "b" / "pairs_key.json").read_text())["prompt_sha256"] is None
+
+
+# ---------------- Task 21 Group C ----------------
+
+@pytest.mark.parametrize("rec", [
+    {"pair_id": "x", "gap_text": {"system": "A"}, "paper_title": "t", "paper_abstract": "a"},
+    {"pair_id": "x", "gap_text": "g", "paper_title": "t", "paper_abstract": [{"meta": {"topic": "ML01"}}]},
+    {"pair_id": "x", "gap_text": "g", "paper_title": {"judge_score": 9}, "paper_abstract": "a"},
+])
+def test_C2_blind_file_refuses_forbidden_keys_at_any_level(rec, tmp_path):
+    from navigator.labeling.make_pairs import read_blind
+    p = tmp_path / "pairs_blind.json"
+    p.write_text(json.dumps([rec]))
+    with pytest.raises(ValueError, match="forbidden keys"):
+        read_blind(p)
+    with pytest.raises(ValueError, match="forbidden keys"):  # the CLI path: a clear error, never AttributeError
+        cli.label_session(p, "alice", input_fn=lambda _: "q", print_fn=lambda *_: None)
+    p.write_text(json.dumps(["not a record"]))
+    with pytest.raises(ValueError, match="not an object"):
+        read_blind(p)
+
+
+def test_C2_labeler_names_casefolded_and_stripped():
+    base = [1, 5, 9, 2]
+    with pytest.raises(ValueError, match="labeler"):
+        validate_judge(L(base, "Shaurya"), L([2, 5, 9, 1], " shaurya "), {f"p{i}": 5 for i in range(4)})
+
+
+@pytest.mark.parametrize("cap", ["inf", "nan", "0", "-1"])
+def test_C2_pair_scores_refuses_non_finite_cap(cap, tmp_path, capsys):
+    rc = cli.main(["pair-scores", "--blind", "b", "--key", "k", "--out", str(tmp_path / "o.json"), "--cap", cap])
+    assert rc == 2 and "finite positive" in capsys.readouterr().err
+
+
+def test_C2_config_loaded_only_when_needed(tmp_path, monkeypatch):
+    import navigator.config.loader as loader
+    monkeypatch.setattr(loader, "load_config", lambda *a, **k: pytest.fail("config loaded for label"))
+    path, _, _ = blind_file(tmp_path)
+    seen = []
+    monkeypatch.setattr(cli, "label_session", lambda pairs, who: seen.append(who) or 0)
+    assert cli.main(["label", "--labeler", "alice", "--pairs", str(path)]) == 0 and seen == ["alice"]

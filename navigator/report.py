@@ -558,6 +558,12 @@ def _h3(d: Data) -> list[str]:
     return out
 
 
+def _n_no_cand(units) -> str:
+    """Ok gaps with no candidates (reported apart from n_failed); 'not recorded' if any unit predates the field."""
+    vals = [x.n_no_candidates for x in units if not x.excluded]
+    return "not recorded" if any(v is None for v in vals) else str(sum(vals))
+
+
 def _systems(d: Data) -> list[str]:
     no, nr = _null(d, "other_topic"), _null(d, "restate_topic")
     out = [f"## Systems (analysis set of {len(d.analysis)} test topics; per topic mean over seeds, then mean over "
@@ -586,7 +592,12 @@ def _systems(d: Data) -> list[str]:
                    f"{_f(_null(d, name, 'failure_share'))} | {sum(x.n_gaps for x in units)} | "
                    f"{sum(x.n_failed for x in units)} | - | - |")
     tok = d.tokens.get("nulls")
-    out += ["", f"- null baselines: {_f(d.cost.get('nulls', 0.0), 2)} USD, tokens "
+    no_cand = [f"{s} {_n_no_cand([sc for t in d.analysis for sc in d.scores[s][t]])}" for s in d.done["systems"]]
+    no_cand += [f"{label} {_n_no_cand([d.nulls[t][name] for t in d.analysis])}"
+                for name, label in (("other_topic", "null other topic"), ("restate_topic", "null restate topic"))]
+    out += ["", "- ok gaps with no candidates (counted apart from n_failed and not in mean_match): "
+            + ", ".join(no_cand),
+            f"- null baselines: {_f(d.cost.get('nulls', 0.0), 2)} USD, tokens "
                 f"{'not recorded' if tok is None else tok}",
             f"- total spend (spend.json): {_f(d.spend_total, 2)} USD (includes guards and pool building)",
             f"- future pool sizes: " + ", ".join(f"{t} {n}" for t, n in d.done.get("pool_sizes", {}).items()),

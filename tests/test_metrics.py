@@ -284,3 +284,38 @@ def test_metrics_use_frozen_mode_and_threshold_by_default(frozen):
     assert len(fake.calls) == n + 40
     with pytest.raises(ValueError):  # unfrozen dev use must say which threshold
         score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, embedder=E, require_frozen=False)
+
+
+# ---------------- Task 21 Group C ----------------
+
+def test_C1_score_system_refuses_judge_of_agent_provider():
+    from types import SimpleNamespace
+    from navigator.scoring.metrics import JudgeIsAgentProvider
+    fake = gap_score_judge(lambda g, t: 5)
+    fake.spec = SimpleNamespace(provider="groq", model="m")
+    with pytest.raises(JudgeIsAgentProvider, match="different provider"):
+        score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False,
+                     agent_provider="groq")
+    with pytest.raises(JudgeIsAgentProvider):  # default: base.yaml's agent provider (groq)
+        score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)
+    assert fake.calls == []
+    fake.spec = SimpleNamespace(provider="anthropic", model="m")
+    assert score_system({"t": [Gap(text="g", rank=1)]}, {"t": pool("t")}, fake, 7, embedder=E,
+                        require_frozen=False)["t"].n_gaps == 1
+
+
+def test_C1_judge_checked_is_private():
+    from navigator.scoring import judge as judge_mod
+    assert not hasattr(judge_mod, "judge_checked") and hasattr(judge_mod, "_judge_checked")
+
+
+def test_C1_ok_but_no_candidates_reported_separately(monkeypatch):
+    from navigator.scoring import metrics
+    real = metrics.top_k_similar
+    monkeypatch.setattr(metrics, "top_k_similar", lambda g, p, k, embedder=None: [] if g.text == "g0" else
+                        real(g, p, k, embedder=embedder))
+    gaps = [Gap(text="g0", rank=1), Gap(text="g6", rank=2), Gap(text="bad", rank=3)]
+    fake = gap_score_judge(lambda g, t: None if g == "bad" else int(g[1:]))
+    s = score_system({"t": gaps}, {"t": pool("t")}, fake, 7, embedder=E, require_frozen=False)["t"]
+    assert s.n_no_candidates == 1 and s.n_failed == 1 and s.mean_match == 6.0
+    assert Scores(n_gaps=1, n_failed=0).n_no_candidates is None  # old files: not recorded

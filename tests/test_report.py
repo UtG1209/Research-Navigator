@@ -827,3 +827,9 @@ def test_A4_runbook_commits_noise_file_before_loop():
     assert "git add runs/loop/noise.json" in rb[s7:s8]
     s10 = rb.index("## 10.")
     assert "runs/loop/noise.json" in rb[s10:rb.index("## 11.")]
+
+
+def test_C1_report_shows_no_candidate_gaps_apart_from_failed(tree):
+    sy = _section(tree().report(), "## Systems")
+    line = next(x for x in sy.splitlines() if x.startswith("- ok gaps with no candidates"))
+    assert "apart from n_failed" in line and "A not recorded" in line  # fixture Scores predate the field

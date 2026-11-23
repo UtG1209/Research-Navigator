@@ -136,7 +136,7 @@ def _ok(x: float, floor: float) -> bool:
 
 
 def _one_labeler(labels: list[Label]) -> str:
-    names = {x.labeler for x in labels}
+    names = {x.labeler.strip().casefold() for x in labels}  # " Shaurya" and "shaurya" are one labeler
     if len(names) != 1:
         raise ValueError(f"a labels file must hold exactly one labeler, found {sorted(names)}")
     return names.pop()

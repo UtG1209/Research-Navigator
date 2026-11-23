@@ -29,9 +29,17 @@ def run_all_guards(search, llm, known_later, post_T_items, pre_T_items, cfg, *, 
     min_control_found = g.min_control_found if min_control_found is None else min_control_found
     check_thresholds(max_post_correct=max_post_correct, min_pre_correct=min_pre_correct,
                      min_control_found=min_control_found)
-    stale = [f"FAIL data: {x.url if hasattr(x, 'url') else x.source_url} dated {x.published} is before T={cfg.T}"
-             for x in [*known_later, *post_T_items] if x.published < cfg.T]
-    data = GuardResult(passed=not stale, details=stale or ["data dates all on or after T"])
+    def where(x):
+        return x.url if hasattr(x, "url") else x.source_url
+    cutoff, T, sd = cfg.agent.training_cutoff, cfg.T, cfg.scoring_date
+    stale = [f"FAIL data: {where(x)} dated {x.published} is before T={T}"
+             for x in [*known_later, *post_T_items] if x.published < T]
+    stale += [f"FAIL data: {where(x)} dated {x.published} is on or after the scoring date {sd}"
+              for x in [*known_later, *post_T_items] if x.published >= sd]
+    stale += [f"FAIL data: pre-T control {where(x)} dated {x.published} is not before the agent model's training "
+              f"cutoff {cutoff}" for x in [*pre_T_items, *search_control] if x.published >= cutoff]
+    data = GuardResult(passed=not stale, details=stale or ["data dates: post-T items in [T, scoring date), pre-T "
+                                                           "controls before the agent's training cutoff"])
     results = [data, check_search_leak(search, known_later, search_control, min_control_found),
                check_quiz_leak(llm, post_T_items, pre_T_items, max_post_correct, min_pre_correct)]
     if bad := [d for r in results if not r.passed for d in r.details]:

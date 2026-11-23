@@ -17,6 +17,7 @@ pair ids). It never opens another labeler's file or the key file.
 import argparse
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -176,9 +177,11 @@ def main(argv: list[str] | None = None) -> int:
         if name == "freeze":
             v.add_argument("--mode", required=True, choices=["array", "pair"])
     a = ap.parse_args(argv)
+    if a.cmd == "pair-scores" and not (math.isfinite(a.cap) and a.cap > 0):
+        print("refusing: --cap must be a finite positive USD amount", file=sys.stderr)
+        return 2
 
     from navigator.config.loader import Budgets, load_config
-    cfg = load_config(ROOT / "navigator/config/base.yaml")
     if a.cmd == "make-pairs":
         load = lambda p: json.loads(Path(p).read_text())  # noqa: E731
         prompt_sha = None  # the three-file form cannot prove its prompt: freeze refuses its pairs
@@ -205,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "label":
         label_session(a.pairs, a.labeler)
         return 0
+    cfg = load_config(ROOT / "navigator/config/base.yaml")  # only pair-scores, validate and freeze need it
     if a.cmd == "pair-scores":
         from navigator.llm import LLM, SpendTracker
         if Path(a.out).exists():

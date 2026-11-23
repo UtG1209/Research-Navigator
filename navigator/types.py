@@ -39,6 +39,7 @@ class Scores(BaseModel):
     specificity: float | None = None
     excluded: bool = False
     excluded_reason: str | None = None
+    n_no_candidates: int | None = None  # ok gaps with an empty shortlist (best None); None: not recorded (old files)
 
 
 class Decision(BaseModel):

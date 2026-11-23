@@ -165,7 +165,7 @@ def test_run_all_guards_raises_with_all_details():
 
 def test_run_all_guards_passes():
     post = [item("q", ["ans"])]
-    pre = [item("p", ["ans"])]
+    pre = [item("p", ["ans"], d=date(2020, 1, 1))]  # a pre-T control predates the agent's cutoff (Task 21 C3)
     out = run_all_guards(FakeSearch(control=ctrl()), FakeLLM({"p": "ans"}), [kp()], post, pre, CFG,
                          search_control=ctrl(), min_pre_correct=1)
     assert all(r.passed for r in out)
@@ -197,7 +197,7 @@ def test_thresholds_from_config_and_weak_values_rejected():
         CFG.model_validate({**CFG.model_dump(), "guards": {"min_pre_correct": 0}})
     # config values are used when no override is given: 3 post-T right exceeds the configured max of 2
     post = [item(f"q{i}", ["ans"]) for i in range(20)]
-    pre = [item(f"p{i}", ["ans"]) for i in range(10)]
+    pre = [item(f"p{i}", ["ans"], d=date(2020, 1, 1)) for i in range(10)]
     ans = {f"q{i}": "ans" for i in range(3)} | {f"p{i}": "ans" for i in range(10)}
     with pytest.raises(LeakDetected, match="3/20"):
         run_all_guards(FakeSearch(control=ctrl()), FakeLLM(ans), [kp()], post, pre, CFG, search_control=ctrl())
@@ -270,3 +270,34 @@ def test_build_script_output_schema_matches_committed_json():
     ctl = {p["id"]: p for p in json.loads((GUARDS / "search_control.json").read_text())}
     got = {e["id"]: bgd.control_record(e) for e in bgd.entries(ET.parse(ROOT / "scripts/guard_data_raw/search_control.xml").getroot())}
     assert got == ctl
+
+
+# ---- Task 21 Group C
+@pytest.mark.parametrize("bad,msg", [
+    ("pre_after_cutoff", "training cutoff"), ("control_after_cutoff", "training cutoff"),
+    ("post_before_T", "before T"), ("known_after_scoring", "scoring date"), ("post_after_scoring", "scoring date")])
+def test_C3_run_all_guards_checks_every_data_date(bad, msg):
+    from datetime import timedelta
+    post = [item("q", ["ans"])]
+    pre = [item("p", ["ans"], d=date(2020, 1, 1))]
+    kl, ctl = [kp()], ctrl()
+    late = CFG.agent.training_cutoff
+    if bad == "pre_after_cutoff":
+        pre = [item("p", ["ans"], d=late)]
+    elif bad == "control_after_cutoff":
+        ctl = ctl[:-1] + [ControlPaper(id="x", title="Control Paper Number 9", published=late, url="u")]
+    elif bad == "post_before_T":
+        post = [item("q", ["ans"], d=T - timedelta(days=1))]
+    elif bad == "known_after_scoring":
+        kl = [kp().model_copy(update={"published": CFG.scoring_date})]
+    else:
+        post = [item("q", ["ans"], d=CFG.scoring_date + timedelta(days=3))]
+    with pytest.raises(LeakDetected, match=msg):
+        run_all_guards(FakeSearch(control=ctrl()), FakeLLM({"p": "ans"}), kl, post, pre, CFG, search_control=ctl,
+                       min_pre_correct=1)
+
+
+def test_C3_real_data_dates_pass_the_guard_rule():
+    kl, post, pre, ctl = load_data()
+    assert all(CFG.T <= x.published < CFG.scoring_date for x in kl + post)
+    assert all(x.published < CFG.agent.training_cutoff for x in pre + ctl)

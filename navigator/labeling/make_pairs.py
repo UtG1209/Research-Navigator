@@ -172,14 +172,33 @@ def write_pair_files(pairs: list[Pair], salt: str, out_dir: Path | str,
     return blind, key
 
 
+def _forbidden_keys(obj, at: str = "") -> list[str]:
+    """Paths of every KEY_FIELDS key (system, topic, paper_id, judge_score) at any nesting level."""
+    if isinstance(obj, dict):
+        return [p for k, v in obj.items() for p in ([f"{at}{k}"] if k in KEY_FIELDS else [])
+                + _forbidden_keys(v, f"{at}{k}.")]
+    if isinstance(obj, list):
+        return [p for i, v in enumerate(obj) for p in _forbidden_keys(v, f"{at}{i}.")]
+    return []
+
+
 def read_blind(path: Path | str) -> list[dict]:
-    """The labelers' file. Refuses any record with a key other than BLIND_FIELDS (system, topic, judge_score...)."""
+    """The labelers' file. Refuses any record with a key other than BLIND_FIELDS (system, topic, judge_score...),
+    a forbidden key at any nesting level, a record that is not an object and a value that is not a string."""
     rows = json.loads(Path(path).read_text())
-    for r in rows:
+    if not isinstance(rows, list):
+        raise ValueError(f"{path} is not a blind pairs file: expected a list of records")
+    for i, r in enumerate(rows):
+        if not isinstance(r, dict):
+            raise ValueError(f"{path} record {i} is not an object")
+        if bad := _forbidden_keys(r):
+            raise ValueError(f"{path} is not a blind pairs file: record {i} carries forbidden keys {bad}")
         if extra := sorted(set(r) - set(BLIND_FIELDS)):
             raise ValueError(f"{path} is not a blind pairs file: it has keys {extra}")
         if missing := sorted(set(BLIND_FIELDS) - set(r)):
             raise ValueError(f"{path} records lack {missing}")
+        if nonstr := sorted(k for k in BLIND_FIELDS if not isinstance(r[k], str)):
+            raise ValueError(f"{path} record {i}: {nonstr} must be strings")
     return rows
 
 

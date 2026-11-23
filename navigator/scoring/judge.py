@@ -150,11 +150,12 @@ def judge_gap(gap: Gap, candidates: list[Paper], llm, mode: Literal["array", "pa
     _guard("judge_gap")
     if not has_content(gap.text):
         return empty_gap_result(gap, mode)
-    return judge_checked(gap, candidates, llm, mode)
+    return _judge_checked(gap, candidates, llm, mode)
 
 
-def judge_checked(gap: Gap, candidates: list[Paper], llm, mode: str = "array") -> JudgeResult:
-    """judge_gap for a gap whose has_content was already checked by the caller (computed once per gap)."""
+def _judge_checked(gap: Gap, candidates: list[Paper], llm, mode: str = "array") -> JudgeResult:
+    """judge_gap for a gap whose has_content was already checked by the caller (computed once per gap). Private:
+    only judge_gap and scoring/metrics._best call it, each right after its own has_content check."""
     _guard("judge_gap")
     if mode not in _MAX_TOKENS:
         raise ValueError(f"unknown judge mode {mode!r}")

@@ -12,17 +12,26 @@ def scores(**kw):
     return StageScores(**{"screening_recall": 0.5, "false_gap_rate": 0.5, "specific_rate": 0.5, "n_gaps": 2, **kw})
 
 
-@pytest.fixture
-def run_dir(tmp_path):
+def make_run_dir(tmp_path, topic="ML01", area="Dropout regularization for neural networks"):
     r = tmp_path / "run"
     snap = r / "snap-A-ML01-0"
     (snap / "stage-04").mkdir(parents=True)
     (snap / "stage-04" / "candidates.jsonl").write_text('{"paper_id": "p1"}\n')
     (snap / "stage-07").mkdir()
     (snap / "stage-07" / "synthesis.md").write_text("synth")
-    (r / "checkpoint.json").write_text(json.dumps({"snapshot": snap.name, "topic": "ML01"}))
-    write_trace(r, "Dropout regularization for neural networks")  # area string resolves to ML01
+    (r / "checkpoint.json").write_text(json.dumps({"snapshot": snap.name, "topic": topic}))
+    write_trace(r, area)  # the area string resolves to the topic
     return r
+
+
+@pytest.fixture
+def run_dir(tmp_path):
+    return make_run_dir(tmp_path)
+
+
+def _topics():
+    from navigator.topics.loader import load_split
+    return ["ML01", *load_split().dry]
 
 
 def write_trace(r, topic):
@@ -38,13 +47,16 @@ def add(run_dir, suite, **kw):
                         false_gaps=kw.pop("false_gaps", [(1, "gap one", "Old Paper")]), **kw)
 
 
-def test_failure_becomes_case(run_dir, tmp_path):
+@pytest.mark.parametrize("topic", _topics())  # a dev topic and every dry topic (Task 21 C5)
+def test_failure_becomes_case(topic, tmp_path):
+    from navigator.topics.loader import allowed_topic_set, topic_area
+    run_dir = make_run_dir(tmp_path, topic, topic_area(topic))
     suite = tmp_path / "suite"
-    cases = add(run_dir, suite, generic_gaps=["gap two"])
+    cases = add(run_dir, suite, generic_gaps=["gap two"], topic_id=topic, allowed_topics=allowed_topic_set(True))
     by = {c.check: c for c in cases}
     assert set(by) == {"key_paper_kept", "gap_not_already_addressed", "gap_specific"}
     k = by["key_paper_kept"]
-    assert k.stage == 5 and k.target == "arxiv:1001.0001" and k.topic_id == "ML01" and k.created_from_run == str(run_dir)
+    assert k.stage == 5 and k.target == "arxiv:1001.0001" and k.topic_id == topic and k.created_from_run == str(run_dir)
     assert (suite / k.stage_input_path / "stage-04" / "candidates.jsonl").read_text() == '{"paper_id": "p1"}\n'
     g = by["gap_not_already_addressed"]
     assert g.stage == 8 and g.target == "gap one"
