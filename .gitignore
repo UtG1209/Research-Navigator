@@ -8,6 +8,7 @@ runs/loop/*
 !runs/loop/rounds.jsonl
 !runs/loop/vetoes.jsonl
 !runs/loop/protocol.json
+!runs/loop/noise.json
 !runs/loop/states/
 !runs/loop/states/**
 !runs/loop/test_eval/

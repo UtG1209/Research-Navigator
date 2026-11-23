@@ -101,7 +101,8 @@ class FakeDeps:
         if self.judge_error:
             raise self.judge_error
 
-    def noise(self):
+    def noise(self, agent_state):
+        self.agent_state = agent_state
         if self.noise_error:
             raise self.noise_error
         return NoiseResult(se=0.1, repeat_means=[5.0, 5.2, 5.4], seeds=[1000, 1001, 1002], n=3, sd=0.2, mean=5.2,
@@ -1049,3 +1050,46 @@ def test_resume_at_total_cap_exits_cleanly_with_stopped_row(tmp_path, repo):
     assert res.stop_scope == "total" and "guards" in d2.events and d2.eval_calls == []
     assert read_rounds(tmp_path / "runs")[-1]["step"] == "stopped"
     assert "total" in cli.stop_message(res) and "--total-cap" in cli.stop_message(res)
+
+
+# ================= Task 21 Group A =================
+
+def test_A1_loop_checks_noise_against_start_agent_state(tmp_path, repo):
+    from navigator.loop.deps import agent_state_meta
+    d = FakeDeps(tmp_path)
+    want = agent_state_meta(tmp_path / "runs", repo)  # before the loop: the real tree, no round-0 yet
+    go(d, repo, tmp_path, approver=ScriptedApprover(["approve"]))
+    assert d.agent_state == want
+    assert (tmp_path / "runs/states/round-0/state.json").exists()
+    assert agent_state_meta(tmp_path / "runs", repo) == want  # round 1 was kept: the start state is unchanged
+
+
+def test_A6_guards_new_run_does_not_distort_spend_on_resume(tmp_path, repo):
+    class G(FakeDeps):
+        guard_cost = 0.25
+
+        def guards(self):
+            self.spend.check("guards")
+            self.run_before_guards = self.spend.run
+            self.spend.charge(self.guard_cost)
+            self.events.append("guards")
+
+        def evaluate(self, *a, **k):
+            self.run_at_eval.append(self.spend.run)
+            return super().evaluate(*a, **k)
+
+    d1 = G(tmp_path, replies=[reply(NEW_DIFF), RuntimeError("crash")], metrics={None: BASE})
+    d1.run_at_eval = []
+    with pytest.raises(RuntimeError):
+        go(d1, repo, tmp_path, rounds=2)
+    saved = json.loads((tmp_path / "runs/spend.json").read_text())["total_usd"]
+    assert saved == pytest.approx(d1.spend.total)
+    d2 = G(tmp_path, metrics={None: BASE})
+    d2.run_at_eval = []
+    go(d2, repo, tmp_path, rounds=2, approver=ScriptedApprover(["veto"] * 2))
+    # resumed total = saved + this run's guards + this run's improver call: nothing double counted, nothing lost
+    assert d2.spend.total == pytest.approx(saved + G.guard_cost + d2.llm.spent)
+    assert json.loads((tmp_path / "runs/spend.json").read_text())["total_usd"] == pytest.approx(d2.spend.total)
+    assert d1.run_before_guards == 0 and d2.run_before_guards == 0  # restored total never lands in the run bucket
+    assert d1.run_at_eval[0] == 0  # the guards' spend is not charged to the baseline evaluation's run bucket
+    # (later evaluations: run_phase1 itself starts every ARC run with new_run and its checkpoint's spend)

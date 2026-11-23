@@ -115,7 +115,8 @@ def test_nan_se_raises_invalid_noise(bad):
 
 
 META = {"agent_model": "m", "seeds_per_evaluation": 3, "topics": ["ML01"], "config_hash": "c",
-        "judge_prompt_sha256": "j", "metrics": ["mean_match", "false_gap_rate", "specificity"]}
+        "judge_prompt_sha256": "j", "metrics": ["mean_match", "false_gap_rate", "specificity"],
+        "c_yaml_sha256": "cy", "state_sha256": "s0", "lessons_manifest_sha256": "lm"}
 
 
 def _rows():
@@ -436,21 +437,29 @@ def test_gate_refuses_old_definition_noise_file(tmp_path):
             load_gate_noise(p, META)
 
 
-def _noise_with_sd(sd):
+def _noise_with_sd(sd, tmp: Path):
     from navigator.loop.noise import measure as m
-    import tempfile
     rows = iter([(0.50 - sd, 0.2, 0.5), (0.50, 0.3, 0.6), (0.50 + sd, 0.4, 0.7)])  # mean_match sd == sd exactly
-    out = Path(tempfile.mkdtemp()) / "n.json"
+    out = Path(tmp) / f"n{sd}.json"
     return m(lambda s: dict(zip(("mean_match", "false_gap_rate", "specificity"), next(rows))), out_path=out,
              meta={"metrics": ["mean_match", "false_gap_rate", "specificity"]})
 
 
-def test_gate_threshold_is_k_times_sd_eval():
+def test_gate_threshold_is_k_times_sd_eval(tmp_path):
     before, after = sc(mean_match=0.50), sc(mean_match=0.70)
-    nz = _noise_with_sd(0.08)
+    nz = _noise_with_sd(0.08, tmp_path)
     assert nz.se_by_metric["mean_match"] == pytest.approx(0.08)
     d = decide(before, after, nz, OK_SUITE, "approve", k=2.0, expected_cases=3)
     assert d.margin == pytest.approx(0.16) and d.gain == pytest.approx(0.20) and d.keep
-    nz = _noise_with_sd(0.11)
+    nz = _noise_with_sd(0.11, tmp_path)
     d = decide(before, after, nz, OK_SUITE, "approve", k=2.0, expected_cases=3)
     assert d.margin == pytest.approx(0.22) and not d.keep and MAIN_GAIN_TOO_SMALL in d.reasons
+
+
+def test_A3_docs_state_estimated_sd_false_keep_and_correlation():
+    from navigator.loop import noise as noise_mod
+    for doc in (gate.__doc__, noise_mod.__doc__):
+        assert "15%" in doc and "12%" in doc and "24%" in doc and "34%" in doc
+        assert "estimated" in doc.lower() and "correlated" in doc.lower()
+    dec = (Path(__file__).resolve().parents[1] / "decisions.md").read_text()
+    assert "Task 21 A3" in dec

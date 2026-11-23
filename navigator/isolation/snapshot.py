@@ -26,6 +26,12 @@ ARC_ISOLATION = {"web_search": {"enabled": False, "enable_scholar": False, "enab
 ARC_LLM = {"base_url": "http://search-proxy:8080/llm/v1", "api_key": "", "fallback_models": []}
 
 
+def has_frozen_store(dev_seed: Path | None = None) -> bool:
+    """A frozen lessons store: at least one *.jsonl AND its MANIFEST.json (devbaseline, noise driver)."""
+    d = Path(dev_seed) if dev_seed is not None else DEV_SEED
+    return bool(list(d.glob("*.jsonl"))) and (d / "MANIFEST.json").exists()
+
+
 def snapshot_path(system: str, topic: str, seed: int, run_dir: Path) -> Path:
     slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:40] or "topic"
     h = hashlib.sha256(topic.encode()).hexdigest()[:8]  # distinct topics never share a dir

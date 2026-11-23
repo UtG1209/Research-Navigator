@@ -104,8 +104,7 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
     if not seeds or len(set(seeds)) != len(seeds) or not all(type(k) is int and k >= 0 for k in seeds):
         raise ValueError(f"seeds must be distinct non-negative ints, got {seeds!r}")
     seeds = list(seeds)
-    if "B" in order and not dry_run and not (list(_snapshot.DEV_SEED.glob("*.jsonl"))
-                                            and (_snapshot.DEV_SEED / "MANIFEST.json").exists()):
+    if "B" in order and not dry_run and not _snapshot.has_frozen_store():
         raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} holds no frozen store (lessons.jsonl and MANIFEST.json): run "
                                 "build-lessons first; B would equal A")
     base = loop_dir(Path(runs_dir), dry_run)

@@ -14,7 +14,9 @@ Preconditions fail closed before any spend, in this order: loop lock, noise file
 spend nothing; different: refused unless --overwrite), spend caps, split and topic locks, frozen judge, non-empty
 lessons store (live), unchanged agent, then the leak guards (they spend) last. A budget stop exits 3 and is
 resumable (finished evaluations are cached). A zero noise on any metric is refused (exit 2) and written only with
---allow-zero; the gate still refuses such a file. Exit 2: refused.
+--allow-zero; the gate still refuses such a file, so a written or resumed zero file exits 3. The file records the
+measured agent state (deps.agent_state_meta: initial C.yaml, start state, lessons MANIFEST.json sha256s); the loop
+refuses noise from another state. Exit 2: refused.
 """
 import argparse
 import json
@@ -26,14 +28,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from navigator.isolation import snapshot as _snapshot
+from navigator.isolation.snapshot import has_frozen_store
 from navigator.llm import BudgetExceeded
-from navigator.loop.allowlist import C_CONFIG
-from navigator.loop.deps import EvalResult, noise_meta
+from navigator.loop.deps import EvalResult, agent_state_meta, noise_meta
 from navigator.loop.noise import (DEFAULT_SINGLE_SEEDS, MIN_REPEATS, REPEATS_SD, SINGLE_SEED, NoiseProtocolMismatch,
                                   NoiseResult, load_noise, measure, measure_from_single_seed_runs, stored_protocol)
-from navigator.loop.state import (OVERRIDES_REL, StateMismatch, _override_files, budget_scope, check_caps, load_eval,
+from navigator.loop.state import (StateMismatch, _override_files, budget_scope, check_caps, load_eval,
                                   loop_dir, loop_lock, protocol_hash, restore_spend, save_eval, save_spend,
-                                  state_hash)
+                                  start_state, state_hash)
 from navigator.systems.arc_runner import EmptyLessonsStore
 from navigator.systems.factory import ROOT
 from navigator.topics.loader import TopicNotAllowed, assert_split_frozen, assert_topics_frozen, load_split
@@ -63,22 +65,16 @@ def _make_deps(cfg, runs_dir: Path, dry_run: bool):
     return RealDeps.build(cfg, loop_dir(runs_dir, dry_run), dry_run=dry_run, topics=split.dry if dry_run else split.dev)
 
 
-def driver_meta(cfg, topics: list[str]) -> dict:
+def driver_meta(cfg, topics: list[str], agent_state: dict) -> dict:
     from navigator.scoring.judge import PROMPT_PATH
-    return noise_meta(cfg, topics, BASE_YAML, PROMPT_PATH)
+    return noise_meta(cfg, topics, BASE_YAML, PROMPT_PATH, agent_state)
 
 
 def _unchanged_state(runs_dir: Path, repo_root: Path) -> tuple[Path, Path]:
-    s0 = Path(runs_dir) / "states" / "round-0"
-    if (s0 / "state.json").exists():
-        ov, cp = s0 / "overrides", s0 / "C.yaml"
-        if state_hash(ov, cp) != json.loads((s0 / "state.json").read_text())["sha256"]:
-            raise StateMismatch(f"{s0} does not match its recorded sha256")
-        return ov, cp
-    ov = Path(repo_root) / OVERRIDES_REL
-    if _override_files(ov):
+    ov, cp = start_state(runs_dir, repo_root)
+    if not (Path(runs_dir) / "states" / "round-0" / "state.json").exists() and _override_files(ov):
         raise StateMismatch(f"{ov} has override files and no round-0 snapshot exists: not the unchanged agent")
-    return ov, Path(repo_root) / C_CONFIG
+    return ov, cp
 
 
 def run_noise(deps, *, runs_dir: Path = RUNS_DIR, dry_run: bool = True, estimator: str = "single-seed",
@@ -100,19 +96,25 @@ def run_noise(deps, *, runs_dir: Path = RUNS_DIR, dry_run: bool = True, estimato
 
 
 def _run(deps, out, runs_dir, dry_run, est, repeats, overwrite, allow_zero, repo_root, topics) -> NoiseRun:
-    path, meta = out / "noise.json", driver_meta(deps.cfg, topics)
+    path, meta = out / "noise.json", driver_meta(deps.cfg, topics, agent_state_meta(runs_dir, repo_root))
     proto = stored_protocol(meta, est)
+    k = deps.cfg.seeds
+    seeds = list(DEFAULT_SINGLE_SEEDS) if est == SINGLE_SEED else [REPEAT_SEED0 + i * k for i in range(repeats)]
     if path.exists():
-        if json.loads(path.read_text()).get("protocol") == proto:
-            return NoiseRun(path, load_noise(path, meta), written=True, resumed=True)
+        old = json.loads(path.read_text())
+        if old.get("protocol") == proto and old.get("seeds") == seeds:
+            res = load_noise(path, meta)
+            zero = [m for m, v in res.se_by_metric.items() if not v > 0]  # an --allow-zero file stays invalid (A2)
+            return NoiseRun(path, res, written=True, resumed=True, zero_metrics=zero)
         if not overwrite:
             raise NoiseProtocolMismatch(f"{path} exists for a different protocol: pass --overwrite to replace it")
     check_caps(deps.spend.budgets)
     assert_split_frozen()
     assert_topics_frozen()
     deps.judge_frozen()
-    if not dry_run and not list(_snapshot.DEV_SEED.glob("*.jsonl")):
-        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; C would not build on B")
+    if not dry_run and not has_frozen_store():
+        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} holds no frozen store (lessons.jsonl and MANIFEST.json); C "
+                                "would not build on B")
     ov, cp = _unchanged_state(runs_dir, repo_root)
     sha, ph = state_hash(ov, cp), protocol_hash(proto)
     work = out / "evals" / f"noise-{ph}"
@@ -134,18 +136,16 @@ def _run(deps, out, runs_dir, dry_run, est, repeats, overwrite, allow_zero, repo
         return ev.means()
 
     cand = out / "noise.candidate.json"
-    k = deps.cfg.seeds
     try:
         deps.spend.new_round()  # one invocation is one round for the per-round cap
         deps.spend.new_run()
         deps.guards()  # the only spending precondition, last
         if est == SINGLE_SEED:
-            res = measure_from_single_seed_runs(lambda s: evaluate([s]), list(DEFAULT_SINGLE_SEEDS), k,
-                                                out_path=cand, meta=meta, overwrite=True)
+            res = measure_from_single_seed_runs(lambda s: evaluate([s]), seeds, k, out_path=cand, meta=meta,
+                                                overwrite=True)
         else:
-            bases = [REPEAT_SEED0 + i * k for i in range(repeats)]
-            res = measure(lambda b: evaluate(list(range(b, b + k))), repeats, seeds=bases, out_path=cand, meta=meta,
-                          overwrite=True)
+            res = measure(lambda b: evaluate(list(range(b, b + k))), repeats, seeds=seeds, out_path=cand, meta=meta,
+                          overwrite=True, seeds_per_evaluation=k)
     except BudgetExceeded as e:  # resumable: every finished evaluation is cached under work/
         scope = budget_scope(e)
         log.warning("noise driver stopped by the %s spend cap: %s", scope, e)
@@ -221,6 +221,9 @@ def main(argv: list[str] | None = None) -> int:
             print("Not written; rerun with --allow-zero to keep the record (the gate will still refuse it).",
                   file=sys.stderr)
             return 2
+        print(f"{res.path} {'exists' if res.resumed else 'was written'} with a zero noise: the gate REFUSES this "
+              "file. Measure again with --overwrite and more seeds or repeats.", file=sys.stderr)
+        return 3
     noise = res.result
     print(f"noise floor {'resumed from' if res.resumed else 'written to'} {res.path} ({noise.estimator}, n={noise.n}); "
           f"gate noise per metric {noise.se_by_metric}; spent {deps.spend.total:.4f} USD in total")

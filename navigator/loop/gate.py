@@ -21,6 +21,9 @@ k = 2.0 is the spec's rule and the floor (config loop.gate_k may only be stricte
 (sd sqrt(2) x sd_eval), about an 8% one-sided chance per attempt of keeping a change that does nothing,
 compounding over up to 5 rounds. The sd estimate has about 35% relative error with 5 repeats, 50% with 3. Use more
 noise repeats if the budget allows.
+With an ESTIMATED sd (the real case) the per-attempt false-keep rate is about 15% at n=3 and 12% at n=5 (reviewer
+simulation, Task 21 A3). Attempts that share a `before` evaluation are correlated: the chance of at least one false
+keep in 5 null attempts is about 24%, versus 34% if they were independent.
 
 Reasons come from a fixed vocabulary with no numbers, so they can be fed to the improver as prior_rejected;
 numbers live in Decision.gain, .margin and .details_scoring_side, which are scoring-side only. Decisions take
@@ -47,7 +50,8 @@ K_FLOOR = 2.0
 EPS = 1e-9  # tie tolerance at every margin, applied in the fail-closed direction
 SECONDARY = ("false_gap_rate", "specificity")
 METRICS = ("mean_match", *SECONDARY)
-REQUIRED_META = ("agent_model", "seeds_per_evaluation", "topics", "config_hash", "judge_prompt_sha256", "metrics")
+REQUIRED_META = ("agent_model", "seeds_per_evaluation", "topics", "config_hash", "judge_prompt_sha256", "metrics",
+                 "c_yaml_sha256", "state_sha256", "lessons_manifest_sha256")  # the last three: the measured agent
 
 MAIN_GAIN_TOO_SMALL = "main score did not rise beyond noise"
 FALSE_GAP_WORSE = "false-gap rate got worse beyond noise"

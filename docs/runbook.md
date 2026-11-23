@@ -155,6 +155,14 @@ uv run python -m navigator.noise_cli --live --confirm-live --total-cap 40 --per-
 - A rerun with the same protocol resumes and spends nothing; a file from another protocol is refused unless `--overwrite`. It refuses to run while the loop holds `runs/loop/loop.lock`.
 - A zero noise on any metric (that metric was identical in every repeat) is refused with exit 2 and is written only with `--allow-zero`; the gate refuses it anyway. Measure with more seeds or repeats instead.
 - The dry run writes `runs/loop/dry/noise.json` only; the gate never loads it.
+- The file records the agent state it measured: the sha256 of `navigator/config/C.yaml`, of the start state (round-0 snapshot if the loop already wrote it, else the real tree) and of `navigator/lessons/dev_seed/MANIFEST.json`. The loop refuses (NoiseProtocolMismatch) noise measured on another agent state: build the lessons store (step 4) BEFORE measuring the noise, and do not edit C.yaml between this step and the loop.
+- A rerun on a file written with `--allow-zero` exits 3: the gate refuses that file. Measure again with `--overwrite`.
+- Commit the noise file now, before the loop starts:
+
+  ```
+  git add runs/loop/noise.json
+  git commit -m "chore: noise floor of the unchanged agent"
+  ```
 
 Without the live file, the loop stops with NoiseProtocolMismatch. **UNVERIFIED LIVE**.
 
@@ -188,7 +196,8 @@ uv run python -m navigator.loop --run --confirm-live --total-cap 100 --rounds 5
 The report flags these files if they are uncommitted or modified. Commit them now, before the experiment; a commit made after the experiment starts that touches anything outside `runs/` is a red flag (D60).
 
 ```
-git add runs/loop/frozen_round.json runs/loop/rounds.jsonl runs/loop/vetoes.jsonl runs/loop/protocol.json runs/loop/states
+git add runs/loop/noise.json runs/loop/frozen_round.json runs/loop/rounds.jsonl runs/loop/vetoes.jsonl \
+  runs/loop/protocol.json runs/loop/states
 git commit -m "chore: loop records at the frozen round"
 git status
 ```

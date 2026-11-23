@@ -56,6 +56,18 @@ def state_hash(overrides_dir: Path, config_path: Path) -> str:
     return h.hexdigest()
 
 
+def start_state(runs_dir: Path, repo_root: Path) -> tuple[Path, Path]:
+    """(overrides dir, C.yaml) of the accepted state at loop start: the round-0 snapshot (its recorded sha256
+    verified) if the loop already wrote it, else the real tree."""
+    s0 = _state_dir(runs_dir, 0)
+    if (s0 / "state.json").exists():
+        ov, cp = s0 / "overrides", s0 / "C.yaml"
+        if state_hash(ov, cp) != json.loads((s0 / "state.json").read_text())["sha256"]:
+            raise StateMismatch(f"{s0} does not match its recorded sha256")
+        return ov, cp
+    return Path(repo_root) / OVERRIDES_REL, Path(repo_root) / C_CONFIG
+
+
 def _state_dir(runs_dir: Path, n: int) -> Path:
     return Path(runs_dir) / "states" / f"round-{n}"
 

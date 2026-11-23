@@ -326,3 +326,65 @@ def test_zero_sd_any_metric_still_invalid(tmp_path):
         assert r.se_by_metric["false_gap_rate"] == 0.0 == r.sd_eval_by_metric["false_gap_rate"]
         with pytest.raises(InvalidNoise):
             r.check_valid(METRICS3)
+
+
+# ---------------- Task 21 Group A ----------------
+
+def test_A5_measure_checks_meta_seeds_per_evaluation(tmp_path):
+    with pytest.raises(ValueError, match="seeds_per_evaluation"):
+        measure(lambda s: pytest.fail("no evaluation before the check"), out_path=tmp_path / "n.json",
+                meta={"seeds_per_evaluation": 3}, seeds_per_evaluation=2)
+    vals = iter([0.4, 0.5, 0.6])
+    assert measure(lambda s: next(vals), out_path=tmp_path / "m.json", meta={"seeds_per_evaluation": 3},
+                   seeds_per_evaluation=3).n == 3
+
+
+def test_A7_meta_json_normalised_tuples_and_int_keys_resume(tmp_path):
+    p = tmp_path / "n.json"
+    vals = iter([0.4, 0.5, 0.6])
+    meta = {"topics": ("ML01", "ML02"), "by_id": {1: "x"}}
+    r = measure(lambda s: next(vals), out_path=p, meta=meta)
+    r2 = measure(lambda s: pytest.fail("identical meta must resume"), out_path=p, meta=meta)
+    assert r2 == r
+    assert load_noise(p, meta).n == 3
+
+
+def test_A7_non_serialisable_meta_fails_before_any_evaluation(tmp_path):
+    calls = []
+    with pytest.raises(TypeError):
+        measure(lambda s: calls.append(s) or 0.5, out_path=tmp_path / "n.json", meta={"x": object()})
+    assert calls == []
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, {"mean_match": 1.0, "false_gap_rate": math.nan,
+                                                       "specificity": 0.5}])
+def test_A7_nan_from_run_eval_fails_fast(bad, tmp_path):
+    calls = []
+
+    def run(s):
+        calls.append(s)
+        return bad
+
+    meta = {"metrics": ["mean_match", "false_gap_rate", "specificity"]} if isinstance(bad, dict) else None
+    with pytest.raises(ValueError, match="non-finite"):
+        measure(run, out_path=tmp_path / "n.json", meta=meta)
+    assert len(calls) == 1  # no second (paid) evaluation after the NaN
+
+
+def test_A7_resume_compares_repeats_and_seeds(tmp_path):
+    p = tmp_path / "n.json"
+    measure(lambda s: s * 0.001, repeats=3, out_path=p, meta={"m": 1})
+    with pytest.raises(NoiseProtocolMismatch):
+        measure(lambda s: s * 0.001, repeats=4, out_path=p, meta={"m": 1})
+    with pytest.raises(NoiseProtocolMismatch):
+        measure(lambda s: s * 0.001, repeats=3, seeds=[5, 6, 7], out_path=p, meta={"m": 1})
+    r = measure(lambda s: s * 0.001, repeats=4, out_path=p, meta={"m": 1}, overwrite=True)
+    assert r.n == 4 and json.loads(p.read_text())["seeds"] == [1000, 1001, 1002, 1003]
+
+
+def test_A7_overwrite_identical_meta_remeasures(tmp_path):
+    p = tmp_path / "n.json"
+    measure(lambda s: s * 0.001, out_path=p, meta={"m": 1})
+    calls = []
+    r = measure(lambda s: calls.append(s) or s * 0.002, out_path=p, meta={"m": 1}, overwrite=True)
+    assert len(calls) == 3 and r.mean == pytest.approx(1001 * 0.002)

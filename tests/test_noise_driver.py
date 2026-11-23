@@ -79,6 +79,7 @@ def ready(tmp_path, monkeypatch):
     seed = tmp_path / "dev_seed"
     seed.mkdir()
     (seed / "lessons.jsonl").write_text('{"text": "dev lesson"}\n')
+    (seed / "MANIFEST.json").write_text('{"n_lessons": 1}\n')
     monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", seed)
 
 
@@ -88,8 +89,13 @@ def go(deps, tmp_path, repo, **kw):
     return run_noise(deps, runs_dir=tmp_path / "runs", repo_root=repo, **kw)
 
 
-def gate_meta():
-    return noise_meta(CFG, SPLIT.dev, BASE_YAML, _judge_prompt())
+def agent_state(tmp_path, repo):
+    from navigator.loop.deps import agent_state_meta
+    return agent_state_meta(tmp_path / "runs", repo)
+
+
+def gate_meta(tmp_path, repo):
+    return noise_meta(CFG, SPLIT.dev, BASE_YAML, _judge_prompt(), agent_state(tmp_path, repo))
 
 
 # ---------------- reuse of the loop's evaluate ----------------
@@ -147,7 +153,7 @@ def test_driver_dry_run_not_loadable_by_gate(tmp_path, repo):
     assert not (tmp_path / "runs" / "noise.json").exists()
     assert {t for c in d.eval_calls for t in c["topics"]} == set(SPLIT.dry)
     with pytest.raises(NoiseProtocolMismatch):
-        load_gate_noise(res.path, gate_meta())
+        load_gate_noise(res.path, gate_meta(tmp_path, repo))
 
 
 # ---------------- preconditions ----------------
@@ -199,7 +205,7 @@ def test_driver_preconditions_fail_closed_each(name, tmp_path, repo, monkeypatch
 def test_driver_overwrite_replaces_other_protocol(tmp_path, repo):
     _existing_other_protocol(None, None, tmp_path, repo)
     res = go(FakeDeps(), tmp_path, repo, overwrite=True)
-    assert res.written and load_gate_noise(res.path, gate_meta()).n == 5
+    assert res.written and load_gate_noise(res.path, gate_meta(tmp_path, repo)).n == 5
 
 
 # ---------------- CLI: confirm-live, caps, cost estimate ----------------
@@ -265,16 +271,16 @@ def test_driver_budget_stop_resumable(tmp_path, repo, monkeypatch):
 def test_driver_meta_matches_what_gate_loads(tmp_path, repo):
     from navigator import noise_cli
     res = go(FakeDeps(), tmp_path, repo)
-    assert noise_cli.driver_meta(CFG, SPLIT.dev) == gate_meta()
-    g = load_gate_noise(res.path, gate_meta())
+    assert noise_cli.driver_meta(CFG, SPLIT.dev, agent_state(tmp_path, repo)) == gate_meta(tmp_path, repo)
+    g = load_gate_noise(res.path, gate_meta(tmp_path, repo))
     assert g.estimator == "single_seed_sd_over_sqrt_k" and g.n == 5
     real = RealDeps(CFG, tmp_path / "runs", dry_run=False, topics=SPLIT.dev, agent=None, judge_llm=None,
                     past_search=None, future_pool=None, noise_path=res.path)
-    assert real.noise() == g  # the loop's own loading path accepts the file
+    assert real.noise(agent_state(tmp_path, repo)) == g  # the loop's own loading path accepts the file
     assert noise_cli.RUNS_DIR / "noise.json" == ROOT / "runs" / "loop" / "noise.json"
     assert '"runs" / "loop" / "noise.json"' in inspect.getsource(RealDeps.build)  # the loop reads that file
     r2 = go(FakeDeps(), tmp_path / "b", repo, estimator="repeats", repeats=3)
-    assert load_gate_noise(r2.path, gate_meta()).estimator == "repeats_sd"
+    assert load_gate_noise(r2.path, gate_meta(tmp_path, repo)).estimator == "repeats_sd"
 
 
 def test_driver_single_seed_default_seeds_disjoint(tmp_path, repo):
@@ -298,7 +304,7 @@ def test_driver_zero_noise_requires_allow_zero_and_gate_still_refuses(tmp_path, 
     res = go(d2, tmp_path, repo, allow_zero=True)
     assert res.written and d2.eval_calls == []  # the evaluations were cached: no second spend
     with pytest.raises(InvalidNoise):
-        load_gate_noise(res.path, gate_meta())
+        load_gate_noise(res.path, gate_meta(tmp_path, repo))
 
 
 def test_driver_lock_prevents_concurrent_with_loop(tmp_path, repo):
@@ -320,3 +326,81 @@ def test_driver_module_does_not_read_test_split():
             assert n.attr != "test", ".test attribute"
         if isinstance(n, ast.Constant) and isinstance(n.value, str):
             assert "overfit" not in n.value
+
+
+# ---------------- Task 21 Group A ----------------
+
+def _sha(p):
+    import hashlib
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def test_A1_noise_meta_includes_agent_state_hashes(tmp_path, repo):
+    from navigator.loop.state import state_hash
+    res = go(FakeDeps(), tmp_path, repo)
+    proto = json.loads(res.path.read_text())["protocol"]
+    assert proto["c_yaml_sha256"] == _sha(repo / "navigator/config/C.yaml")
+    assert proto["state_sha256"] == state_hash(repo / "navigator/loop/overrides", repo / "navigator/config/C.yaml")
+    assert proto["lessons_manifest_sha256"] == _sha(tmp_path / "dev_seed" / "MANIFEST.json")
+    from navigator.loop.gate import REQUIRED_META
+    assert {"c_yaml_sha256", "state_sha256", "lessons_manifest_sha256"} <= set(REQUIRED_META)
+    with pytest.raises(ValueError):  # a meta without the agent state cannot be checked by the gate
+        load_gate_noise(res.path, noise_meta(CFG, SPLIT.dev, BASE_YAML, _judge_prompt()))
+
+
+@pytest.mark.parametrize("change", ["c_yaml", "lessons_manifest"])
+def test_A1_gate_refuses_noise_measured_on_other_agent_state(change, tmp_path, repo):
+    res = go(FakeDeps(), tmp_path, repo)
+    real = RealDeps(CFG, tmp_path / "runs", dry_run=False, topics=SPLIT.dev, agent=None, judge_llm=None,
+                    past_search=None, future_pool=None, noise_path=res.path)
+    assert real.noise(agent_state(tmp_path, repo)).n == 5
+    if change == "c_yaml":
+        (repo / "navigator/config/C.yaml").write_text((repo / "navigator/config/C.yaml").read_text() + "# x\n")
+    else:
+        (tmp_path / "dev_seed" / "MANIFEST.json").write_text('{"n_lessons": 2}\n')
+    with pytest.raises(NoiseProtocolMismatch):
+        real.noise(agent_state(tmp_path, repo))
+
+
+def test_A1_agent_state_uses_round0_snapshot_once_written(tmp_path, repo):
+    from navigator.loop.state import write_state
+    res = go(FakeDeps(), tmp_path, repo)
+    before = agent_state(tmp_path, repo)
+    write_state(tmp_path / "runs", 0, repo / "navigator/loop/overrides", repo / "navigator/config/C.yaml", {},
+                list(SPLIT.dev))
+    (repo / "navigator/loop/overrides/synthesis.md").write_text("a kept change\n")  # later rounds change the tree
+    assert agent_state(tmp_path, repo) == before
+    assert load_gate_noise(res.path, gate_meta(tmp_path, repo)).n == 5
+
+
+def test_A2_rerun_on_allow_zero_file_exits_3_not_success(tmp_path, repo, monkeypatch, capsys):
+    from navigator import noise_cli
+    go(FakeDeps(flat=True), tmp_path, repo, allow_zero=True)
+    res = go(FakeDeps(flat=True), tmp_path, repo)  # plain rerun: resumes the zero file
+    assert res.resumed and set(res.zero_metrics) == {"mean_match", "false_gap_rate", "specificity"}
+    monkeypatch.setattr(noise_cli, "_make_deps", lambda *a: FakeDeps(flat=True))
+    monkeypatch.setattr(noise_cli, "run_noise", lambda *a, **k: res)
+    rc = noise_cli.main(["--live", "--confirm-live", *CAPS])
+    err = capsys.readouterr().err
+    assert rc == 3 and "gate REFUSES this file" in err
+
+
+def test_A5_driver_requires_lessons_manifest(tmp_path, repo):
+    (tmp_path / "dev_seed" / "MANIFEST.json").unlink()
+    d = FakeDeps()
+    with pytest.raises(EmptyLessonsStore):
+        go(d, tmp_path, repo)
+    assert d.eval_calls == [] and "guards" not in d.events
+
+
+def test_A5_driver_and_devbaseline_share_store_helper():
+    from navigator import noise_cli
+    from navigator.devbaseline import baseline
+    for mod in (noise_cli, baseline):
+        assert "has_frozen_store" in inspect.getsource(mod)
+
+
+def test_A7_driver_resume_requires_same_seeds(tmp_path, repo):
+    go(FakeDeps(), tmp_path, repo, estimator="repeats", repeats=3)
+    with pytest.raises(NoiseProtocolMismatch):  # same protocol, different n: never the stored result
+        go(FakeDeps(), tmp_path, repo, estimator="repeats", repeats=4)

@@ -86,7 +86,7 @@ class LoopDeps(Protocol):
 
     def judge_frozen(self) -> None: ...  # raise unless the judge contract matches frozen.json
 
-    def noise(self) -> NoiseResult: ...  # load_gate_noise for the CURRENT dev protocol
+    def noise(self, agent_state: dict) -> NoiseResult: ...  # load_gate_noise for the CURRENT dev protocol and agent
 
     def improver_llm(self) -> LLM: ...
 
@@ -99,15 +99,28 @@ class LoopDeps(Protocol):
                     tag: str) -> CaseOutcome: ...  # tag: "<protocol hash>/<state hash>", names the cache dir
 
 
-def noise_meta(cfg: Config, dev_topics: list[str], base_config: Path, judge_prompt: Path) -> dict:
+def agent_state_meta(loop_dir: Path, repo_root: Path) -> dict:
+    """The agent state the noise was measured on (Task 21 A1): the INITIAL C.yaml and the state sha256 at loop start
+    (round-0 snapshot if written, else the real tree; state.start_state), and the lessons MANIFEST.json sha256
+    (None when there is no manifest). A kept change does not alter these: round-0 stays the start state."""
+    from navigator.isolation import snapshot
+    from navigator.loop.state import start_state, state_hash
+    ov, cp = start_state(loop_dir, repo_root)
+    man = snapshot.DEV_SEED / "MANIFEST.json"
+    return {"c_yaml_sha256": hashlib.sha256(Path(cp).read_bytes()).hexdigest(), "state_sha256": state_hash(ov, cp),
+            "lessons_manifest_sha256": hashlib.sha256(man.read_bytes()).hexdigest() if man.exists() else None}
+
+
+def noise_meta(cfg: Config, dev_topics: list[str], base_config: Path, judge_prompt: Path,
+               agent_state: dict | None = None) -> dict:
     """The noise protocol the gate requires (gate.REQUIRED_META plus noise_definition). config_hash is scientific_config_hash(base.yaml):
-    budgets and other operational keys excluded (D53), and not C.yaml: noise is measured once on the unchanged agent
-    and stays valid as C changes."""
+    budgets and other operational keys excluded (D53). agent_state (agent_state_meta) binds the measured agent: the
+    initial C.yaml, the start state and the lessons manifest; without it load_gate_noise refuses the meta."""
     from navigator.config.loader import scientific_config_hash
     return {"agent_model": cfg.agent.model, "seeds_per_evaluation": cfg.seeds, "topics": sorted(dev_topics),
             "config_hash": scientific_config_hash(Path(base_config).read_text()),
             "judge_prompt_sha256": hashlib.sha256(Path(judge_prompt).read_bytes()).hexdigest(),
-            "metrics": list(METRICS), "noise_definition": NOISE_DEFINITION}
+            "metrics": list(METRICS), "noise_definition": NOISE_DEFINITION, **(agent_state or {})}
 
 
 def _mean(vals: list[float | None]) -> float | None:
@@ -194,14 +207,14 @@ class RealDeps:
         assert_frozen_matches(PROMPT_PATH, rec["mode"], threshold=rec["threshold"], model=self.judge.spec.model,
                               provider=self.judge.spec.provider)
 
-    def noise(self) -> NoiseResult:
+    def noise(self, agent_state: dict) -> NoiseResult:
         from navigator.scoring.judge import PROMPT_PATH
         from navigator.systems.factory import ROOT
         from navigator.topics.loader import load_split
         if not self.noise_path.exists():
             raise NoiseProtocolMismatch(f"{self.noise_path} missing: measure the noise floor of the unchanged agent "
                                         "on the dev protocol first (python -m navigator.noise_cli --live)")
-        meta = noise_meta(self.cfg, load_split().dev, ROOT / "navigator/config/base.yaml", PROMPT_PATH)
+        meta = noise_meta(self.cfg, load_split().dev, ROOT / "navigator/config/base.yaml", PROMPT_PATH, agent_state)
         return load_gate_noise(self.noise_path, meta)
 
     def improver_llm(self) -> LLM:

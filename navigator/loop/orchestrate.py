@@ -35,7 +35,7 @@ from navigator.loop.allowlist import (ALLOWED_CONFIG_KEYS, C_CONFIG, DEFAULT_ALL
                                       DisallowedChange, EmptyDiff, NotSingleChange, OversizeDiff, _COPIES,
                                       apply_diff, build_manifest, check_yaml_keys, cleanup_copy, safe_path,
                                       unlock_copy, verify_unchanged_outside_allowlist)
-from navigator.loop.deps import EvalResult, LoopDeps
+from navigator.loop.deps import EvalResult, LoopDeps, agent_state_meta
 from navigator.loop.evals import EvalInputMissing, ImproverView, TopicMismatch, ViewLeak, improver_view
 from navigator.loop.gate import (METRICS, VOCABULARY, HumanApprover, count_vetoes, decide, human_summary,
                                  improver_safe_reasons, log_decision)
@@ -92,7 +92,7 @@ def _save_spend(deps: LoopDeps, out: Path) -> None:
 
 # ---------------- preconditions and protocol ----------------
 
-def _preconditions(deps: LoopDeps, dry_run: bool, topics: list[str]) -> NoiseResult:
+def _preconditions(deps: LoopDeps, dry_run: bool, topics: list[str], out: Path, repo_root: Path) -> NoiseResult:
     """Every free check, failing closed before any LLM spend. The leak guards (they spend) are NOT here: run_loop
     calls them after the protocol check and _reconcile, inside its budget handling (N-4, N-6)."""
     check_caps(deps.spend.budgets)
@@ -107,7 +107,8 @@ def _preconditions(deps: LoopDeps, dry_run: bool, topics: list[str]) -> NoiseRes
         raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; C would not build on B")
     deps.check_inputs(topics)  # topic allowed and key papers available, before the baseline is paid for (I-1)
     deps.judge_frozen()
-    noise = deps.noise()  # NoiseProtocolMismatch unless measured for the current dev protocol
+    noise = deps.noise(agent_state_meta(out, repo_root))  # NoiseProtocolMismatch unless measured for this protocol
+    # and on this agent state (initial C.yaml, start state, lessons manifest)
     _check_llm(deps.improver_llm(), deps.cfg)  # the agent model, never the judge's (WrongImproverLLM)
     return noise
 
@@ -380,7 +381,7 @@ def _run(deps, rounds, dry_run, approver, out, repo_root, topics, allowed) -> Lo
     if (out / "frozen_round.json").exists():
         raise LoopAlreadyFrozen(f"{out / 'frozen_round.json'} exists: the loop is finished")
     _restore_spend(deps, out)
-    noise = _preconditions(deps, dry_run, topics)
+    noise = _preconditions(deps, dry_run, topics, out, repo_root)
     seeds = list(range(deps.cfg.seeds))
     ph = _protocol(deps, out, repo_root, topics, seeds)  # free: a refused resume spends nothing (N-4)
     rows = read_rounds(out)

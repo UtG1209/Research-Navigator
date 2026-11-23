@@ -791,11 +791,13 @@ COMMITTABLE = ["runs/experiment_attempts.jsonl", "runs/loop/frozen_round.json", 
                "runs/loop/vetoes.jsonl", "runs/loop/protocol.json", "runs/loop/states/round-1/state.json",
                "runs/loop/states/round-1/C.yaml", "runs/loop/states/round-1/overrides/synthesis.md",
                "runs/loop/test_eval/protocol.json", "runs/loop/test_eval/DONE.json",
-               "runs/loop/test_eval/scores/A/ML02/seed0.json", "runs/loop/test_eval/pools/ML02.json"]
+               "runs/loop/test_eval/scores/A/ML02/seed0.json", "runs/loop/test_eval/pools/ML02.json",
+               "runs/loop/noise.json"]  # Task 21 A4
 IGNORED = ["runs/loop/test_eval/gaps/A/ML02/seed0.json", "runs/loop/test_eval/arc/A/ML02/seed0/trace.jsonl",
            "runs/loop/test_eval/nulls/ML02.json", "runs/loop/test_eval/spend.json", "runs/loop/loop.lock",
            "runs/loop/evals/abc/eval.json", "runs/loop/dry/rounds.jsonl", "runs/loop/suite/cases/x.json",
-           "runs/noise.json", "runs/dry/20261122/result.json", "runs/loop/report.md", "cache/llm/x.json"]
+           "runs/noise.json", "runs/loop/dry/noise.json", "runs/loop/noise.candidate.json",
+           "runs/dry/20261122/result.json", "runs/loop/report.md", "cache/llm/x.json"]
 
 
 def test_gitignore_allows_integrity_files_and_blocks_working_dirs(tmp_path):
@@ -816,3 +818,12 @@ def test_gitignore_allows_integrity_files_and_blocks_working_dirs(tmp_path):
                         capture_output=True, text=True).stdout
     listed = {ln[3:] for ln in st.splitlines()}
     assert set(COMMITTABLE) <= listed and not set(IGNORED) & listed
+
+
+def test_A4_runbook_commits_noise_file_before_loop():
+    rb = (ROOT / "docs/runbook.md").read_text()
+    s7 = rb.index("## 7. Noise floor")
+    s8 = rb.index("## 8. Loop dry run")
+    assert "git add runs/loop/noise.json" in rb[s7:s8]
+    s10 = rb.index("## 10.")
+    assert "runs/loop/noise.json" in rb[s10:rb.index("## 11.")]
