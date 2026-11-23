@@ -49,6 +49,24 @@ Only if the team switches the agent to a local model (decisions.md D82, D85, D86
 5. Spend caps in USD do nothing for a local model (cost is 0.0). Only the wall clock limits a run; there is no wall-clock stop in code yet, so watch it (docs/cost-estimate.md, local model section).
 6. Measured in the controller's spike (Apple M4, 16 GB, qwen3:8b, thinking off): valid JSON on 9/9 gap-list prompts in all three modes (plain, `format: "json"`, a JSON schema); generation about 18.5 tokens/s plain and 15.2 tokens/s with a schema; prompt processing about 110-230 tokens/s; a ~4800-token prompt took ~76 s end to end.
 7. Errors: "did not answer ... ollama serve" means Ollama is down or a request outran `timeout_s`; "no model ... ollama pull" means the model is not pulled.
+8. Context limit (D88). Ollama silently truncates a prompt longer than `num_ctx`, so the navigator refuses instead:
+   - PromptTooLong is raised before sending when the estimate (characters / 3, an overestimate for English) plus the reply allowance (max_tokens, or 1,024) exceeds `num_ctx`.
+   - PromptTruncated is raised when Ollama's token counts reach 98 percent of `num_ctx`.
+   - In ARC, the shim answers 400 `context_length_exceeded` and the stage fails (ArcStageFailed, trace status `context_overflow`). In S, run_S raises PromptTooLong.
+   - Neither is retried. Fix by raising `ollama.num_ctx` or shortening the inputs.
+9. S's prompt size at num_ctx 16384. These are estimates from our own estimator, assuming 100-character titles and abstracts at least as long as the cap:
+
+   | single_prompt caps | Estimated tokens (plus 1,024 for the reply) | Result |
+   |---|---|---|
+   | max_papers 60, abstract_chars 1200 (default) | about 26,600 (27,600) | refused |
+   | max_papers 33, abstract_chars 1200 | about 14,700 (15,700) | fits |
+   | max_papers 48, abstract_chars 800 | about 14,900 (15,900) | fits |
+   | max_papers 25, abstract_chars 800 | about 7,800 (8,900) | fits, with room for longer titles |
+
+   Set `single_prompt.max_papers: 25` and `abstract_chars: 800` in base.yaml for a local run. The SAME caps change what S sees relative to A: S reads a subset of A's retrieved papers (the first max_papers by id, abstracts cut). Record the caps in the report (H3 caveat, D88).
+10. Raising `num_ctx` costs memory. The KV cache for qwen3:8b (36 layers, 8 KV heads, head dim 128, fp16) is 2 x 36 x 8 x 128 x 2 bytes, about 147 KB per token. That is about 2.4 GB at 16K and about 4.8 GB at 32K, on top of about 5 GB of weights. These are estimates from the architecture, not measured.
+    - At 16K, Ollama needs about 7.5 GB, so Docker 6 GB fits on 16 GB with macOS's own share.
+    - At 32K, Ollama needs about 10 GB, which leaves room for only about 4 GB of Docker. That equals the ARC container's own 4g limit and is too tight to run safely. Use 32K only with Docker stopped (S only), or after testing Ollama's KV-cache quantization (`OLLAMA_KV_CACHE_TYPE=q8_0`, roughly halves the cache, unverified here).
 
 ## 2. Docker, the ARC image and the container test
 
