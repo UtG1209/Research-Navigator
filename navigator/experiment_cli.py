@@ -7,6 +7,11 @@ One invocation counts as one round for the per-round cap.
 
 A budget stop never writes DONE.json: the experiment stays resumable; rerun with a raised cap. Prints counts and
 spend only, never a score.
+
+  uv run python -m navigator.experiment_cli --repair-attempts-log
+
+truncates ONLY a torn (incomplete) last line of runs/experiment_attempts.jsonl after printing it, and refuses
+(exit 2) if any earlier line is unparseable. It runs nothing else.
 """
 import argparse
 import logging
@@ -34,7 +39,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--per-round-cap", type=float, help="per invocation USD cap, this invocation only")
     ap.add_argument("--break-lock", action="store_true", help="remove a STALE loop.lock (its pid is dead)")
     ap.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
+    ap.add_argument("--repair-attempts-log", action="store_true",
+                    help="truncate a torn last line of the attempts log (printed first) and exit; runs nothing")
     a = ap.parse_args(argv)
+    if a.repair_attempts_log:
+        from navigator import experiment
+        try:
+            line = experiment.repair_attempts_log()
+        except ValueError as e:
+            print(f"refusing: {e}", file=sys.stderr)
+            return 2
+        print("attempts log repaired" if line is not None else "attempts log has no torn last line: unchanged")
+        return 0
     if not a.confirm_live:
         print("refusing to start the test experiment without --confirm-live", file=sys.stderr)
         return 2

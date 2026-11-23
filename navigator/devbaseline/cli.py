@@ -3,6 +3,7 @@
   uv run python -m navigator.devbaseline build-lessons --live --confirm-live --total-cap 10
   uv run python -m navigator.devbaseline run-baseline --live --confirm-live --total-cap 40
   uv run python -m navigator.devbaseline export-labeling-inputs --out labeling/inputs.json
+  uv run python -m navigator.devbaseline finalize-manifest   # only after a build-lessons crash (MANIFEST.pending.json)
 
 build-lessons and run-baseline default to a dry run (the dry topics, everything under <runs-dir>/dry/). A dry run
 still calls the LLMs, so both modes need a finite --total-cap; --live also needs --confirm-live. --per-run-cap and
@@ -20,7 +21,8 @@ from pathlib import Path
 from navigator.devbaseline.baseline import (BaselineAlreadyDone, LabelingInputError, UnfinishedBaseline,
                                             export_labeling_inputs, run_dev_baseline)
 from navigator.devbaseline.lessons import (LessonProvenanceError, LessonsStoreExists, NoLessonsHarvested,
-                                           build_dev_seed)
+                                           build_dev_seed, finalize_manifest)
+from navigator.isolation.snapshot import LessonsStoreCorrupt
 from navigator.experiment_deps import MissingInput, RealExperimentDeps
 from navigator.guards.models import LeakDetected
 from navigator.labeling.make_pairs import PromptMismatch, StaleLabelingInputs
@@ -33,7 +35,8 @@ RUNS_DIR = ROOT / "runs" / "loop"  # the loop's runs dir: the same lock as the l
 # every project refusal these commands can raise: a message on stderr and exit 2, never a traceback (review M-9)
 REFUSALS = (EmptyLessonsStore, TopicNotAllowed, ProtocolChanged, ProtocolFileCorrupt, LoopLocked, LessonProvenanceError,
             MissingInput, PromptMismatch, UnfinishedBaseline, NoLessonsHarvested, LessonsStoreExists,
-            BaselineAlreadyDone, LabelingInputError, StaleLabelingInputs, SpendCapMissing, LeakDetected, ShimPortInUse)
+            BaselineAlreadyDone, LabelingInputError, StaleLabelingInputs, SpendCapMissing, LeakDetected, ShimPortInUse,
+            LessonsStoreCorrupt)
 _FLAG = {"per_run": "--per-run-cap", "per_round": "--per-round-cap", "total": "--total-cap"}
 # docs/cost-estimate.md, per-run assumptions (input, output tokens): ARC stages 1-8, S, judge per scored run
 ARC_TOKENS, S_TOKENS, JUDGE_TOKENS = (250_000, 80_000), (30_000, 6_000), (80_000, 20_000)
@@ -125,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--new-baseline", action="store_true", help="archive a FINISHED baseline and rerun")
             p.add_argument("--archive-unfinished", action="store_true",
                            help="archive an unfinished baseline (instead of resuming it) and start over")
+    fm = sub.add_parser("finalize-manifest", help="recover a build that crashed before MANIFEST.json was final")
+    fm.add_argument("--out-dir", type=Path, default=None, help="the store dir (default navigator/lessons/dev_seed)")
     e = sub.add_parser("export-labeling-inputs")
     e.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
     e.add_argument("--out", type=Path, required=True)
@@ -137,6 +142,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run(a) -> int:
+    if a.cmd == "finalize-manifest":
+        print(f"finalized {finalize_manifest(a.out_dir)} (store sha256 matches the pending record)")
+        return 0
     if a.cmd == "export-labeling-inputs":
         p = export_labeling_inputs(a.runs_dir, a.out)
         print(f"wrote {p}; next: python -m navigator.labeling.cli make-pairs --inputs {p} --out-dir labeling")

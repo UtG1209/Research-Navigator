@@ -7,6 +7,8 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+
+from tests.conftest import write_store
 import yaml
 
 from navigator.config.loader import Budgets, ShimConfig, load_config
@@ -140,7 +142,7 @@ def run(stub, tmp_path, system="A", agent=None, **kw):
 def seed_dir(tmp_path, monkeypatch):
     d = tmp_path / "dev_seed"
     d.mkdir()
-    (d / "lessons.jsonl").write_text('{"timestamp": "2020-01-01T00:00:00+00:00", "text": "dev lesson"}\n')
+    write_store(d, '{"timestamp": "2020-01-01T00:00:00+00:00", "text": "dev lesson"}\n')
     monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", d)
     ov = tmp_path / "overrides"
     ov.mkdir()
@@ -955,7 +957,8 @@ def test_run_phase1_unchanged_by_refactor(tmp_path):
     r = run(stub, tmp_path)
     assert [c["stage"] for c in stub.calls] == list(range(1, 9)) and len(r.gaps) == 3
     ck = json.loads((tmp_path / "run" / "checkpoint.json").read_text())
-    assert set(ck) == {"system", "topic", "seed", "snapshot", "completed", "spent_usd"}  # no phase-2 keys
+    assert set(ck) == {"system", "topic", "seed", "snapshot", "completed", "spent_usd",
+                       "snapshot_created"}  # no phase-2 keys (snapshot_created: Task 21 B4)
     assert arc_runner.STAGE_NAMES == {i: arc_runner.FULL_STAGE_NAMES[i] for i in range(1, 9)}
     with pytest.raises(ValueError, match="checkpoint"):  # a phase-1 run dir is never resumed as a full run
         arc_runner.run_full("A", "graph neural nets", 0, tmp_path / "run", cfg=cfg(), agent=make_agent()[0],
@@ -1025,3 +1028,42 @@ def test_run_full_failed_stage_not_relaunched_on_resume(tmp_path):
     (tmp_path / "full" / "result.json").unlink()  # as if the host died between the checkpoint and result.json
     again = FullStub()
     assert run_full_(again, tmp_path) == r and again.calls == []
+
+
+# ---------------- Task 21 Group B ----------------
+
+def test_B1_run_phase1_refuses_store_that_mismatches_manifest(tmp_path, seed_dir):
+    from navigator.isolation.snapshot import LessonsStoreCorrupt
+    (seed_dir / "lessons.jsonl").write_text('{"text": "edited after the freeze"}\n')
+    for system in ("B", "C"):
+        stub = StubArc()
+        with pytest.raises(LessonsStoreCorrupt):
+            run(stub, tmp_path / system, system=system)
+        assert stub.calls == [] and not (tmp_path / system / "run" / "checkpoint.json").exists()
+    assert len(run(StubArc(), tmp_path / "A", system="A").gaps) == 3  # A never reads the store
+
+
+def _crash_at_2(stage, *a):
+    if stage == 2:
+        raise RuntimeError
+
+
+@pytest.mark.parametrize("system,refused", [("B", True), ("C", True), ("A", False)])
+def test_B4_resume_refuses_B_C_snapshot_older_than_60_days(system, refused, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    with pytest.raises(RuntimeError):
+        run(StubArc(on_stage=_crash_at_2), tmp_path, system=system)
+    ck = json.loads((tmp_path / "run" / "checkpoint.json").read_text())
+    assert datetime.fromisoformat(ck["snapshot_created"]) <= datetime.now(timezone.utc)
+    later = datetime.now(timezone.utc) + timedelta(days=61)
+    monkeypatch.setattr(arc_runner, "_utcnow", lambda: later)
+    stub = StubArc()
+    if refused:
+        with pytest.raises(arc_runner.SnapshotTooOld, match="90 days"):
+            run(stub, tmp_path, system=system)
+        assert stub.calls == []
+    else:
+        assert len(run(stub, tmp_path, system=system).gaps) == 3
+    monkeypatch.setattr(arc_runner, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(days=59))
+    if refused:
+        assert len(run(StubArc(), tmp_path, system=system).gaps) == 3  # 59 days: resumes

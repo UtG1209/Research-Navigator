@@ -13,6 +13,7 @@ Paths are printed repo-relative (or as <outside-repo>/<name>), never absolute.
 import hashlib
 import json
 import math
+import os
 import re
 import statistics
 import subprocess
@@ -298,9 +299,16 @@ def _integrity(rows: list[dict], bad: list[int], sha: str, ph: str) -> tuple[lis
     return out, notes
 
 
+def git_env() -> dict:
+    """The environment for git subprocesses with every GIT_* variable removed: GIT_DIR / GIT_WORK_TREE (and the
+    like) would point git at another repository than the cwd's (Task 21 B6)."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def _git(repo_root: Path, *a) -> tuple[int, str]:
     try:
-        r = subprocess.run(["git", "-C", str(repo_root), *a], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["git", "-C", str(repo_root), *a], capture_output=True, text=True, timeout=60,
+                           cwd=repo_root, env=git_env())
     except (OSError, subprocess.SubprocessError) as e:
         return 1, str(e)
     return r.returncode, r.stdout.strip()

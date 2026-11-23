@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import write_store
+
 import navigator.experiment as ex
 from navigator.config.loader import Budgets, load_config
 from navigator.experiment_deps import SystemOutput
@@ -132,7 +134,7 @@ def env(tmp_path, monkeypatch):
     HEAD["sha"] = "h1"
     seed = tmp_path / "dev_seed"
     seed.mkdir()
-    (seed / "lessons.jsonl").write_text(json.dumps({"lesson": "x"}) + "\n")
+    write_store(seed, json.dumps({"lesson": "x"}) + "\n")
     monkeypatch.setattr(_snapshot, "DEV_SEED", seed)
     return runs
 
@@ -165,7 +167,39 @@ def _split_test_reads(tree) -> list[ast.AST]:
         if isinstance(n, ast.Call) and n.args and isinstance(n.func, ast.Attribute) and n.func.attr == "get" \
                 and _is_test(n.args[0]):
             out.append(n)
+        # Task 21 B5: .pop("test"), .setdefault("test"), get/pop(key="test"), operator.attrgetter("test")
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("pop", "setdefault") \
+                and n.args and _is_test(n.args[0]):
+            out.append(n)
+        if isinstance(n, ast.Call) and any(k.arg in ("key", "name") and _is_test(k.value) for k in n.keywords):
+            out.append(n)
+        if isinstance(n, ast.Call) and _call_name(n) in ("attrgetter", "itemgetter") and any(map(_is_test, n.args)):
+            out.append(n)
     return out
+
+
+def _call_name(n: ast.Call) -> str | None:
+    return n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else None
+
+
+def _dynamic_reads(tree) -> list[ast.AST]:
+    """Computed access that could reach split.test without the literal: getattr(x, name) with a non-literal name,
+    vars(x) and x.__dict__ (Task 21 B5). Suspicious outside REVIEWED_DYNAMIC."""
+    out = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and _call_name(n) == "getattr" and len(n.args) >= 2 \
+                and not isinstance(n.args[1], ast.Constant):
+            out.append(n)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "vars":
+            out.append(n)
+        if isinstance(n, ast.Attribute) and n.attr == "__dict__":
+            out.append(n)
+    return out
+
+
+# reviewed computed-access uses (none touches a Split): Budgets / SpendTracker scopes, gate metrics, pair fields,
+# the config loader's ModelSpec fields, and vars() of labeling's ArrayVsPair result
+REVIEWED_DYNAMIC = {"config/loader.py", "llm.py", "loop/gate.py", "labeling/make_pairs.py", "labeling/cli.py"}
 
 
 LOADER_SPLIT_FUNCTIONS = {"load_split", "allowed_topic_set"}  # build Split; refuse test topics (M-1)
@@ -196,10 +230,14 @@ def test_no_other_module_reads_split_test():
             assert allowed and not bad, f"{rel} reads the test split outside {LOADER_SPLIT_FUNCTIONS}"
             continue
         assert not _split_test_reads(tree), f"{rel} reads the test split"
+        if rel not in REVIEWED_DYNAMIC:
+            assert not _dynamic_reads(tree), f"{rel} uses computed attribute access: review it, then list it"
 
 
 @pytest.mark.parametrize("src", ['s.test', 's["test"]', 'getattr(s, "test")', 'getattr(s, "test", [])',
-                                 's.get("test")', 'd.get("test", [])'])
+                                 's.get("test")', 'd.get("test", [])',
+                                 'd.pop("test")', 'd.setdefault("test", [])', 'd.get(key="test")',
+                                 'operator.attrgetter("test")(s)', 'attrgetter("test")(s)'])
 def test_static_test_catches_getattr_and_dict_access(src, tmp_path):
     f = tmp_path / "mod.py"
     f.write_text(f"def f(s, d):\n    return {src}\n")
@@ -293,7 +331,9 @@ PRECONDITIONS = {
     "frozen_round_missing": (lambda env, d, mp, tmp: (env / "frozen_round.json").unlink(), ex.MissingInput),
     "frozen_state_hash_mismatch": (lambda env, d, mp, tmp: (env / "states/round-0/C.yaml").write_text("x: 1\n"),
                                    FrozenStateMismatch),
-    "lessons_empty": (lambda env, d, mp, tmp: (_snapshot.DEV_SEED / "lessons.jsonl").unlink(), EmptyLessonsStore),
+    "lessons_empty": (lambda env, d, mp, tmp: [(_snapshot.DEV_SEED / n).unlink() for n in ("lessons.jsonl",
+                                                                                         "MANIFEST.json")],
+                      EmptyLessonsStore),
     "cap_missing": (lambda env, d, mp, tmp: setattr(d, "spend", SpendTracker(Budgets(per_run_usd=1, per_round_usd=2,
                                                                                      total_usd=float("inf")))),
                     SpendCapMissing),
@@ -1016,3 +1056,101 @@ def test_source_file_hash_in_protocol(env):
     import hashlib
     for rel, sha in src.items():
         assert sha == hashlib.sha256((ROOT / rel).read_bytes()).hexdigest(), rel
+
+
+@pytest.mark.parametrize("src", ['getattr(s, name)', 'getattr(s, "te" + "st")', '[v for v in vars(s).values()]',
+                                 'list(s.__dict__)'])
+def test_B5_static_test_flags_computed_access(src, tmp_path):
+    f = tmp_path / "mod.py"
+    f.write_text(f"def f(s, name):\n    return {src}\n")
+    assert len(_dynamic_reads(_tree(f))) == 1, src
+    f.write_text("def f(s):\n    return getattr(s, 'dev'), s.dev\n")
+    assert not _dynamic_reads(_tree(f))
+
+
+# ---------------- Task 21 Group B ----------------
+
+def test_B5_head_change_before_done_raises_protocol_changed_no_done(env):
+    from navigator.loop.state import ProtocolChanged
+    deps = FakeDeps()
+    orig = deps.score
+    calls = [0]
+
+    def score(*a):
+        calls[0] += 1
+        if calls[0] == 1:
+            HEAD["sha"] = "h2"  # a commit lands while the experiment runs
+        return orig(*a)
+    deps.score = score
+    with pytest.raises(ProtocolChanged, match="HEAD"):
+        run(deps, env)
+    assert not (env / "test_eval" / "DONE.json").exists()
+    rows = [json.loads(x) for x in ex.ATTEMPTS_LOG.read_text().splitlines()]
+    assert rows[-1]["event"] == "protocol_changed" and not any(r["event"] == "done" for r in rows)
+
+
+def test_B5_source_or_dirty_tree_change_before_done_raises(env, monkeypatch):
+    from navigator.loop.state import ProtocolChanged
+    real_sha = ex._sha
+    deps = FakeDeps()
+    orig = deps.score
+
+    def score(*a):  # from the first scoring call on, arc_runner.py reads differently
+        monkeypatch.setattr(ex, "_sha", lambda p: "changed" if str(p).endswith("arc_runner.py") else real_sha(p))
+        return orig(*a)
+    deps.score = score
+    with pytest.raises(ProtocolChanged, match="arc_runner.py"):
+        run(deps, env)
+    assert not (env / "test_eval" / "DONE.json").exists()
+    monkeypatch.setattr(ex, "_sha", real_sha)
+
+    def dirty():
+        raise ex.DirtyTree("M navigator/x.py")
+    monkeypatch.setattr(ex, "git_head", dirty)
+    c = ex._Ctx(deps, env / "test_eval", "ph", {"git_head": "h1", "source_sha256": {}}, None, [], [], [], {}, set())
+    with pytest.raises(ProtocolChanged, match="DirtyTree"):
+        ex._reverify(c)
+
+
+def test_B5_repair_attempts_log_truncates_only_torn_last_line(tmp_path, capsys):
+    f = tmp_path / "log.jsonl"
+    f.write_text('{"event": "start"}\n{"event": "unit_start"}\n{"event": "unit_fin')
+    assert ex.repair_attempts_log(f) == '{"event": "unit_fin'
+    assert f.read_text() == '{"event": "start"}\n{"event": "unit_start"}\n'
+    assert "unit_fin" in capsys.readouterr().out  # printed before truncating
+    assert ex.repair_attempts_log(f) is None and f.read_text().count("\n") == 2  # nothing more to repair
+    f.write_text('{"event": "start"}\nnot json\n{"event": "x"}\n{"torn')
+    before = f.read_bytes()
+    with pytest.raises(ValueError, match="line 2"):
+        ex.repair_attempts_log(f)
+    assert f.read_bytes() == before
+
+
+def test_B5_cli_repair_attempts_log(tmp_path, monkeypatch, capsys):
+    from navigator import experiment_cli
+    f = tmp_path / "log.jsonl"
+    f.write_text('{"event": "start"}\n{"ev')
+    monkeypatch.setattr(ex, "ATTEMPTS_LOG", f)
+    monkeypatch.setattr(experiment_cli, "_make_deps", lambda *a: pytest.fail("repair runs nothing"))
+    assert experiment_cli.main(["--repair-attempts-log"]) == 0 and f.read_text() == '{"event": "start"}\n'
+    f.write_text('bad\n{"event": "start"}\n')
+    assert experiment_cli.main(["--repair-attempts-log"]) == 2
+
+
+def test_B6_git_helpers_ignore_git_dir_and_work_tree(tmp_path, monkeypatch):
+    import subprocess
+    from navigator import report
+
+    def mk(name, msg):
+        r = tmp_path / name
+        r.mkdir()
+        for a in (["init", "-q"], ["-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty",
+                                   "-m", msg]):
+            subprocess.run(["git", "-C", str(r), *a], check=True, capture_output=True)
+        return r, subprocess.run(["git", "-C", str(r), "rev-parse", "HEAD"], capture_output=True,
+                                 text=True).stdout.strip()
+    (a, ha), (b, hb) = mk("a", "a"), mk("b", "b")
+    monkeypatch.setenv("GIT_DIR", str(b / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(b))
+    assert ex.checked_git_head(a) == ha != hb
+    assert report._git(a, "rev-parse", "HEAD") == (0, ha)

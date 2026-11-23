@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+
+from tests.conftest import write_store
 import yaml
 from pydantic import ValidationError
 
@@ -199,7 +201,7 @@ def test_harvest_variant_keeps_lessons_on_and_resets_disabled(tmp_path):
 
 
 def test_run_phase1_default_behaviour_unchanged(tmp_path, _isolate):
-    (_isolate / "lessons.jsonl").write_text(json.dumps(lesson("dev lesson")) + "\n")
+    write_store(_isolate, json.dumps(lesson("dev lesson")) + "\n")  # a frozen store has its manifest (Task 21 B1)
     a = StubArc()
     arc_run(a, tmp_path / "a", system="A")
     assert all(c["lessons"] == [] for c in a.calls) and len(a.calls) == 8
@@ -377,8 +379,7 @@ PROMPT_SHA = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
 
 @pytest.fixture
 def frozen_store(_isolate):
-    (_isolate / "lessons.jsonl").write_text(json.dumps(lesson("dev lesson")) + "\n")
-    (_isolate / "MANIFEST.json").write_text("{}")
+    write_store(_isolate, json.dumps(lesson("dev lesson")) + "\n")  # a manifest that verifies (Task 21 B1)
     return _isolate
 
 
@@ -775,3 +776,86 @@ def test_cli_refusals_exit_2_without_traceback(tmp_path, cli_deps, monkeypatch, 
     assert cli.main(args) == 2
     err = capsys.readouterr().err
     assert "refusing" in err and type(exc).__name__ in err and "Traceback" not in err
+
+
+# ---------------- Task 21 Group B ----------------
+
+def test_B1_build_writes_pending_manifest_first_then_store_then_renames(tmp_path, monkeypatch):
+    order = []
+    real = ls.atomic_write_text
+    monkeypatch.setattr(ls, "atomic_write_text", lambda p, t: order.append(Path(p).name) or real(p, t))
+    real_replace = ls.os.replace
+    monkeypatch.setattr(ls.os, "replace", lambda a, b: order.append(f"rename {Path(a).name}->{Path(b).name}")
+                        or real_replace(a, b))
+    rep = build(FakeDeps(), tmp_path)
+    tail = [x for x in order if ("MANIFEST" in x or x == "lessons.jsonl") and not x.startswith("rename .")]
+    assert tail == ["MANIFEST.pending.json", "lessons.jsonl", "rename MANIFEST.pending.json->MANIFEST.json"]
+    assert not (rep.store.parent / "MANIFEST.pending.json").exists()
+
+
+def test_B1_crash_between_store_and_manifest_is_recoverable(tmp_path, monkeypatch, capsys):
+    from navigator.devbaseline import cli
+    from navigator.isolation.snapshot import LessonsStoreCorrupt, store_files
+    real_replace = ls.os.replace
+
+    def crash(a, b):
+        if Path(b).name == "MANIFEST.json":
+            raise KeyboardInterrupt  # the process dies after the store was written
+        return real_replace(a, b)
+    monkeypatch.setattr(ls.os, "replace", crash)
+    with pytest.raises(KeyboardInterrupt):
+        build(FakeDeps(), tmp_path)
+    monkeypatch.setattr(ls.os, "replace", real_replace)
+    out = tmp_path / "store"
+    assert (out / "MANIFEST.pending.json").exists() and (out / "lessons.jsonl").exists()
+    with pytest.raises(LessonsStoreCorrupt, match="finalize-manifest"):
+        store_files(out)  # every reader refuses the unfinished store
+    with pytest.raises(ls.LessonsStoreExists, match="finalize-manifest"):
+        build(FakeDeps(), tmp_path)
+    assert cli.main(["finalize-manifest", "--out-dir", str(out)]) == 0
+    assert [f.name for f in store_files(out)] == ["lessons.jsonl"] and not (out / "MANIFEST.pending.json").exists()
+    assert out.stat().st_mode & 0o222 == 0
+
+
+def test_B1_finalize_refuses_when_store_sha_differs(tmp_path):
+    out = tmp_path / "s"
+    out.mkdir()
+    (out / "lessons.jsonl").write_text('{"a": 1}\n')
+    (out / "MANIFEST.pending.json").write_text(json.dumps({"lessons_file": "lessons.jsonl", "store_sha256": "0" * 64}))
+    from navigator.isolation.snapshot import LessonsStoreCorrupt
+    with pytest.raises(LessonsStoreCorrupt):
+        ls.finalize_manifest(out)
+    assert not (out / "MANIFEST.json").exists()
+    from navigator.devbaseline import cli
+    assert cli.main(["finalize-manifest", "--out-dir", str(out)]) == 2
+
+
+def test_B2_store_directory_is_read_only(tmp_path):
+    rep = build(FakeDeps(), tmp_path)
+    d = rep.store.parent
+    assert d.stat().st_mode & 0o222 == 0
+    with pytest.raises(PermissionError):
+        (d / "stray.jsonl").write_text("{}\n")
+
+
+def test_B3_lesson_naming_a_non_dev_topic_area_is_refused(tmp_path):
+    from navigator.topics.loader import topic_area
+    leak = topic_area(TEST_TOPIC)
+    deps = FakeDeps(lessons=lambda t, k: [lesson(f"compare with {leak.upper()} results")])
+    with pytest.raises(ls.LessonLeak, match=TEST_TOPIC):
+        build(deps, tmp_path)
+    assert not (tmp_path / "store").exists() or not list((tmp_path / "store").iterdir())
+    ok = FakeDeps(lessons=lambda t, k: [lesson(f"about {topic_area(DEV[0])}")])  # a dev topic of this build: fine
+    assert build(ok, tmp_path / "ok").n_lessons == 1
+
+
+def test_B3_infra_failure_lessons_flagged_not_dropped(tmp_path):
+    deps = FakeDeps(lessons=lambda t, k: [lesson("Stage literature_collect failed: timeout"),
+                                          lesson(f"{t} docker container exited 137"),
+                                          lesson(f"{t} prefer narrower queries", sev="warning")])
+    rep = build(deps, tmp_path)
+    man = json.loads(rep.manifest.read_text())
+    flagged = {f["description"] for f in man["infra_flagged"]}
+    assert "Stage literature_collect failed: timeout" in flagged and any("docker" in x for x in flagged)
+    assert not any("narrower" in x for x in flagged)
+    assert rep.n_lessons == 5  # nothing dropped: 1 shared timeout + 2 docker + 2 query lessons

@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.conftest import write_store
 import yaml
 
 from navigator.isolation.snapshot import SnapshotExists, build_arc_config, snapshot_for
@@ -24,7 +26,7 @@ def _proxy():
 def seed_dir(tmp_path, monkeypatch):
     d = tmp_path / "dev_seed"
     d.mkdir()
-    (d / "lessons.jsonl").write_text('{"timestamp": "2020-01-01T00:00:00+00:00", "text": "x"}\n')
+    write_store(d, '{"timestamp": "2020-01-01T00:00:00+00:00", "text": "x"}\n')
     (d / "README.md").write_text("doc")
     monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", d)
     return d
@@ -306,3 +308,43 @@ def test_proxy_logs_each_search_with_papers(tmp_path, monkeypatch):
     p.log_search("q2", 5, [])
     rows = [json.loads(ln) for ln in log.read_text().splitlines()]
     assert rows == [{"q": "q1", "limit": 5, "papers": [{"id": "a", "title": "A"}]}, {"q": "q2", "limit": 5, "papers": []}]
+
+
+# ---------------- Task 21 Group B ----------------
+
+def test_B1_snapshot_refuses_store_that_mismatches_manifest(tmp_path, seed_dir):
+    from navigator.isolation.snapshot import LessonsStoreCorrupt
+    (seed_dir / "lessons.jsonl").write_text('{"text": "tampered"}\n')
+    for system in ("B", "C"):
+        with pytest.raises(LessonsStoreCorrupt):
+            snapshot_for(system, "t", 0, tmp_path / "runs")
+    assert not (tmp_path / "runs").exists() or not list((tmp_path / "runs").iterdir())  # nothing half-created
+    snapshot_for("A", "t", 0, tmp_path / "runs")  # A never reads the store
+
+
+@pytest.mark.parametrize("case", ["no manifest", "pending manifest", "unreadable manifest"])
+def test_B1_snapshot_refuses_unverifiable_store(case, tmp_path, seed_dir):
+    from navigator.isolation.snapshot import LessonsStoreCorrupt
+    if case == "no manifest":
+        (seed_dir / "MANIFEST.json").unlink()
+    elif case == "pending manifest":
+        (seed_dir / "MANIFEST.json").rename(seed_dir / "MANIFEST.pending.json")
+    else:
+        (seed_dir / "MANIFEST.json").write_text("{}")
+    with pytest.raises(LessonsStoreCorrupt):
+        snapshot_for("B", "t", 0, tmp_path / "runs")
+
+
+def test_B2_snapshot_copies_only_manifest_files(tmp_path, seed_dir):
+    (seed_dir / "stray.jsonl").write_text('{"text": "not in the manifest"}\n')
+    p = snapshot_for("B", "t", 0, tmp_path / "runs")
+    assert sorted(f.name for f in (p / "evolution").iterdir()) == ["lessons.jsonl"]
+    assert "not in the manifest" not in (p / "evolution" / "lessons.jsonl").read_text()
+
+
+def test_B4_snapshot_restamps_2020_lesson_so_it_is_visible(tmp_path, seed_dir):
+    from datetime import datetime, timedelta, timezone
+    p = snapshot_for("B", "t", 0, tmp_path / "runs")
+    rec = json.loads((p / "evolution" / "lessons.jsonl").read_text())
+    ts = datetime.fromisoformat(rec["timestamp"])
+    assert rec["text"] == "x" and datetime.now(timezone.utc) - ts < timedelta(minutes=5)  # inside ARC's 90 days

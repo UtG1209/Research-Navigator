@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import write_store
+
 from navigator.config.loader import Budgets, load_config
 from navigator.llm import LLM, BudgetExceeded, SpendTracker
 from navigator.loop import allowlist, orchestrate
@@ -161,7 +163,7 @@ def repo(tmp_path):
 def ready(tmp_path, monkeypatch):
     seed = tmp_path / "dev_seed"
     seed.mkdir()
-    (seed / "lessons.jsonl").write_text('{"text": "dev lesson"}\n')
+    write_store(seed, '{"text": "dev lesson"}\n')
     monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", seed)
     monkeypatch.setattr(orchestrate, "load_key_papers", lambda t, allow_proposed=False: [{"key": "doi:10.1234/x"}])
     copies = dict(allowlist._COPIES)  # other test modules may leave their own registered copies
@@ -220,7 +222,7 @@ PRECONDITIONS = {
                                                      _raise(TopicsChanged("x"))), TopicsChanged),
     "key papers not reviewed": (lambda d, mp, tmp: mp.setattr(orchestrate, "load_key_papers",
                                                               _raise(KeyPapersNotReviewed("x"))), KeyPapersNotReviewed),
-    "lessons empty": (lambda d, mp, tmp: [p.unlink() for p in (tmp / "dev_seed").glob("*.jsonl")], EmptyLessonsStore),
+    "lessons empty": (lambda d, mp, tmp: [p.unlink() for p in (tmp / "dev_seed").glob("*.json*")], EmptyLessonsStore),
     "noise protocol mismatch": (lambda d, mp, tmp: setattr(d, "noise_error", NoiseProtocolMismatch("x")),
                                 NoiseProtocolMismatch),
     "spend cap missing": (lambda d, mp, tmp: setattr(d, "spend", SpendTracker(Budgets(

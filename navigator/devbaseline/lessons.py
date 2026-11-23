@@ -15,13 +15,22 @@ Layout of <loop dir>/dev_seed_harvest/ (loop dir = runs_dir, or runs_dir/dry in 
   spend.json                    cumulative USD
 The store (out_dir, default navigator/lessons/dev_seed/; in a dry run always <runs_dir>/dry/lessons/dev_seed/):
   lessons.jsonl   ARC's EvolutionStore format, one LessonEntry.to_dict() per line (json.dumps, ensure_ascii=False);
-                  written once, read-only (chmod a-w). snapshot_for copies every *.jsonl here into B and C snapshots.
-  MANIFEST.json   counts, source topics, seeds, store sha256, ARC commit, config hash, provenance per store line
+                  written once, read-only (chmod a-w, the directory too). snapshot_for copies ONLY the file
+                  MANIFEST.json names, after checking its sha256 (LessonsStoreCorrupt), into B and C snapshots.
+  MANIFEST.json   counts, source topics, seeds, store sha256, ARC commit, config hash, provenance per store line,
+                  infra_flagged (lessons that look like container/timeout/network failures, for human review)
                   (not .jsonl: it never reaches ARC).
+Write order (Task 21 B1): MANIFEST.pending.json first, then the store, then the pending file is renamed to
+MANIFEST.json. A crash in between leaves MANIFEST.pending.json, which every reader refuses; `python -m
+navigator.devbaseline finalize-manifest` recovers it only if the store's sha256 matches the pending record.
+Before anything is written, a lesson naming the area string of any topic outside this build (topics.json, all 25
+topics, by id only; the split is not read) is refused (LessonLeak).
 """
 import hashlib
 import json
 import logging
+import os
+import re
 import stat
 from collections import Counter
 from dataclasses import dataclass, field
@@ -33,7 +42,8 @@ from navigator.llm import BudgetExceeded
 from navigator.loop.state import (atomic_write_text, budget_scope, check_caps, check_protocol, loop_dir, loop_lock,
                                   protocol_hash, restore_spend, save_spend)
 from navigator.systems.arc_runner import HARVEST_VARIANT, ArcStageFailed
-from navigator.topics.loader import TopicNotAllowed, allowed_topic_set, topic_area
+from navigator.isolation.snapshot import MANIFEST, PENDING_MANIFEST, LessonsStoreCorrupt
+from navigator.topics.loader import TopicNotAllowed, allowed_topic_set, load_topics, topic_area
 
 log = logging.getLogger(__name__)
 # vendor researchclaw/evolution.py LessonEntry, in field order (no import: researchclaw is not installed on the host;
@@ -52,6 +62,62 @@ class NoLessonsHarvested(RuntimeError):
 
 class LessonProvenanceError(RuntimeError):
     pass
+
+
+class LessonLeak(LessonProvenanceError):
+    """A lesson names the area of a topic outside this build (a test or dry topic in a live build)."""
+
+
+# shortcut: keyword match only, so a flag is a prompt for human review, never a drop; widen if reviews find misses
+INFRA_PATTERN = re.compile(r"docker|container|timed? ?out|timeout|connection (?:refused|reset|error|aborted)|"
+                           r"network|unreachable|\bdns\b|proxy error|http(?: error)? ?5\d\d|\b50[234]\b|"
+                           r"rate.?limit|\b429\b|econn", re.I)
+
+
+def check_topic_leaks(rows: list[dict], build_topics: frozenset[str]) -> None:
+    """Refuse (LessonLeak) a lesson whose text contains the area string of any topic not in build_topics. Areas come
+    from topics.json (all 25 topics, by id); the test split is never read."""
+    other = {t.id: t.area.casefold() for t in load_topics() if t.id not in build_topics}
+    for i, r in enumerate(rows):
+        text = " ".join(str(v) for v in r.values()).casefold()
+        if hit := sorted(tid for tid, area in other.items() if area and area in text):
+            raise LessonLeak(f"lesson {i} ({r.get('description', '')[:80]!r}) names the area of topic(s) {hit} "
+                             "outside this build: no store was written")
+
+
+def infra_flags(rows: list[dict]) -> list[dict]:
+    """Lessons that look like infrastructure failures (container, timeout, network): kept, but listed in
+    MANIFEST.json["infra_flagged"] for human review."""
+    out = []
+    for i, r in enumerate(rows):
+        if m := INFRA_PATTERN.search(f"{r.get('description', '')} {r.get('stage_name', '')}"):
+            out.append({"index": i, "match": m.group(0), "description": r.get("description", "")[:300]})
+    return out
+
+
+def _read_only(p: Path) -> None:
+    p.chmod(p.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+
+
+def finalize_manifest(out_dir: Path | None = None) -> Path:
+    """Recover a build that crashed after writing MANIFEST.pending.json: recompute the store's sha256 and rename the
+    pending manifest to MANIFEST.json ONLY if it matches the pending record (LessonsStoreCorrupt otherwise)."""
+    d = Path(out_dir if out_dir is not None else _snapshot.DEV_SEED)
+    pending, manifest = d / PENDING_MANIFEST, d / MANIFEST
+    if not pending.exists():
+        raise LessonsStoreCorrupt(f"{pending} does not exist: nothing to finalize")
+    if manifest.exists():
+        raise LessonsStoreCorrupt(f"both {pending} and {manifest} exist: resolve by hand (decisions.md)")
+    m = json.loads(pending.read_text())
+    store = d / m["lessons_file"]
+    if not store.is_file():
+        raise LessonsStoreCorrupt(f"{store} was never written: delete {pending} and run build-lessons again")
+    if hashlib.sha256(store.read_bytes()).hexdigest() != m["store_sha256"]:
+        raise LessonsStoreCorrupt(f"{store} does not match the store_sha256 in {pending}: not finalized")
+    os.replace(pending, manifest)
+    for f in (store, manifest, d):
+        _read_only(f)
+    return manifest
 
 
 @dataclass
@@ -166,6 +232,9 @@ def build_dev_seed(deps, *, dev_topics: list[str], seeds: list[int], out_dir: Pa
     max_lessons = deps.cfg.lessons.max_lessons
     work = base / "dev_seed_harvest"
     with loop_lock(base, break_lock):
+        if (out_dir / PENDING_MANIFEST).exists() and _nonempty_store(out_dir):
+            raise LessonsStoreExists(f"{out_dir} holds a store and {PENDING_MANIFEST}: the last build crashed before "
+                                     "its manifest was final; run `python -m navigator.devbaseline finalize-manifest`")
         if _nonempty_store(out_dir):
             raise LessonsStoreExists(f"{out_dir} already holds a lessons store; it is written once and never "
                                      "rebuilt (decisions.md D61)")
@@ -226,10 +295,12 @@ def _write(rep, work, out_dir, topics, seeds, allowed, max_lessons, ph, deps, dr
             "was written. Options (team decision, record it in decisions.md): (1) run more seeds; (2) keep B and "
             "report it as identical to A; (3) drop B from the comparison and say why; (4) define another, "
             "pre-registered lessons source.")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    store, manifest = out_dir / "lessons.jsonl", out_dir / "MANIFEST.json"
-    atomic_write_text(store, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r, _ in kept))
     rows = [r for r, _ in kept]
+    check_topic_leaks(rows, allowed)  # before anything is written
+    infra = infra_flags(rows)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    store, manifest = out_dir / "lessons.jsonl", out_dir / MANIFEST
+    text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r, _ in kept)
     by_cat = dict(sorted(Counter(r["category"] for r in rows).items()))
     src = sorted({p["topic"] for _, provs in kept for p in provs})
     proto = json.loads((work / "protocol.json").read_text())
@@ -238,19 +309,27 @@ def _write(rep, work, out_dir, topics, seeds, allowed, max_lessons, ph, deps, dr
            "stage and description", "by_category": by_cat,
            "by_severity": dict(sorted(Counter(r["severity"] for r in rows).items())),
            "source_topics": src, "seeds": seeds, "topics_run": topics, "dry_run": dry_run,
-           "store_sha256": hashlib.sha256(store.read_bytes()).hexdigest(), "arc_commit": proto["arc_commit"],
+           "store_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "arc_commit": proto["arc_commit"],
            "config_hash": proto.get("base_yaml_scientific_sha256") or protocol_hash(proto), "protocol_hash": ph,
            "variant": HARVEST_VARIANT, "created": _now(), "units": units, "guards": guards,
-           "provenance": [provs for _, provs in kept]}
-    atomic_write_text(manifest, json.dumps(man, indent=2))
-    for f in (store, manifest):  # read-only: the store is frozen (commit it; never edit it)
-        f.chmod(f.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+           "provenance": [provs for _, provs in kept], "infra_flagged": infra}
+    pending = out_dir / PENDING_MANIFEST
+    atomic_write_text(pending, json.dumps(man, indent=2))  # first: a crash after this is recoverable (B1)
+    atomic_write_text(store, text)
+    if hashlib.sha256(store.read_bytes()).hexdigest() != man["store_sha256"]:
+        raise LessonsStoreCorrupt(f"{store} was not written as recorded in {pending}")
+    os.replace(pending, manifest)
+    for f in (store, manifest, out_dir):  # read-only, the directory too: the store is frozen (commit it)
+        _read_only(f)
     rep.store, rep.manifest, rep.n_lessons, rep.by_category, rep.source_topics = store, manifest, len(rows), by_cat, src
     rep.summary = (f"dev_seed store: {len(rows)} lessons ({n_harvested} harvested, {len(merged)} after removing "
                    f"duplicates, cap {max_lessons}); categories {by_cat}; from topics {', '.join(src)}; "
                    f"written to {store} (read-only).")
     log.info(rep.summary)
     print(rep.summary)
+    if infra:
+        print(f"REVIEW: {len(infra)} lesson(s) look like infrastructure failures (container, timeout, network); "
+              f"listed in {manifest} under infra_flagged. They are kept; the team decides (decisions.md).")
     if set(by_cat) <= {"pipeline", "system"}:
         print("note: every lesson is a pipeline or system note, not a research lesson; B may stay close to A.")
     return rep

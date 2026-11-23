@@ -100,6 +100,33 @@ class GapParseError(ValueError):
     pass
 
 
+class SnapshotTooOld(RuntimeError):
+    """A B/C run would resume from a snapshot older than MAX_SNAPSHOT_AGE_DAYS: ARC drops lessons older than about
+    90 days (their timestamps are re-stamped only when the snapshot is created), so B/C would silently lose them."""
+
+
+MAX_SNAPSHOT_AGE_DAYS = 60  # well inside ARC's ~90-day lesson expiry (Task 21 B4)
+
+
+def _utcnow():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc)
+
+
+def _check_snapshot_age(system: str, run_dir: Path, ck: dict) -> None:
+    if system not in ("B", "C"):
+        return
+    from datetime import datetime, timezone
+    created = ck.get("snapshot_created")
+    t = datetime.fromisoformat(created) if created else datetime.fromtimestamp(
+        (run_dir / "evolution_seed").stat().st_mtime, timezone.utc)  # checkpoints from before Task 21
+    age = (_utcnow() - t).days
+    if age > MAX_SNAPSHOT_AGE_DAYS:
+        raise SnapshotTooOld(f"{run_dir}: its snapshot was created {age} days ago (> {MAX_SNAPSHOT_AGE_DAYS}); ARC "
+                             "drops lessons older than about 90 days, so resuming would run without the dev lessons. "
+                             "Do not resume it: record this in decisions.md and start the unit in a new run dir.")
+
+
 def docker_launch(cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s, run_label) -> ExitInfo:
     return run_in_container(cmd, workdir, {}, timeout_s, tag=tag, proxy_log_dir=proxy_log_dir, shim_port=shim_port,
                             label=run_label)
@@ -244,7 +271,7 @@ def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, override
     snap = snapshot_for(arc_system, topic, seed, run_dir)  # raises SnapshotExists rather than reuse unknown state
     prepare_arc_config(arc_system, snap, overrides_dir, config_path)
     shutil.copytree(snap / "evolution", run_dir / "evolution_seed")
-    ck = {**ident, "snapshot": snap.name, "completed": [], "spent_usd": 0.0}
+    ck = {**ident, "snapshot": snap.name, "completed": [], "spent_usd": 0.0, "snapshot_created": _utcnow().isoformat()}
     _save(run_dir, ck)
     return ck
 
@@ -282,7 +309,10 @@ def _check_config_path(config_path: Path | None, states_dir: Path | None = None)
 
 
 def _check_lessons(system: str, allow_empty: bool) -> None:
-    if system not in ("A", HARVEST_VARIANT) and not allow_empty and not list(_snapshot.DEV_SEED.glob("*.jsonl")):
+    """B/C: the store must match its MANIFEST.json (LessonsStoreCorrupt, always) and be non-empty (unless allowed)."""
+    if system in ("A", HARVEST_VARIANT):
+        return
+    if not _snapshot.store_files() and not allow_empty:
         raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons file; {system} would equal A "
                                 "(pass allow_empty_lessons=True only for a dry run)")
 
@@ -349,6 +379,8 @@ def _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll
         _open_checkpoint(system, topic, seed, run_dir, phase=phase)  # identity check before returning a result
         return model.model_validate_json(done.read_text())
     _check_lessons(system, allow_empty_lessons)
+    if (run_dir / "checkpoint.json").exists():  # a resume: refuse a B/C snapshot whose lessons may have expired
+        _check_snapshot_age(system, run_dir, json.loads((run_dir / "checkpoint.json").read_text()))
     with _shim_session(cfg, agent, docker) as (shim, run_label):
         ck = _open_checkpoint(system, topic, seed, run_dir, overrides_dir, config_path, phase)
         snap, log = run_dir / ck["snapshot"], run_dir / "proxy" / "proxy.jsonl"

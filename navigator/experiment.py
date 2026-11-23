@@ -40,8 +40,9 @@ from pathlib import Path
 from navigator.experiment_deps import ExperimentDeps, MissingInput, SystemOutput
 from navigator.isolation import snapshot as _snapshot
 from navigator.llm import BudgetExceeded
-from navigator.loop.state import (FrozenState, FrozenStateMismatch, atomic_write_text, budget_scope, check_caps,
-                                  check_protocol, load_frozen_state, loop_lock, restore_spend, save_spend, state_hash)
+from navigator.loop.state import (FrozenState, FrozenStateMismatch, ProtocolChanged, atomic_write_text, budget_scope,
+                                  check_caps, check_protocol, load_frozen_state, loop_lock, restore_spend, save_spend,
+                                  state_hash)
 from navigator.loop.state import load_unit as _load, write_once as _write_once  # shared with the dev baseline
 from navigator.scoring import freeze
 from navigator.scoring.metrics import MIN_POOL
@@ -87,7 +88,8 @@ def checked_git_head(root: Path, git: str = "git") -> str:
     Fails closed: no git, not a repo, or any git error raises GitUnavailable."""
     def g(*a):
         try:
-            r = subprocess.run([git, "-C", str(root), *a], capture_output=True, text=True, timeout=60)
+            r = subprocess.run([git, "-C", str(root), *a], capture_output=True, text=True, timeout=60, cwd=root,
+                               env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})  # B6
         except (OSError, subprocess.SubprocessError) as e:
             raise GitUnavailable(f"git could not run ({e}): the code version cannot be checked") from None
         if r.returncode:
@@ -110,6 +112,38 @@ def _log_rows() -> list[dict]:
     if not f.exists():
         return []
     return [json.loads(x) for x in f.read_text().splitlines() if x.strip()]  # a torn last line fails closed
+
+
+def repair_attempts_log(path: Path | None = None, out=print) -> str | None:
+    """Truncate ONLY a final incomplete line (no trailing newline and not valid JSON) of the attempts log, after
+    printing it; returns that line, or None when there is nothing to repair. Refuses (ValueError) if any other line
+    is unparseable: those are not a torn append, and the log is never rewritten otherwise."""
+    f = Path(path if path is not None else ATTEMPTS_LOG)
+    if not f.exists():
+        return None
+    data = f.read_bytes()
+    cut = data.rfind(b"\n") + 1  # 0 when there is no newline at all
+    complete, tail = data[:cut], data[cut:]
+    for i, ln in enumerate(complete.decode("utf-8", "replace").splitlines()):
+        if ln.strip():
+            try:
+                json.loads(ln)
+            except ValueError:
+                raise ValueError(f"{f} line {i + 1} is unparseable and is not the last line: not repaired") from None
+    if not tail.strip():
+        return None
+    try:
+        json.loads(tail)
+        return None  # a complete record that only lacks its newline: nothing torn
+    except ValueError:
+        pass
+    line = tail.decode("utf-8", "replace")
+    out(f"truncating the torn last line of {f}: {line!r}")
+    with f.open("r+b") as fh:
+        fh.truncate(cut)
+        fh.flush()
+        os.fsync(fh.fileno())
+    return line
 
 
 def _append(row: dict) -> None:
@@ -194,7 +228,7 @@ def _preconditions(deps: ExperimentDeps, runs_dir: Path, order: list[str]) -> Fr
     assert_topics_frozen()
     deps.judge_frozen()
     state = load_frozen_state(runs_dir)  # verifies the snapshot hash and recomputes the dev-only selection
-    if {"B", "C"} & set(order) and not list(_snapshot.DEV_SEED.glob("*.jsonl")):
+    if {"B", "C"} & set(order) and not _snapshot.has_frozen_store():
         raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; B would equal A and C would not build on B")
     check_caps(deps.spend.budgets)
     return state
@@ -389,6 +423,7 @@ def _run(deps, out, ph, proto, state, topics, seeds, order, base, finished) -> E
             _null_unit(c, i, t, pools)
         if state_hash(state.overrides_dir, state.config_path) != state.sha256:
             raise FrozenStateMismatch("the frozen state changed during the test experiment")
+        _reverify(c)  # B5: the code the protocol recorded is still the code on disk, else no DONE.json
         res.done = _done(c, pools, started)
         _append({"event": "done", **base})
     except BudgetExceeded as e:  # resumable; DONE.json is never written on a budget stop
@@ -399,6 +434,23 @@ def _run(deps, out, ph, proto, state, topics, seeds, order, base, finished) -> E
         save_spend(deps.spend, out)
         res.units_run = c.units_run
     return res
+
+
+def _reverify(c: _Ctx) -> None:
+    """Just before DONE.json: the tree is still clean, HEAD and the source-file sha256s still those of the protocol.
+    Any change since the start raises ProtocolChanged (logged) and DONE.json is not written."""
+    try:
+        head = git_head()
+    except (DirtyTree, GitUnavailable) as e:
+        why = f"the git tree can no longer be verified as at the start ({type(e).__name__}: {e})"
+    else:
+        src = {f"navigator/{r}": _sha(ROOT / "navigator" / r) for r in SOURCE_FILES}
+        changed = sorted(k for k in src if src[k] != c.proto["source_sha256"].get(k))
+        why = (f"git HEAD moved from {c.proto['git_head']} to {head}" if head != c.proto["git_head"] else
+               f"source files changed: {changed}" if changed else None)
+    if why:
+        _append({"event": "protocol_changed", "reason": why[:500], **c.base})
+        raise ProtocolChanged(f"{why}: the test experiment is not marked done (no DONE.json)")
 
 
 def _done(c: _Ctx, pools: dict[str, list[Paper]], started: str) -> dict:

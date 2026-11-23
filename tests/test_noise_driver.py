@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import write_store
+
 from navigator.config.loader import Budgets, load_config
 from navigator.llm import BudgetExceeded, SpendTracker
 from navigator.loop.deps import EvalResult, RealDeps, RunEval, noise_meta
@@ -78,8 +80,7 @@ def repo(tmp_path):
 def ready(tmp_path, monkeypatch):
     seed = tmp_path / "dev_seed"
     seed.mkdir()
-    (seed / "lessons.jsonl").write_text('{"text": "dev lesson"}\n')
-    (seed / "MANIFEST.json").write_text('{"n_lessons": 1}\n')
+    write_store(seed, '{"text": "dev lesson"}\n')
     monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", seed)
 
 
@@ -180,7 +181,7 @@ PRECONDITIONS = {
     "topics changed": (lambda d, mp, tmp, repo: mp.setattr("navigator.noise_cli.assert_topics_frozen",
                                                            _raise(TopicsChanged("x"))), TopicsChanged),
     "judge not frozen": (lambda d, mp, tmp, repo: setattr(d, "judge_error", JudgeNotFrozen("x")), JudgeNotFrozen),
-    "lessons empty": (lambda d, mp, tmp, repo: [p.unlink() for p in (tmp / "dev_seed").glob("*.jsonl")],
+    "lessons empty": (lambda d, mp, tmp, repo: [p.unlink() for p in (tmp / "dev_seed").glob("*.json*")],
                       EmptyLessonsStore),
     "not the unchanged agent": (lambda d, mp, tmp, repo: (repo / "navigator/loop/overrides/x.md").write_text("y"),
                                 StateMismatch),
@@ -388,7 +389,8 @@ def test_A2_rerun_on_allow_zero_file_exits_3_not_success(tmp_path, repo, monkeyp
 def test_A5_driver_requires_lessons_manifest(tmp_path, repo):
     (tmp_path / "dev_seed" / "MANIFEST.json").unlink()
     d = FakeDeps()
-    with pytest.raises(EmptyLessonsStore):
+    from navigator.isolation.snapshot import LessonsStoreCorrupt
+    with pytest.raises(LessonsStoreCorrupt):  # lessons without a manifest cannot be verified (Task 21 B1)
         go(d, tmp_path, repo)
     assert d.eval_calls == [] and "guards" not in d.events
 

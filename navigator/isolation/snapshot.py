@@ -20,16 +20,48 @@ class SnapshotExists(FileExistsError):
     pass
 
 
+class LessonsStoreCorrupt(RuntimeError):
+    """The dev_seed store does not match its MANIFEST.json (sha256), has no manifest, or a build never finished."""
+
+
+MANIFEST, PENDING_MANIFEST = "MANIFEST.json", "MANIFEST.pending.json"
+
+
 ARC_ISOLATION = {"web_search": {"enabled": False, "enable_scholar": False, "enable_crawling": False,
                                 "enable_pdf_extraction": False}}
 # ARC's LLM traffic goes to the proxy, which forwards /llm/v1/* to the host shim; ARC holds no key (D27).
 ARC_LLM = {"base_url": "http://search-proxy:8080/llm/v1", "api_key": "", "fallback_models": []}
 
 
-def has_frozen_store(dev_seed: Path | None = None) -> bool:
-    """A frozen lessons store: at least one *.jsonl AND its MANIFEST.json (devbaseline, noise driver)."""
+def store_files(dev_seed: Path | None = None) -> list[Path]:
+    """The store files MANIFEST.json names, after checking the store's sha256 against it (Task 21 B1, B2). No
+    manifest and no *.jsonl: an empty store ([]). A *.jsonl without a manifest, a leftover MANIFEST.pending.json
+    (unfinished build: python -m navigator.devbaseline finalize-manifest), a missing store file or a sha256
+    mismatch raise LessonsStoreCorrupt. Stray *.jsonl files the manifest does not name are never returned."""
     d = Path(dev_seed) if dev_seed is not None else DEV_SEED
-    return bool(list(d.glob("*.jsonl"))) and (d / "MANIFEST.json").exists()
+    if (d / PENDING_MANIFEST).exists():
+        raise LessonsStoreCorrupt(f"{d / PENDING_MANIFEST} exists: the store build did not finish; run "
+                                  "`python -m navigator.devbaseline finalize-manifest` (docs/runbook.md step 4)")
+    man = d / MANIFEST
+    if not man.exists():
+        if list(d.glob("*.jsonl")):
+            raise LessonsStoreCorrupt(f"{d} holds lessons but no {MANIFEST}: the store cannot be verified")
+        return []
+    try:
+        m = json.loads(man.read_text())
+        name, sha = m["lessons_file"], m["store_sha256"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise LessonsStoreCorrupt(f"{man} is unreadable: {e}") from None
+    f = d / str(name)
+    if Path(str(name)).name != name or not f.is_file() or hashlib.sha256(f.read_bytes()).hexdigest() != sha:
+        raise LessonsStoreCorrupt(f"{f} does not match the store_sha256 in {man}: the frozen store was changed")
+    return [f]
+
+
+def has_frozen_store(dev_seed: Path | None = None) -> bool:
+    """A non-empty frozen lessons store whose MANIFEST.json verifies (store_files; LessonsStoreCorrupt otherwise).
+    Used by devbaseline, the noise driver, the loop and the experiment before any spend."""
+    return bool(store_files(dev_seed))
 
 
 def snapshot_path(system: str, topic: str, seed: int, run_dir: Path) -> Path:
@@ -42,13 +74,14 @@ def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir:
     snap = snapshot_path(system, topic, seed, run_dir)
     if snap.exists() or snap.is_symlink():
         raise SnapshotExists(str(snap))  # never delete a finished run; the caller decides
+    files = store_files() if system != "A" else []  # LessonsStoreCorrupt before anything is created
     evo = snap / "evolution"
     evo.mkdir(parents=True)
     for sub in ("home", ".researchclaw_cache", "experiment_memory"):
         (snap / sub).mkdir()
     if system != "A":
         now = datetime.now(timezone.utc).isoformat()
-        for f in DEV_SEED.glob("*.jsonl"):
+        for f in files:  # only the manifest's files, sha256 verified (never a stray *.jsonl)
             lines = []
             for ln in f.read_text().splitlines():
                 if ln.strip():
