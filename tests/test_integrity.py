@@ -297,7 +297,7 @@ def test_integrity_modules_forbidden_in_agent(tmp_path, monkeypatch):
 
 def _integrity_trees():
     files = sorted(INTEGRITY.glob("*.py"))
-    assert {f.name for f in files} >= {"__init__.py", "citations.py", "numbers.py"}
+    assert {f.name for f in files} >= {"__init__.py", "citations.py", "numbers.py", "rate.py"}
     return [(f, ast.parse(f.read_text())) for f in files]
 
 
@@ -322,3 +322,72 @@ def test_integrity_modules_do_not_read_test_split():
                 assert n.id != "load_split", f
             if isinstance(n, ast.Constant) and isinstance(n.value, str):
                 assert "overfit" not in n.value and "split.json" not in n.value, f
+
+
+# ---------------- rate and H2 ----------------
+
+from navigator.integrity.rate import compare_h2, integrity_failure_rate  # noqa: E402
+
+
+def _paper_and_results(tmp_path):
+    p = tex(tmp_path, r"We reach 0.91 and 0.42 \cite{real2020} \cite{fake2022}.")
+    r = results(tmp_path, {"loss": 0.4204})
+    src = FakeSource([raw("W1", "Graph Networks for Physics", doi="10.1234/gn.2020")])
+    return p, [r], parse_bibtex(BIB), src
+
+
+def test_rate_is_failures_over_claims(tmp_path):
+    p, rf, refs, src = _paper_and_results(tmp_path)
+    res = integrity_failure_rate(p, rf, refs, src)
+    assert (res.n_claims, res.n_failures) == (4, 2)  # 2 citations + 2 numbers; fake2022 and 0.91 fail
+    assert res.rate == 0.5 and res.unit_failed is False
+    assert [f.key for f in res.citation_failures] == ["fake2022"] and res.number_failures == ["0.91"]
+
+
+def test_no_paper_gives_none_and_unit_failed(tmp_path):
+    src = FakeSource()
+    res = integrity_failure_rate(None, [], [], src)
+    assert res.rate is None and res.unit_failed is True and res.n_claims == 0 and "paper" in res.reason
+    assert src.calls == []
+    missing = integrity_failure_rate(tmp_path / "nope.tex", [], [], src)
+    assert missing.rate is None and missing.unit_failed is True
+
+
+def test_zero_claims_gives_none_not_zero(tmp_path):
+    p = tex(tmp_path, r"Since 2017 we ran 3 seeds, see Table 1.")
+    res = integrity_failure_rate(p, [], [], FakeSource())
+    assert res.rate is None and res.reason == "no checkable claims" and res.unit_failed is False
+    assert res.n_claims == 0
+
+
+def test_rate_passes_support_flag_to_citations(tmp_path, frozen):
+    p, rf, refs, src = _paper_and_results(tmp_path)
+    judge = FakeJudge(reply="no")
+    res = integrity_failure_rate(p, rf, refs, src, check_support=True, judge_llm=judge, frozen_path=frozen)
+    assert sorted((f.key, f.kind) for f in res.citation_failures) == [("fake2022", "nonexistent"),
+                                                                      ("real2020", "unsupported")]
+    assert res.n_failures == 3 and len(judge.calls) == 1
+
+
+def test_h2_excludes_none_symmetrically():
+    a = {"t1": 0.1, "t2": 0.2, "t3": None, "t4": 0.3, "t5": 0.1}
+    c = {"t1": 0.2, "t2": None, "t3": 0.5, "t4": 0.3, "t5": 0.2}
+    h = compare_h2(a, c, n_boot=200)
+    assert h.comparison.n_topics == 3 and h.comparison.excluded == ["t2", "t3"]
+    assert h.comparison.diff == pytest.approx((0.1 + 0.0 + 0.1) / 3)  # C minus A: positive means C fails more
+
+
+def test_h2_labelled_exploratory():
+    h = compare_h2({"a": 0.1, "b": 0.2, "c": 0.3}, {"a": 0.1, "b": 0.3, "c": 0.2}, n_boot=200)
+    assert h.label == "H2 (exploratory): integrity failure rate, C minus A"
+    assert "exploratory" in h.label and h.confirmatory is False
+
+
+def test_rate_and_h2_forbidden_in_agent(tmp_path, monkeypatch):
+    p, rf, refs, src = _paper_and_results(tmp_path)
+    monkeypatch.setenv("NAVIGATOR_AGENT", "1")
+    with pytest.raises(ForbiddenInAgent):
+        integrity_failure_rate(p, rf, refs, src)
+    with pytest.raises(ForbiddenInAgent):
+        compare_h2({"a": 0.1, "b": 0.2}, {"a": 0.1, "b": 0.2})
+    assert src.calls == []
