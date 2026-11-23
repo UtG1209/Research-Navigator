@@ -91,12 +91,25 @@ def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir:
     return snap
 
 
-def build_arc_config(system: str, snapshot_dir: Path, config_path: Path | None = None) -> dict:
+def arc_llm_overrides(cfg) -> dict:
+    """llm keys taken from the run's base.yaml config (decisions.md D89): ARC asks the shim for the configured agent
+    model (the shim allows only that one), and on ollama ARC's own LLM timeout outlasts ours, so ARC does not abandon
+    and re-send a request Ollama is still working on. timeout_sec derives only from ollama.timeout_s, an
+    operational key, so it never changes the scientific config hash."""
+    out = {"primary_model": cfg.agent.model}
+    if cfg.agent.provider == "ollama":
+        out["timeout_sec"] = max(int(cfg.ollama.timeout_s) + 300, 1800)
+    return out
+
+
+def build_arc_config(system: str, snapshot_dir: Path, config_path: Path | None = None, cfg=None) -> dict:
     """Condition config (config_path if given, else B/C yaml if present, else A) plus the isolation overrides;
-    written to <snap>/arc_config.yaml. config_path is read as YAML data only (the loop passes a copy's C.yaml)."""
+    written to <snap>/arc_config.yaml. config_path is read as YAML data only (the loop passes a copy's C.yaml).
+    cfg (the run's Config) sets the agent model and, on ollama, ARC's LLM timeout (arc_llm_overrides); without it
+    the condition YAML's primary_model stays, and the runner's launch check refuses a mismatch."""
     f = CONFIG_DIR / f"{system}.yaml"
     f = Path(config_path) if config_path is not None else f if f.exists() else CONFIG_DIR / "A.yaml"
-    cfg = yaml.safe_load(f.read_text())
-    cfg = {**cfg, **ARC_ISOLATION, "llm": {**cfg["llm"], **ARC_LLM}}
-    (Path(snapshot_dir) / "arc_config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
-    return cfg
+    arc = yaml.safe_load(f.read_text())
+    arc = {**arc, **ARC_ISOLATION, "llm": {**arc["llm"], **ARC_LLM, **(arc_llm_overrides(cfg) if cfg else {})}}
+    (Path(snapshot_dir) / "arc_config.yaml").write_text(yaml.safe_dump(arc, sort_keys=False))
+    return arc

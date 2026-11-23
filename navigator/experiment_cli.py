@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from navigator.experiment import TestEvalAlreadyRun, run_test_experiment
+from navigator.llm import OLLAMA_ERRORS
 from navigator.systems.factory import ROOT
 
 RUNS_DIR = ROOT / "runs" / "loop"  # the loop's runs dir: frozen_round.json and states/ live there
@@ -73,6 +74,9 @@ def main(argv: list[str] | None = None) -> int:
         res = run_test_experiment(deps, runs_dir=a.runs_dir, seeds=cfg.seeds, break_lock=a.break_lock)
     except TestEvalAlreadyRun as e:
         print(f"refusing: {e}; the test experiment runs once and is never rerun", file=sys.stderr)
+        return 2
+    except OLLAMA_ERRORS as e:  # the local model is down, missing, busy or the prompt does not fit (D89)
+        print(f"refusing: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
     if res.stop_reason == "budget":
         flag = _FLAG.get(res.stop_scope, "--per-run-cap / --per-round-cap / --total-cap")

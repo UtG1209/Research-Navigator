@@ -39,7 +39,8 @@ def main() -> int:
 
     from navigator.config.loader import Budgets, load_config
     from navigator.isolation.container import build_image
-    from navigator.llm import BudgetExceeded
+    from navigator.llm import OLLAMA_ERRORS, BudgetExceeded
+    from navigator.loop.trace import context_summary
     from navigator.systems.arc_runner import run_phase1
     from navigator.systems.factory import get_agent
 
@@ -59,8 +60,13 @@ def main() -> int:
         print(f"gaps: {len(r.gaps)} (dropped {r.n_dropped}, status {r.status}), retrieved: {len(r.retrieved)}")
     except BudgetExceeded as e:
         print(f"stopped by budget: {e}")
+    except OLLAMA_ERRORS as e:
+        print(f"refusing: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
     finally:
         print(f"spent: {agent.tracker.total:.4f} USD of cap {a.cap}; run dir: {run_dir}")
+        if summary := context_summary(run_dir):  # size ollama.num_ctx from this (runbook 1a, D89)
+            print("largest prompts per stage:\n" + summary)
     return 0
 
 

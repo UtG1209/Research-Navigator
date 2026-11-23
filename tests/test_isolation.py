@@ -436,3 +436,59 @@ def test_I6_image_has_every_module_the_container_imports():
 def test_I6_dockerignore_matcher_semantics():
     rules = [(False, re.compile(r"a/[^/]*\Z")), (True, re.compile(r"a/b\Z"))]
     assert not _in_context("a/c/x.py", rules) and _in_context("a/b/x.py", rules) and _in_context("z.py", rules)
+
+
+# ---- Task 22 review I1, I2: the merged ARC config follows the agent spec
+
+def _cfg_for(provider, model, **ollama):
+    from navigator.config.loader import ModelSpec, OllamaConfig, load_config
+    base = load_config(ROOT / "navigator/config/base.yaml")
+    spec = (ModelSpec(provider="ollama", model=model, training_cutoff=None, training_cutoff_documented=False)
+            if provider == "ollama" else base.agent.model_copy(update={"model": model}))
+    return base.model_copy(update={"agent": spec, "ollama": OllamaConfig(**ollama)})
+
+
+@pytest.mark.parametrize("provider,model", [("groq", "some/other-groq-model"), ("ollama", "qwen3:8b")])
+def test_build_arc_config_sets_primary_model_from_agent_spec(tmp_path, seed_dir, provider, model):
+    cfg = build_arc_config("A", snapshot_for("A", "t", 0, tmp_path / "runs"), cfg=_cfg_for(provider, model))
+    assert cfg["llm"]["primary_model"] == model and cfg["llm"]["fallback_models"] == []
+    on_disk = yaml.safe_load((tmp_path / "runs").glob("A__*").__next__().joinpath("arc_config.yaml").read_text())
+    assert on_disk["llm"]["primary_model"] == model
+
+
+def test_arc_timeout_exceeds_ollama_timeout(tmp_path, seed_dir):
+    runs = tmp_path / "runs"
+    c = build_arc_config("A", snapshot_for("A", "t", 0, runs), cfg=_cfg_for("ollama", "qwen3:8b"))
+    assert c["llm"]["timeout_sec"] == 1800  # max(900 + 300, 1800)
+    c = build_arc_config("A", snapshot_for("A", "t", 1, runs), cfg=_cfg_for("ollama", "qwen3:8b", timeout_s=2000))
+    assert c["llm"]["timeout_sec"] == 2300 > 2000
+    c = build_arc_config("A", snapshot_for("A", "t", 2, runs), cfg=_cfg_for("groq", "openai/gpt-oss-120b"))
+    assert "timeout_sec" not in c["llm"]  # other providers keep ARC's own default (600 s)
+
+
+def test_timeout_key_excluded_from_protocol_hash(tmp_path, seed_dir):
+    from navigator.config.loader import scientific_config_hash
+    d = yaml.safe_load((ROOT / "navigator/config/base.yaml").read_text())
+    h = scientific_config_hash(yaml.safe_dump(d))
+    d["ollama"]["timeout_s"] = 3000  # the only input of ARC's timeout_sec
+    assert scientific_config_hash(yaml.safe_dump(d)) == h
+    runs = tmp_path / "runs"
+    a = build_arc_config("A", snapshot_for("A", "t", 0, runs), cfg=_cfg_for("ollama", "m", timeout_s=900))
+    b = build_arc_config("A", snapshot_for("A", "t", 1, runs), cfg=_cfg_for("ollama", "m", timeout_s=3000))
+    assert a["llm"]["timeout_sec"] != b["llm"]["timeout_sec"]
+    assert {k: v for k, v in a["llm"].items() if k != "timeout_sec"} == \
+        {k: v for k, v in b["llm"].items() if k != "timeout_sec"}
+    assert "timeout_sec" not in yaml.safe_load((ROOT / "navigator/config/A.yaml").read_text())["llm"]
+
+
+MERGED_LLM_KEYS = {"base_url", "api_key", "fallback_models", "primary_model", "timeout_sec"}
+
+
+def test_A_config_diff_allows_only_named_keys_including_model_keys(tmp_path, seed_dir):
+    a = yaml.safe_load((ROOT / "navigator/config/A.yaml").read_text())
+    merged = build_arc_config("A", snapshot_for("A", "t", 0, tmp_path / "runs"), cfg=_cfg_for("ollama", "qwen3:8b"))
+    assert _diff_keys(merged, a) <= {"llm", "web_search"}
+    llm_diff = _diff_keys(merged["llm"], a["llm"])
+    assert llm_diff == {"base_url", "primary_model", "timeout_sec"} and llm_diff <= MERGED_LLM_KEYS
+    for k in set(a["llm"]) - MERGED_LLM_KEYS:  # any other llm key changed would show up
+        assert k in _diff_keys(dict(merged["llm"], **{k: "changed"}), a["llm"])

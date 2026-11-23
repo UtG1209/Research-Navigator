@@ -102,7 +102,8 @@ def test_request_body_is_native_chat_with_think_false_and_options(fake):
 def test_options_omit_what_the_caller_did_not_pass(fake):
     f = fake()
     llm_for(f).complete("s", "u", tag="t")
-    assert f.bodies[0]["options"] == {"num_ctx": 16384} and "format" not in f.bodies[0]
+    # num_predict is the 1024-token reply allowance the pre-check reserved (review M1)
+    assert f.bodies[0]["options"] == {"num_ctx": 16384, "num_predict": 1024} and "format" not in f.bodies[0]
 
 
 def test_json_object_maps_to_format_json(fake):
@@ -500,3 +501,123 @@ def test_shim_rejects_oversized_arc_request_for_ollama(fake, shim_on):
     assert code == 400 and out["error"]["type"] == "context_length_exceeded"
     assert "num_ctx" in out["error"]["message"] and f.bodies == []  # never forwarded to Ollama
     assert s.context_error is not None
+
+
+# ---- Task 22 review wave
+
+def test_num_predict_defaults_to_reserved_allowance(fake):
+    from navigator.llm import REPLY_ALLOWANCE
+    f = fake()
+    llm_for(f).complete("s", "u", tag="t")
+    llm_for(f).complete("s", "u", tag="t2", params={"max_tokens": 77})
+    assert [b["options"]["num_predict"] for b in f.bodies] == [REPLY_ALLOWANCE, 77] and REPLY_ALLOWANCE == 1024
+
+
+def test_lock_acquire_times_out_and_raises_ollama_busy(fake):
+    from navigator.llm import _OLLAMA_LOCK, OllamaBusy
+    f = fake()
+    assert _OLLAMA_LOCK.acquire(timeout=5)  # an abandoned request still holds the one slot
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(OllamaBusy, match="timeout_s"):
+            llm_for(f, timeout_s=0.3).complete("s", "u", tag="t")
+        assert 0.25 <= time.monotonic() - t0 < 3 and f.bodies == []
+    finally:
+        _OLLAMA_LOCK.release()
+    assert llm_for(f).complete("s", "u", tag="t").text  # the slot is free again
+
+
+@pytest.mark.parametrize("provider", ["groq", "anthropic"])
+def test_undocumented_cutoff_only_for_ollama(provider):
+    with pytest.raises(ValidationError, match="ollama"):
+        ModelSpec(provider=provider, model="m", training_cutoff=None, training_cutoff_documented=False)
+    assert ModelSpec(provider=provider, model="m", training_cutoff="2024-01-01").training_cutoff_documented
+
+
+ARC_TRANSIENT_400 = ("rate limit", "ratelimit", "overloaded", "temporarily", "capacity", "throttl", "too many",
+                     "retry")  # vendor researchclaw/llm/client.py:378-392: a 400 body with one of these is retried
+
+
+def test_context_error_message_avoids_arc_transient_keywords(fake, shim_on):
+    f = fake([(200, ok("x", p=16384, e=1))])
+    s = shim_on(f)
+    bodies = []
+    for req in (_req(), {"model": "qwen3:8b", "messages": [{"role": "user", "content": "w " * 40000}]}):
+        rq = urllib.request.Request(s.url + "/v1/chat/completions", data=json.dumps(req).encode(),
+                                    headers={"Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as ei:
+            urllib.request.urlopen(rq, timeout=10)
+        assert ei.value.code == 400
+        bodies.append(ei.value.read().decode().lower())
+    assert "truncated" in bodies[0] and "too long" in bodies[1]  # PromptTruncated, then PromptTooLong
+    assert not [k for b in bodies for k in ARC_TRANSIENT_400 if k in b]
+
+
+def test_completion_carries_prompt_estimate_and_trace_records_it(fake, tmp_path):
+    from navigator.loop.trace import Tracer, context_summary
+    f = fake([(200, ok("x", p=40, e=3))])
+    llm = llm_for(f)
+    tr_ = Tracer(tmp_path / "r1")
+    llm.on_call = tr_.llm_hook(5)
+    c = llm.complete("s", "u" * 299, tag="t")
+    assert c.prompt_estimate == estimate_tokens("s\n" + "u" * 299) == 101
+    tr_.record(5, {}, {}, [], 0.0)
+    Tracer(tmp_path / "r2").record(6, {}, {}, [{"kind": "llm", "input_tokens": 9000, "prompt_est": 9500,
+                                                "output_tokens": 1, "cost_usd": 0.0}], 0.0)
+    out = context_summary(tmp_path)
+    assert "stage 5: max estimated prompt 101, max actual prompt 40" in out
+    assert "stage 6: max estimated prompt 9500, max actual prompt 9000" in out
+    assert context_summary(tmp_path / "none") == ""
+
+
+OLLAMA_ERRS = ["OllamaUnavailable", "OllamaModelMissing", "OllamaBusy", "PromptTooLong", "PromptTruncated",
+               "EmptyCompletion"]
+
+
+def _err(name):
+    import navigator.llm as m
+    return getattr(m, name)(f"{name} happened")
+
+
+@pytest.mark.parametrize("name", OLLAMA_ERRS)
+@pytest.mark.parametrize("cli", ["devbaseline", "experiment", "noise", "loop"])
+def test_cli_maps_ollama_errors_to_exit_2(monkeypatch, capsys, tmp_path, cli, name):
+    def boom(*a, **k):
+        raise _err(name)
+    if cli == "devbaseline":
+        from navigator.devbaseline import cli as m
+        monkeypatch.setattr(m, "_run", boom)
+        argv = ["run-baseline", "--total-cap", "1"]
+    elif cli == "experiment":
+        from navigator import experiment_cli as m
+        monkeypatch.setattr(m, "_make_deps", lambda *a: None)
+        monkeypatch.setattr(m, "run_test_experiment", boom)
+        argv = ["--confirm-live", "--total-cap", "1", "--runs-dir", str(tmp_path)]
+    elif cli == "noise":
+        from navigator import noise_cli as m
+        monkeypatch.setattr(m, "_make_deps", lambda *a: None)
+        monkeypatch.setattr(m, "run_noise", boom)
+        argv = ["--total-cap", "1", "--runs-dir", str(tmp_path)]
+    else:
+        from navigator.loop import __main__ as m
+        monkeypatch.setattr(m, "_start", boom)
+        argv = ["--total-cap", "1", "--runs-dir", str(tmp_path)]
+    assert m.main(argv) == 2
+    err = capsys.readouterr().err
+    assert f"{name} happened" in err and "Traceback" not in err
+
+
+def test_shim_logs_empty_completion_without_traceback(caplog):
+    from navigator.llm import EmptyCompletion
+
+    def empty(*a):
+        raise EmptyCompletion("Ollama returned empty content for qwen3:8b")
+    s = LLMShim(LLM(SPEC, tracker=tr(), transport=empty, sleep=lambda x: None), {"qwen3:8b"}, "127.0.0.1", 0)
+    s.start()
+    try:
+        with caplog.at_level(logging.WARNING):
+            code, _ = _post(s.url, _req())
+    finally:
+        s.stop()
+    assert code == 502 and s.upstream_error == "EmptyCompletion"
+    assert "empty content" in caplog.text and "Traceback" not in caplog.text

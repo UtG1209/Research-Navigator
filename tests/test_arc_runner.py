@@ -1111,3 +1111,82 @@ def test_ollama_context_overflow_in_a_stage_fails_the_stage(tmp_path):
     rec = [r for r in load_trace(tmp_path / "run") if r.stage == 5]
     assert rec and rec[-1].outputs["status"] == "context_overflow"
     assert any(c.get("failed") == "context_overflow" for c in rec[-1].tool_calls)
+
+
+# ---- Task 22 review I1: the ARC config model must be one the shim allows
+
+def test_launch_refuses_model_mismatch(tmp_path):
+    stub = StubArc(on_stage=lambda s, *a: ExitInfo(1, False, "", "boom") if s == 3 else None)
+    with pytest.raises(arc_runner.ArcStageFailed):
+        run(stub, tmp_path)  # checkpoint made with primary_model = CFG.agent.model
+    other = cfg().model_copy(update={"agent": CFG.agent.model_copy(update={"model": "another/model"})})
+    stub2 = StubArc()
+    with pytest.raises(arc_runner.ConfigModelMismatch, match="another/model"):
+        run(stub2, tmp_path, cfg=other)  # a resume under a different agent model
+    assert stub2.calls == []  # refused before any launch
+
+
+def test_fresh_run_writes_the_agent_model_into_arc_config(tmp_path):
+    other = cfg().model_copy(update={"agent": CFG.agent.model_copy(update={"model": "another/model"})})
+    run(StubArc(), tmp_path, cfg=other)
+    snap = next((tmp_path / "run").glob("A__*"))
+    assert yaml.safe_load((snap / "arc_config.yaml").read_text())["llm"]["primary_model"] == "another/model"
+
+
+# ---- Task 22 review I3: Ollama failures inside ARC fail the stage
+
+def _ollama_agent_raising(exc, max_retries=5):
+    from navigator.config.loader import ModelSpec
+    spec = ModelSpec(provider="ollama", model=CFG.agent.model, training_cutoff=None, training_cutoff_documented=False)
+    calls = []
+
+    def boom(*a):
+        calls.append(1)
+        raise exc
+    tracker = SpendTracker(CFG.budgets)
+    llm = LLM(spec, tracker=tracker, transport=boom, sleep=lambda s: None, max_retries=max_retries)
+    return factory.Agent(llm=llm, limiter=None, tracker=tracker), calls
+
+
+def _call_at(stage_no, codes):
+    def at(stage, stub, port, workdir):
+        if stage == stage_no:
+            codes.append(shim_post(port)[0])
+        return None  # ARC carries on and exits 0 (stage 8 then writes its output as usual)
+    return at
+
+
+def _upstream_case(tmp_path, exc, **kw):
+    agent, calls = _ollama_agent_raising(exc, **kw)
+    codes = []
+    hyps = "# Hypotheses\n\n## H1\nIncreasing protocol control for x"  # ARC's canned fallback text
+    with pytest.raises(arc_runner.ArcStageFailed, match="upstream_error") as ei:
+        run(StubArc(hyps=hyps, on_stage=_call_at(8, codes)), tmp_path, agent=agent)
+    rec = [r for r in load_trace(tmp_path / "run") if r.stage == 8]
+    return ei.value, codes, calls, rec
+
+
+def test_ollama_unavailable_flags_stage_failed_not_fallback(tmp_path):
+    from navigator.llm import OllamaUnavailable
+    err, codes, _, rec = _upstream_case(tmp_path, OllamaUnavailable("down"))
+    assert codes == [502] and rec[-1].outputs == {"status": "upstream_error", "error": "OllamaUnavailable"}
+    assert not (tmp_path / "run" / "result.json").exists()  # never a fallback_used result with zero gaps
+
+
+def test_empty_completion_flags_stage_failed(tmp_path):
+    from navigator.llm import EmptyCompletion
+    _, codes, _, rec = _upstream_case(tmp_path, EmptyCompletion("empty"))
+    assert codes == [502] and rec[-1].outputs["error"] == "EmptyCompletion"
+
+
+def test_exhausted_server_error_flags_stage_failed(tmp_path):
+    from navigator.llm import OllamaServerError
+    _, codes, calls, rec = _upstream_case(tmp_path, OllamaServerError("Ollama HTTP 500"), max_retries=2)
+    assert codes == [502] and len(calls) == 3 and rec[-1].outputs["error"] == "OllamaServerError"
+
+
+def test_upstream_error_recorded_without_provider_text(tmp_path):
+    from navigator.llm import OllamaModelMissing
+    err, _, _, rec = _upstream_case(tmp_path, OllamaModelMissing("provider-secret-text 404 body"))
+    assert "provider-secret-text" not in (tmp_path / "run" / "trace.jsonl").read_text()
+    assert "provider-secret-text" not in str(err) and "OllamaModelMissing" in str(err)

@@ -9,7 +9,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from navigator.llm import LLM, PARAMS, BudgetExceeded, ContextOverflow, OllamaModelMissing, OllamaUnavailable
+from navigator.llm import LLM, OLLAMA_ERRORS, PARAMS, BudgetExceeded, ContextOverflow
 from navigator.ratelimit import WaitTooLong
 from navigator.schemas import GapList, schema_for, strip_marker
 
@@ -27,6 +27,7 @@ class LLMShim:
         self.budget_hit = threading.Event()
         self.retry_after: float | None = None
         self.context_error: str | None = None  # a prompt did not fit the local model's context (D88)
+        self.upstream_error: str | None = None  # class name of an Ollama failure; the runner fails the stage (D89)
         self._server = ThreadingHTTPServer((host, port), self._handler())
         self._server.daemon_threads = True
         self._thread: threading.Thread | None = None
@@ -89,7 +90,8 @@ class LLMShim:
             self.context_error = str(e)
             log.warning("%s", e)
             return 400, _err(str(e), "context_length_exceeded")
-        except (OllamaUnavailable, OllamaModelMissing) as e:  # an operator fix, not a bug: one line, no traceback
+        except OLLAMA_ERRORS as e:  # an operator fix, not a bug: one line, no traceback; the class name only upward
+            self.upstream_error = type(e).__name__
             log.warning("upstream LLM call failed: %s", e)
             return 502, _err("upstream provider error", "upstream_error")
         except Exception:  # provider text stays host-side

@@ -29,7 +29,7 @@ from pathlib import Path
 
 from navigator.isolation import snapshot as _snapshot
 from navigator.isolation.snapshot import has_frozen_store
-from navigator.llm import BudgetExceeded
+from navigator.llm import OLLAMA_ERRORS, BudgetExceeded
 from navigator.loop.deps import EvalResult, agent_state_meta, noise_meta
 from navigator.loop.noise import (DEFAULT_SINGLE_SEEDS, MIN_REPEATS, REPEATS_SD, SINGLE_SEED, NoiseProtocolMismatch,
                                   NoiseResult, load_noise, measure, measure_from_single_seed_runs, stored_protocol)
@@ -206,8 +206,12 @@ def main(argv: list[str] | None = None) -> int:
     print(estimate_line(cfg, len(split.dev if a.live else split.dry), a.estimator, a.repeats))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     deps = _make_deps(cfg, a.runs_dir, not a.live)
-    res = run_noise(deps, runs_dir=a.runs_dir, dry_run=not a.live, estimator=a.estimator, repeats=a.repeats,
-                    overwrite=a.overwrite, allow_zero=a.allow_zero, break_lock=a.break_lock)
+    try:
+        res = run_noise(deps, runs_dir=a.runs_dir, dry_run=not a.live, estimator=a.estimator, repeats=a.repeats,
+                        overwrite=a.overwrite, allow_zero=a.allow_zero, break_lock=a.break_lock)
+    except OLLAMA_ERRORS as e:  # the local model is down, missing, busy or the prompt does not fit (D89)
+        print(f"refusing: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
     if res.stop_reason == "budget":
         flag = _FLAG.get(res.stop_scope, "--per-run-cap / --per-round-cap / --total-cap")
         print(f"STOPPED by the {res.stop_scope} spend cap; spent {deps.spend.total:.4f} USD in total. Nothing was "

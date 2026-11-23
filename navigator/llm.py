@@ -36,6 +36,10 @@ class OllamaServerError(RuntimeError):
     """Ollama answered 5xx: retried like a rate limit."""
 
 
+class OllamaBusy(RuntimeError):
+    """The one Ollama slot stayed taken for timeout_s: an abandoned request may still hold it (D89)."""
+
+
 class EmptyCompletion(RuntimeError):
     """The provider returned no text. Never passed on as a successful empty answer."""
 
@@ -76,6 +80,7 @@ class Completion(BaseModel):
     output_tokens: int
     cost_usd: float
     finish_reason: str = "stop"  # OpenAI vocabulary: stop, length, ...
+    prompt_estimate: int | None = None  # estimate_tokens(system + "\n" + user), for sizing num_ctx (D89)
 
 
 PARAMS = frozenset({"max_tokens", "temperature", "stop", "response_format"})
@@ -102,8 +107,8 @@ class OllamaTransport:
         options: dict = {"num_ctx": self.cfg.num_ctx}
         if "temperature" in params:
             options["temperature"] = params["temperature"]
-        if "max_tokens" in params:
-            options["num_predict"] = params["max_tokens"]
+        # bound the reply by what check_fits reserved, also when the caller gave no max_tokens (review M1)
+        options["num_predict"] = params.get("max_tokens") or REPLY_ALLOWANCE
         if "stop" in params:
             options["stop"] = [params["stop"]] if isinstance(params["stop"], str) else list(params["stop"])
         if seed is not None:
@@ -119,8 +124,13 @@ class OllamaTransport:
                                      headers={"Content-Type": "application/json"})
         down = (f"Ollama at {self.cfg.base_url} did not answer. Start it with `ollama serve` and make sure the model "
                 f"is pulled with `ollama pull {spec.model}`")
+        # shortcut: a caller that disconnected while waiting here is not noticed (the socket is the shim's, not
+        # ours); the acquire timeout bounds the wait instead. Upgrade if abandoned requests show up in practice.
+        if not _OLLAMA_LOCK.acquire(timeout=self.cfg.timeout_s):
+            raise OllamaBusy(f"Ollama slot still busy after ollama.timeout_s {self.cfg.timeout_s} s for "
+                             f"{spec.model}: another request holds it")
         try:
-            with _OLLAMA_LOCK, urllib.request.urlopen(req, timeout=self.cfg.timeout_s) as r:
+            with urllib.request.urlopen(req, timeout=self.cfg.timeout_s) as r:
                 out = json.loads(r.read())
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:300]
@@ -132,6 +142,8 @@ class OllamaTransport:
             raise RuntimeError(f"Ollama HTTP {e.code}: {detail}") from None
         except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as e:
             raise OllamaUnavailable(f"{down} ({getattr(e, 'reason', e)})") from None
+        finally:
+            _OLLAMA_LOCK.release()
         text = (out.get("message") or {}).get("content") or ""
         if not text.strip():
             raise EmptyCompletion(f"Ollama returned empty content for {spec.model}")
@@ -264,7 +276,8 @@ class LLM:
         cost = (i * self.spec.input_usd_per_mtok + o * self.spec.output_usd_per_mtok) / 1e6
         self.spent += cost
         self.tracker.charge(cost)
-        comp = Completion(text=text, input_tokens=i, output_tokens=o, cost_usd=cost, finish_reason=finish)
+        comp = Completion(text=text, input_tokens=i, output_tokens=o, cost_usd=cost, finish_reason=finish,
+                          prompt_estimate=estimate_tokens(system + "\n" + user))
         if use_cache:
             self._mem[key] = comp
             if self.cache_dir:
@@ -273,3 +286,8 @@ class LLM:
         if self.on_call:
             self.on_call(tag, comp, False)
         return comp
+
+
+# Ollama-side failures a CLI reports as a refusal (exit 2, one line, no traceback): review M5
+OLLAMA_ERRORS = (OllamaUnavailable, OllamaModelMissing, OllamaBusy, OllamaServerError, ContextOverflow,
+                 EmptyCompletion)

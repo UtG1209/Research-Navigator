@@ -59,6 +59,9 @@ def _start(runs_dir: Path, dry_run: bool, cap: float, rounds: int, *, budgets=No
         print(msg, file=sys.stderr)
         return 3
     if dry_run:
+        from navigator.loop.trace import context_summary
+        if summary := context_summary(loop_dir(runs_dir, dry_run)):  # size ollama.num_ctx (runbook 1a, D89)
+            print("largest prompts per stage:\n" + summary)
         return _replay_go_no_go(res.replay_check)
     return 0
 
@@ -120,8 +123,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refusing to start: caps must satisfy per_run <= per_round <= total ({e})", file=sys.stderr)
         return 2
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    return _start(a.runs_dir, not a.run, total, a.rounds or (5 if a.run else 1), budgets=budgets,
-                  break_lock=a.break_lock)
+    from navigator.llm import OLLAMA_ERRORS
+    try:
+        return _start(a.runs_dir, not a.run, total, a.rounds or (5 if a.run else 1), budgets=budgets,
+                      break_lock=a.break_lock)
+    except OLLAMA_ERRORS as e:  # the local model is down, missing, busy or the prompt does not fit (D89)
+        print(f"refusing: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

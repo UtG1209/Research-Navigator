@@ -196,3 +196,35 @@ def test_arc_parse_checked_validates_only_for_ollama():
         parse_checked(short, "ollama")
     assert [g.text for g in parse_checked(json.dumps(gl(LONG)), "ollama")[0]] == [LONG]
 
+
+
+# ---- Task 22 review I4: Ollama gets the spike-verified shape plus maxItems only
+
+def test_ollama_schema_is_spike_shape_with_max_items_only():
+    assert schema_for(GapList) == {
+        "type": "object", "required": ["gaps"],
+        "properties": {"gaps": {"type": "array", "maxItems": 10, "items": {
+            "type": "object", "required": ["rank", "text"],
+            "properties": {"rank": {"type": "integer"}, "text": {"type": "string"}}}}}}
+
+
+def test_schema_for_keeps_property_names_that_look_like_dropped_keywords():
+    from pydantic import BaseModel
+
+    class Odd(BaseModel):
+        title: str
+        minimum: int
+    s = schema_for(Odd)
+    assert set(s["properties"]) == {"title", "minimum"} and s["properties"]["title"] == {"type": "string"}
+
+
+def test_pydantic_still_enforces_min_and_max_text_length():
+    with pytest.raises(ValidationError):
+        Gap(rank=1, text="seven c")  # 7 characters
+    with pytest.raises(ValidationError):
+        Gap(rank=1, text="y" * 601)
+    with pytest.raises(ValidationError):
+        Gap(rank=0, text=LONG)
+    assert Gap(rank=1, text="y" * 600).text == "y" * 600 and Gap(rank=1, text="8 chars!").rank == 1
+    with pytest.raises(GapParseError):
+        parse_gap_list(json.dumps({"gaps": [{"rank": 1, "text": "z" * 601}]}))

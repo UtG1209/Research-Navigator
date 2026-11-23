@@ -63,6 +63,8 @@ class Tracer:
         def hook(tag: str, comp: Completion, cached: bool) -> None:
             call = {"kind": "llm", "tag": tag, "input_tokens": comp.input_tokens,
                     "output_tokens": comp.output_tokens, "cost_usd": comp.cost_usd, "cached": cached}
+            if comp.prompt_estimate is not None:
+                call["prompt_est"] = comp.prompt_estimate
             if comp.finish_reason == "context_overflow":  # PromptTooLong / PromptTruncated (D88)
                 call["failed"] = "context_overflow"
             self.emit(stage, call)
@@ -109,3 +111,18 @@ def load_trace(run_dir: Path) -> list[StageTrace]:
                 raise
             logging.getLogger(__name__).warning("skipping truncated last trace line in %s", p)
     return out
+
+
+def context_summary(root: Path) -> str:
+    """Largest prompt per ARC stage over every trace.jsonl under root: estimated (characters / 3) and actual
+    (input_tokens, Ollama's prompt_eval_count). Printed by the dry runs so the team can size ollama.num_ctx (D89)."""
+    est: dict[int, int] = {}
+    act: dict[int, int] = {}
+    for f in sorted(Path(root).rglob("trace.jsonl")) if Path(root).exists() else []:
+        for t in load_trace(f.parent):
+            for c in t.tool_calls:
+                if c.get("kind") == "llm" and not c.get("cached"):
+                    est[t.stage] = max(est.get(t.stage, 0), c.get("prompt_est") or 0)
+                    act[t.stage] = max(act.get(t.stage, 0), c.get("input_tokens") or 0)
+    return "\n".join(f"stage {s}: max estimated prompt {est[s]}, max actual prompt {act[s]} tokens"
+                     for s in sorted(est))

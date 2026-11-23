@@ -97,6 +97,10 @@ class EmptyLessonsStore(RuntimeError):
     """B or C asked to run while navigator/lessons/dev_seed/ holds no lessons, so B would equal A."""
 
 
+class ConfigModelMismatch(ValueError):
+    """The merged ARC config asks for a model the shim does not allow (every call would get a 403)."""
+
+
 class GapParseError(ValueError):
     pass
 
@@ -242,10 +246,10 @@ def check_no_leak(snap: Path, log: Path, required: bool = False) -> None:
 # ---------------- config and checkpoint ----------------
 
 def prepare_arc_config(system: str, snap: Path, overrides_dir: Path | None = None,
-                       config_path: Path | None = None) -> dict:
+                       config_path: Path | None = None, cfg: Config | None = None) -> dict:
     """Merged ARC config plus prompts: the frozen base override for all; extra_prompts from overrides_dir (default
     OVERRIDES_DIR) for C only. config_path replaces the condition YAML (the loop passes a copy's C.yaml as data)."""
-    cfg = build_arc_config(system, snap, config_path)
+    cfg = build_arc_config(system, snap, config_path, cfg)  # the run Config in, the merged ARC config out
     overrides_dir = Path(overrides_dir) if overrides_dir is not None else OVERRIDES_DIR
     cfg.pop("navigator", None)
     (snap / "prompts").mkdir(exist_ok=True)
@@ -272,7 +276,7 @@ def _save(run_dir: Path, ck: dict) -> None:
 
 
 def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, overrides_dir: Path | None = None,
-                     config_path: Path | None = None, phase: str = "1") -> dict:
+                     config_path: Path | None = None, phase: str = "1", cfg: Config | None = None) -> dict:
     """system may be HARVEST_VARIANT: recorded as such (never resumed as plain A), prepared exactly as A.
     phase "full" (run_full) is recorded in the checkpoint; phase 1 checkpoints carry no phase key (format unchanged)."""
     arc_system = "A" if system == HARVEST_VARIANT else system
@@ -285,7 +289,7 @@ def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, override
             raise ValueError(f"checkpoint in {run_dir} belongs to {list(got.values())}, not {list(ident.values())}")
         return ck
     snap = snapshot_for(arc_system, topic, seed, run_dir)  # raises SnapshotExists rather than reuse unknown state
-    prepare_arc_config(arc_system, snap, overrides_dir, config_path)
+    prepare_arc_config(arc_system, snap, overrides_dir, config_path, cfg)
     shutil.copytree(snap / "evolution", run_dir / "evolution_seed")
     ck = {**ident, "snapshot": snap.name, "completed": [], "spent_usd": 0.0, "snapshot_created": _utcnow().isoformat()}
     _save(run_dir, ck)
@@ -398,7 +402,7 @@ def _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll
     if (run_dir / "checkpoint.json").exists():  # a resume: refuse a B/C snapshot whose lessons may have expired
         _check_snapshot_age(system, run_dir, json.loads((run_dir / "checkpoint.json").read_text()))
     with _shim_session(cfg, agent, docker) as (shim, run_label):
-        ck = _open_checkpoint(system, topic, seed, run_dir, overrides_dir, config_path, phase)
+        ck = _open_checkpoint(system, topic, seed, run_dir, overrides_dir, config_path, phase, cfg)
         snap, log = run_dir / ck["snapshot"], run_dir / "proxy" / "proxy.jsonl"
         log.parent.mkdir(exist_ok=True)
         tracer = Tracer(run_dir)  # trims a fragment left by a crash mid-write (6a fix)
@@ -494,7 +498,7 @@ def replay_stage(case: RegressionCase, overrides_dir: Path, config_path: Path, r
     area = topic_area(case.topic_id)
     with _shim_session(cfg, agent, docker) as (shim, run_label):
         snap = snapshot_for("C", area, 0, run_dir)
-        prepare_arc_config("C", snap, overrides_dir, config_path)
+        prepare_arc_config("C", snap, overrides_dir, config_path, cfg)
         shutil.copytree(snap / "evolution", run_dir / "evolution_seed")
         shutil.copytree(src, snap / src.name)
         before, log = _tree_sha(snap / "stage-04"), run_dir / "proxy" / "proxy.jsonl"
@@ -518,6 +522,15 @@ def replay_stage(case: RegressionCase, overrides_dir: Path, config_path: Path, r
     tmp.write_text(out.model_dump_json())
     os.replace(tmp, done)
     return out
+
+
+def _check_arc_model(snap: Path, allowed) -> None:
+    llm = (yaml.safe_load((snap / "arc_config.yaml").read_text()) or {}).get("llm") or {}
+    asked = {llm.get("primary_model"), *(llm.get("fallback_models") or []), *([llm["reviewer_model"]]
+                                                                            if llm.get("reviewer_model") else [])}
+    if bad := sorted(str(m) for m in asked - set(allowed)):
+        raise ConfigModelMismatch(f"ARC config in {snap.name} asks for {bad}, but the shim allows only "
+                                  f"{sorted(allowed)} (the agent model changed since this run was prepared?)")
 
 
 def _launch_watched(launch, kill, shim, poll_s, **kw) -> tuple[ExitInfo, str | None]:
@@ -544,12 +557,13 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
                max_pauses, run_label, save_spend, reset_lessons: bool = True) -> None:
     cmd = arc_cmd(topic, stage)
     d = snap / f"stage-{stage:02d}"
+    _check_arc_model(snap, shim.allowed)
     for attempt in itertools.count():
         if reset_lessons:  # False only for HARVEST_VARIANT
             _reset_lessons(snap, run_dir)
         shutil.rmtree(d, ignore_errors=True)  # a relaunch never inherits files from a killed or degraded attempt
         n0 = len(_log_entries(log))
-        shim.retry_after = shim.context_error = None
+        shim.retry_after = shim.context_error = shim.upstream_error = None
         old, agent.llm.on_call = agent.llm.on_call, tracer.llm_hook(stage)
         try:
             info, why = _launch_watched(launch, kill, shim, poll_s, cmd=cmd, workdir=snap, proxy_log_dir=log.parent,
@@ -561,6 +575,10 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
         if shim.budget_hit.is_set():
             agent.tracker.check(f"arc stage {stage}")  # raises with the scope that was hit
             raise BudgetExceeded(f"budget stop during arc stage {stage}")
+        if shim.upstream_error is not None:  # Ollama failed under ARC: a failed stage, never ARC's fallback (D89)
+            tracer.record(stage, {"topic": topic, "cmd": cmd}, {"status": "upstream_error",
+                                                                "error": shim.upstream_error}, [], 0.0)
+            raise ArcStageFailed(f"stage {stage}: upstream_error {shim.upstream_error} (see the host log)")
         if shim.context_error is not None:  # a call ARC sent did not fit num_ctx: the stage fails, never degrades (D88)
             tracer.record(stage, {"topic": topic, "cmd": cmd}, {"status": "context_overflow",
                                                                 "error": shim.context_error}, [], 0.0)

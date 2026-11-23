@@ -30,6 +30,8 @@ class ModelSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> "ModelSpec":
+        if not self.training_cutoff_documented and self.provider != "ollama":
+            raise ValueError("training_cutoff_documented: false is accepted only for provider ollama (D86)")
         if self.training_cutoff_documented != (self.training_cutoff is not None):
             raise ValueError("training_cutoff must be a date, or null with training_cutoff_documented: false "
                              "when the model card states no cutoff")

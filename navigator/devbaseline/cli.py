@@ -25,6 +25,8 @@ from navigator.devbaseline.lessons import (LessonProvenanceError, LessonsStoreEx
 from navigator.isolation.snapshot import LessonsStoreCorrupt
 from navigator.experiment_deps import MissingInput, RealExperimentDeps
 from navigator.guards.models import LeakDetected
+from navigator.llm import OLLAMA_ERRORS
+from navigator.loop.trace import context_summary
 from navigator.labeling.make_pairs import PromptMismatch, StaleLabelingInputs
 from navigator.loop.state import LoopLocked, ProtocolChanged, ProtocolFileCorrupt, SpendCapMissing, loop_dir
 from navigator.systems.arc_runner import EmptyLessonsStore, ShimPortInUse
@@ -36,7 +38,7 @@ RUNS_DIR = ROOT / "runs" / "loop"  # the loop's runs dir: the same lock as the l
 REFUSALS = (EmptyLessonsStore, TopicNotAllowed, ProtocolChanged, ProtocolFileCorrupt, LoopLocked, LessonProvenanceError,
             MissingInput, PromptMismatch, UnfinishedBaseline, NoLessonsHarvested, LessonsStoreExists,
             BaselineAlreadyDone, LabelingInputError, StaleLabelingInputs, SpendCapMissing, LeakDetected, ShimPortInUse,
-            LessonsStoreCorrupt)
+            LessonsStoreCorrupt, *OLLAMA_ERRORS)
 _FLAG = {"per_run": "--per-run-cap", "per_round": "--per-round-cap", "total": "--total-cap"}
 # docs/cost-estimate.md, per-run assumptions (input, output tokens): ARC stages 1-8, S, judge per scored run
 ARC_TOKENS, S_TOKENS, JUDGE_TOKENS = (250_000, 80_000), (30_000, 6_000), (80_000, 20_000)
@@ -172,6 +174,8 @@ def _run(a) -> int:
         rep = run_dev_baseline(deps, dev_topics=topics, seeds=list(range(cfg.seeds)), runs_dir=a.runs_dir,
                                dry_run=dry, new_baseline=a.new_baseline, archive_unfinished=a.archive_unfinished,
                                break_lock=a.break_lock)
+    if dry and (summary := context_summary(loop_dir(Path(a.runs_dir), True))):  # size num_ctx (runbook 1a, D89)
+        print("largest prompts per stage:\n" + summary)
     if rep.stop_reason == "budget":
         return _stopped(rep, deps)
     if a.cmd == "run-baseline":

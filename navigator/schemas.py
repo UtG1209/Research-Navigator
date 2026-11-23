@@ -1,8 +1,9 @@
 """Pydantic output schemas (Task 22, decisions.md D87).
 
-GapList is sent to Ollama as a JSON-schema `format` (constrained decoding) and re-checked here after the tolerant
-parser in arc_runner.parse_gaps, which stays the authority for what counts as a gap. JudgeScores is for validation
-only: the judge runs on Claude, which takes no schema through this code."""
+GapList is sent to Ollama as a JSON-schema `format` (constrained decoding: the spike-verified shape plus maxItems
+only, see schema_for) and re-checked in full here after the tolerant parser in arc_runner.parse_gaps, which stays
+the authority for what counts as a gap. JudgeScores is for validation only: the judge runs on Claude, which takes no
+schema through this code."""
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -31,19 +32,33 @@ class JudgeScores(BaseModel):
     scores: dict[str, Annotated[int, Field(ge=1, le=10)]]
 
 
+# Not sent to Ollama (review I4): the spike verified only type/properties/items/required/maxItems, a {8,600}
+# repetition grammar may slow sampling, and a length cap in the grammar would cut a gap silently. Pydantic still
+# enforces all of them after the reply.
+_DROP = frozenset({"title", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength"})
+
+
 def _inline(node, defs: dict):
     if isinstance(node, dict):
         if "$ref" in node:
             return _inline(defs[node["$ref"].rsplit("/", 1)[-1]], defs)
-        return {k: _inline(v, defs) for k, v in node.items() if k != "$defs"}
+        out = {}
+        for k, v in node.items():
+            if k == "$defs" or k in _DROP:
+                continue
+            # a properties mapping holds field names, not keywords: keep every name, clean each value
+            out[k] = {n: _inline(x, defs) for n, x in v.items()} if k == "properties" else _inline(v, defs)
+        return out
     if isinstance(node, list):
         return [_inline(v, defs) for v in node]
     return node
 
 
 def schema_for(model: type[BaseModel]) -> dict:
-    """model_json_schema() with every $ref inlined and $defs dropped: the spike verified only a ref-free schema
-    with Ollama, so refs are inlined conservatively (no recursive models here)."""
+    """The JSON schema sent as Ollama's `format`: model_json_schema() with every $ref inlined, $defs dropped, and
+    titles and numeric/length bounds removed. For GapList that is exactly the spike-verified shape plus maxItems:
+    an object with a required `gaps` array (maxItems 10) of objects with required integer `rank` and string `text`.
+    The removed bounds stay in the pydantic models and are checked by parse_gap_list after the reply."""
     s = model.model_json_schema()
     return _inline(s, s.get("$defs", {}))
 
