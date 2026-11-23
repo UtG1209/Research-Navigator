@@ -56,6 +56,33 @@ def assert_inputs_match_prompt(inputs: dict, prompt_path: Path | str) -> None:
                                   "run-baseline --new-baseline and export-labeling-inputs")
 
 
+class PromptMismatch(ValueError):
+    """Freeze refused: the judge scores were not made with the judge prompt being frozen."""
+
+
+def read_pair_scores(path: Path | str) -> tuple[dict[str, int], str | None]:
+    """(pair_id -> pair-mode score, prompt sha256). The old flat {pair_id: score} file has no sha (None)."""
+    d = json.loads(Path(path).read_text())
+    if isinstance(d, dict) and isinstance(d.get("scores"), dict):
+        return d["scores"], d.get("prompt_sha256")
+    return d, None
+
+
+def assert_freeze_prompt(key_path: Path | str, pair_scores_path: Path | str, prompt_path: Path | str) -> None:
+    """Both the pairs key (array-mode scores) and the pair-mode scores must carry the sha256 of prompt_path's bytes
+    (Task 19 review I-1): a prompt edited after scoring is never certified by labels it was not validated on."""
+    want = hashlib.sha256(Path(prompt_path).read_bytes()).hexdigest()
+    shas = {"pairs_key": json.loads(Path(key_path).read_text()).get("prompt_sha256"),
+            "pair_scores": read_pair_scores(pair_scores_path)[1]}
+    for name, got in shas.items():
+        if got is None:
+            raise PromptMismatch(f"{name} records no judge prompt sha256: regenerate the pairs through "
+                                 "`make-pairs --inputs` (export-labeling-inputs) and rerun pair-scores")
+        if got != want:
+            raise PromptMismatch(f"{name} was scored under judge prompt sha256 {got}, but {prompt_path} is {want}: "
+                                 "the prompt changed after scoring; redo the baseline, pairs and labels")
+
+
 def load_labeling_inputs(path: Path | str) -> tuple[dict, dict, dict]:
     """(system_outputs, pools, judge_scores) from an export-labeling-inputs file, as make_pairs takes them."""
     d = json.loads(Path(path).read_text())
@@ -134,12 +161,13 @@ def _create(path: Path, obj) -> None:
         f.write(json.dumps(obj, indent=2) + "\n")
 
 
-def write_pair_files(pairs: list[Pair], salt: str, out_dir: Path | str) -> tuple[Path, Path]:
+def write_pair_files(pairs: list[Pair], salt: str, out_dir: Path | str,
+                     prompt_sha256: str | None = None) -> tuple[Path, Path]:
     out_dir = Path(out_dir)
     blind, key = out_dir / "pairs_blind.json", out_dir / "pairs_key.json"
     if blind.exists() or key.exists():
         raise FileExistsError(f"{blind} or {key} already exists")
-    _create(key, {"salt": salt, "pairs": {p.pair_id: {k: getattr(p, k) for k in KEY_FIELDS} for p in pairs}})
+    _create(key, {"salt": salt, "prompt_sha256": prompt_sha256, "pairs": {p.pair_id: {k: getattr(p, k) for k in KEY_FIELDS} for p in pairs}})
     _create(blind, [{k: getattr(p, k) for k in BLIND_FIELDS} for p in pairs])
     return blind, key
 

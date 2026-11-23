@@ -494,6 +494,7 @@ def test_rubric_text_shared_with_judge_prompt():
 # --- validate / freeze end to end ---
 
 BASE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] * 3
+PROMPT_SHA = __import__("hashlib").sha256(judge.PROMPT_PATH.read_bytes()).hexdigest()
 
 
 @pytest.fixture
@@ -505,7 +506,7 @@ def labeled(tmp_path, monkeypatch):
     from navigator.labeling.make_pairs import assign_ids
     pairs = assign_ids([Pair(pair_id="", topic="t", system="S", gap_text=f"g{i}", paper_id=f"x{i}", paper_title="t",
                              paper_abstract="a", judge_score=s) for i, s in enumerate(BASE)], "salt")
-    blind, key = write_pair_files(pairs, "salt", tmp_path)
+    blind, key = write_pair_files(pairs, "salt", tmp_path, prompt_sha256=PROMPT_SHA)  # made by make-pairs --inputs
 
     def labels(who, scores):
         f = tmp_path / f"labels_{who}.jsonl"
@@ -513,9 +514,9 @@ def labeled(tmp_path, monkeypatch):
                              for p, s in zip(pairs, scores)))
         return f
 
-    def pair_scores(scores, name="pair_scores.json"):
+    def pair_scores(scores, name="pair_scores.json", sha=PROMPT_SHA):
         f = tmp_path / name
-        f.write_text(json.dumps({p.pair_id: s for p, s in zip(pairs, scores)}))
+        f.write_text(json.dumps({"prompt_sha256": sha, "scores": {p.pair_id: s for p, s in zip(pairs, scores)}}))
         return f
 
     def args(a="a", b="b", ps=True):
@@ -591,3 +592,82 @@ def test_pair_mode_scores_from_blind_and_key(labeled):
     fake.spec = None
     got = cli.pair_mode_scores(labeled["blind"], labeled["key"], fake)
     assert got == {p.pair_id: 6 for p in labeled["pairs"]}
+
+
+# --- freeze refuses scores made under another judge prompt (Task 19 review I-1) ---
+
+def _set_key_sha(labeled, sha):
+    k = json.loads(labeled["key"].read_text())
+    labeled["key"].write_text(json.dumps({**k, "prompt_sha256": sha}))
+
+
+def _freeze_args(labeled, ps_sha=PROMPT_SHA):
+    a = labeled["args"](ps=False)
+    return ["freeze", *a, "--pair-scores", str(labeled["pair_scores"](BASE, "ps.json", sha=ps_sha)), "--mode", "array"]
+
+
+def test_freeze_refuses_when_pairs_key_prompt_differs(labeled, capsys):
+    from navigator.labeling.make_pairs import PromptMismatch, assert_freeze_prompt
+    _set_key_sha(labeled, "0" * 64)
+    with pytest.raises(PromptMismatch, match="pairs_key"):
+        assert_freeze_prompt(labeled["key"], labeled["pair_scores"](BASE), judge.PROMPT_PATH)
+    assert cli.main(_freeze_args(labeled)) == 2
+    assert "prompt" in capsys.readouterr().err
+    assert not (labeled["tmp"] / "frozen.json").exists() and not (labeled["tmp"] / "threshold.json").exists()
+
+
+def test_freeze_refuses_when_pair_scores_prompt_differs(labeled, capsys):
+    assert cli.main(_freeze_args(labeled, ps_sha="1" * 64)) == 2
+    assert "pair" in capsys.readouterr().err and not (labeled["tmp"] / "frozen.json").exists()
+    flat = labeled["tmp"] / "flat.json"  # the old format carries no prompt sha256 at all
+    flat.write_text(json.dumps({p.pair_id: s for p, s in zip(labeled["pairs"], BASE)}))
+    a = ["freeze", *labeled["args"](ps=False), "--pair-scores", str(flat), "--mode", "array"]
+    assert cli.main(a) == 2 and not (labeled["tmp"] / "frozen.json").exists()
+
+
+def test_freeze_refuses_null_prompt_sha(labeled, capsys):
+    _set_key_sha(labeled, None)
+    assert cli.main(_freeze_args(labeled)) == 2
+    assert "make-pairs --inputs" in capsys.readouterr().err and not (labeled["tmp"] / "frozen.json").exists()
+    _set_key_sha(labeled, PROMPT_SHA)
+    assert cli.main(_freeze_args(labeled, ps_sha=None)) == 2
+
+
+def test_freeze_passes_when_both_match(labeled):
+    assert cli.main(_freeze_args(labeled)) == 0
+    assert json.loads((labeled["tmp"] / "frozen.json").read_text())["mode"] == "array"
+
+
+def test_pair_scores_records_prompt_sha(labeled, monkeypatch):
+    monkeypatch.setattr(cli, "pair_mode_scores", lambda b, k, llm: {p.pair_id: 6 for p in labeled["pairs"]})
+    out = labeled["tmp"] / "new_ps.json"
+    assert cli.main(["pair-scores", "--blind", str(labeled["blind"]), "--key", str(labeled["key"]), "--out", str(out),
+                     "--cap", "1"]) == 0
+    rec = json.loads(out.read_text())
+    assert rec["prompt_sha256"] == judge.PROMPT_SHA256 == PROMPT_SHA and len(rec["scores"]) == len(labeled["pairs"])
+
+
+def _inputs(tmp_path, sha=PROMPT_SHA):
+    pool = [Paper(id=f"f{i}", title=f"future {i}", abstract="abs", published=date(2025, 9, 1), source="x")
+            for i in range(25)]
+    t = json.loads((pathlib.Path(cli.ROOT) / "navigator/topics/split.json").read_text())["dev"][0]
+    d = {"outputs": {"S": {t: [{"text": "a gap", "rank": 1}]}}, "pools": {t: [p.model_dump(mode="json") for p in pool]},
+         "judge_scores": {"S": {t: [{p.id: i % 10 + 1 for i, p in enumerate(pool)}]}}, "prompt_sha256": sha}
+    f = tmp_path / "inputs.json"
+    f.write_text(json.dumps(d))
+    for k in ("outputs", "pools", "judge_scores"):
+        (tmp_path / f"{k}.json").write_text(json.dumps(d[k]))
+    return f
+
+
+def test_pairs_key_records_prompt_sha(tmp_path, monkeypatch):
+    monkeypatch.setattr(matcher, "SpecterEmbedder", HashEmb)
+    f = _inputs(tmp_path)
+    (tmp_path / "a").mkdir()
+    assert cli.main(["make-pairs", "--inputs", str(f), "--out-dir", str(tmp_path / "a"), "--n", "5"]) == 0
+    assert json.loads((tmp_path / "a" / "pairs_key.json").read_text())["prompt_sha256"] == PROMPT_SHA
+    (tmp_path / "b").mkdir()
+    assert cli.main(["make-pairs", *[x for k in ("outputs", "pools", "judge_scores")
+                                     for x in (f"--{k.replace('_', '-')}", str(tmp_path / f"{k}.json"))],
+                     "--out-dir", str(tmp_path / "b"), "--n", "5"]) == 0
+    assert json.loads((tmp_path / "b" / "pairs_key.json").read_text())["prompt_sha256"] is None

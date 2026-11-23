@@ -31,7 +31,9 @@ from navigator.search.sources import ForbiddenInAgent, in_agent
 from navigator.types import Gap, Paper
 
 PROMPT_PATH = Path(__file__).with_name("judge_prompt.txt")
-_header, _, SYSTEM = PROMPT_PATH.read_text().partition("\n")
+_PROMPT_BYTES = PROMPT_PATH.read_bytes()
+PROMPT_SHA256 = hashlib.sha256(_PROMPT_BYTES).hexdigest()  # of the prompt text this process actually uses
+_header, _, SYSTEM = _PROMPT_BYTES.decode().partition("\n")
 PROMPT_VERSION = _header.split()[-1]  # header line: "# judge_prompt v1"
 # anchor lines ("1 = unrelated", ...) read from the prompt itself, so the labeling CLI shows exactly what the judge sees
 RUBRIC = tuple(line for line in SYSTEM.splitlines() if re.fullmatch(r"\d+ = .+", line))

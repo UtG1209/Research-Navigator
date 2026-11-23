@@ -15,7 +15,8 @@ prompt's sha256; make-pairs refuses it (exit 2) if the judge prompt changed sinc
 python -m navigator.labeling.cli make-pairs --inputs labeling/inputs.json --out-dir labeling --n 100 --seed 0
 ```
 
-The three separate files still work (no prompt check):
+The three separate files still work for making pairs, but their key records `prompt_sha256: null`, so freeze refuses
+them; only pairs made with `--inputs` can be frozen:
 
 ```
 python -m navigator.labeling.cli make-pairs \
@@ -91,6 +92,10 @@ python -m navigator.labeling.cli freeze --blind labeling/pairs_blind.json --key 
   --labels-a labeling/labels_shaurya.jsonl --labels-b labeling/labels_utkarsh.jsonl \
   --pair-scores labeling/pair_scores.json --mode array
 ```
+
+Freeze refuses (exit 2) unless pairs_key.json and pair_scores.json both record the sha256 of the current
+`navigator/scoring/judge_prompt.txt` (make-pairs --inputs and pair-scores write it). An edited prompt, or a key from
+the three-file form, means regenerating the baseline, pairs and scores.
 
 Use `--mode pair` if `array_vs_pair.recommend_pair_mode` is true; freezing array mode is then refused. This fits the
 hit threshold and writes `navigator/scoring/threshold.json` and `navigator/scoring/frozen.json` together (both or

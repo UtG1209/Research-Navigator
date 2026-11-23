@@ -27,10 +27,11 @@ from pathlib import Path
 
 from navigator.labeling import agreement
 from navigator.labeling.agreement import Label, array_vs_pair_gap, threshold_record, validate_judge
-from navigator.labeling.make_pairs import (StaleLabelingInputs, assert_inputs_match_prompt, load_labeling_inputs,
-                                           make_pairs, read_blind, read_key, write_pair_files)
+from navigator.labeling.make_pairs import (PromptMismatch, StaleLabelingInputs, assert_freeze_prompt,
+                                           assert_inputs_match_prompt, load_labeling_inputs, make_pairs, read_blind,
+                                           read_key, read_pair_scores, write_pair_files)
 from navigator.scoring import freeze
-from navigator.scoring.judge import PROMPT_PATH, RUBRIC, judge_gap, judge_view
+from navigator.scoring.judge import PROMPT_PATH, PROMPT_SHA256, RUBRIC, judge_gap, judge_view
 from navigator.types import Gap, Paper
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,7 +113,7 @@ def _report(a, rules: dict) -> tuple[dict, dict[str, dict[str, int]], list[float
         raise ValueError("blind and key files do not hold the same pairs")
     scores = {"array": {i: k["judge_score"] for i, k in key.items()}}
     if a.pair_scores:
-        scores["pair"] = json.loads(Path(a.pair_scores).read_text())
+        scores["pair"] = read_pair_scores(a.pair_scores)[0]
     rep = {mode: validate_judge(la, lb, sc, **rules) for mode, sc in scores.items()}  # raises unless ids match
     ids = sorted(key)
     hb, hc = {x.pair_id: x.score for x in la}, {x.pair_id: x.score for x in lb}
@@ -123,6 +124,11 @@ def _report(a, rules: dict) -> tuple[dict, dict[str, dict[str, int]], list[float
 
 
 def _freeze(a, cfg, rep, scores, mean, ids) -> int:
+    try:
+        assert_freeze_prompt(a.key, a.pair_scores, PROMPT_PATH)  # the prompt frozen is the one the scores used
+    except PromptMismatch as e:
+        print(f"refusing to freeze: {e}", file=sys.stderr)
+        return 2
     if rep["array_vs_pair"]["recommend_pair_mode"] and a.mode == "array":
         print("refusing to freeze array mode: the array-vs-pair check recommends pair mode", file=sys.stderr)
         return 2
@@ -175,9 +181,11 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(ROOT / "navigator/config/base.yaml")
     if a.cmd == "make-pairs":
         load = lambda p: json.loads(Path(p).read_text())  # noqa: E731
+        prompt_sha = None  # the three-file form cannot prove its prompt: freeze refuses its pairs
         if a.inputs:
             try:
                 assert_inputs_match_prompt(load(a.inputs), PROMPT_PATH)
+                prompt_sha = load(a.inputs)["prompt_sha256"]
             except StaleLabelingInputs as e:
                 print(f"refusing: {e}", file=sys.stderr)
                 return 2
@@ -191,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         salt = secrets.token_hex(16)
         pairs = make_pairs(outputs, pools, judge_scores, n=a.n, seed=a.seed, salt=salt,
                            dev_topics=a.dev_topics.split(",") if a.dev_topics else None)
-        blind, key = write_pair_files(pairs, salt, a.out_dir)
+        blind, key = write_pair_files(pairs, salt, a.out_dir, prompt_sha256=prompt_sha)
         print(f"wrote {len(pairs)} pairs: {blind} (give to labelers) and {key} (do not give to labelers)")
         return 0
     if a.cmd == "label":
@@ -204,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         llm = LLM(cfg.judge, tracker=SpendTracker(Budgets(per_run_usd=a.cap, per_round_usd=a.cap, total_usd=a.cap)),
                   cache_dir=ROOT / "cache" / "llm")
         got = pair_mode_scores(a.blind, a.key, llm)
-        Path(a.out).write_text(json.dumps(got, indent=2) + "\n")
+        Path(a.out).write_text(json.dumps({"prompt_sha256": PROMPT_SHA256, "scores": got}, indent=2) + "\n")
         print(f"wrote {len(got)} pair-mode scores to {a.out}")
         return 0
     rep, scores, mean, ids = _report(a, cfg.judge_validation.model_dump())
