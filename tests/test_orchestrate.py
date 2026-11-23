@@ -1005,7 +1005,7 @@ def test_torn_proposal_reproposed(tmp_path, repo):
 
 
 def test_torn_protocol_json_raises_clear_error(tmp_path, repo):
-    from navigator.loop.orchestrate import ProtocolFileCorrupt
+    from navigator.loop.state import ProtocolFileCorrupt
     with pytest.raises(RuntimeError):
         go(FakeDeps(tmp_path, replies=[RuntimeError("crash")]), repo, tmp_path)
     (tmp_path / "runs/protocol.json").write_text('{"topics": [')

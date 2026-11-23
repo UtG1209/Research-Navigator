@@ -370,7 +370,18 @@ def loop_lock(dir_: Path, break_lock: bool = False):
     try:
         for attempt in (0, 1):
             try:
-                os.link(tmp, path)
+                try:
+                    os.link(tmp, path)
+                except FileExistsError:
+                    raise
+                except OSError as e:  # no hard links on this file system (M13): exclusive create, then write
+                    log.warning("os.link unsupported for %s (%s): falling back to O_EXCL create then write; a "
+                                "reader may briefly see an empty lock, which counts as stale", path, e)
+                    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+                    with os.fdopen(fd, "w") as f:
+                        f.write(json.dumps(token))
+                        f.flush()
+                        os.fsync(f.fileno())
                 break
             except FileExistsError:
                 try:

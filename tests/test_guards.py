@@ -274,7 +274,7 @@ def test_build_script_output_schema_matches_committed_json():
 
 # ---- Task 21 Group C
 @pytest.mark.parametrize("bad,msg", [
-    ("pre_after_cutoff", "training cutoff"), ("control_after_cutoff", "training cutoff"),
+    ("pre_after_cutoff", "training cutoff"), ("control_on_T", "search control"),
     ("post_before_T", "before T"), ("known_after_scoring", "scoring date"), ("post_after_scoring", "scoring date")])
 def test_C3_run_all_guards_checks_every_data_date(bad, msg):
     from datetime import timedelta
@@ -284,8 +284,8 @@ def test_C3_run_all_guards_checks_every_data_date(bad, msg):
     late = CFG.agent.training_cutoff
     if bad == "pre_after_cutoff":
         pre = [item("p", ["ans"], d=late)]
-    elif bad == "control_after_cutoff":
-        ctl = ctl[:-1] + [ControlPaper(id="x", title="Control Paper Number 9", published=late, url="u")]
+    elif bad == "control_on_T":  # a search control needs only a date before T (final review M14)
+        ctl = ctl[:-1] + [ControlPaper(id="x", title="Control Paper Number 9", published=T, url="u")]
     elif bad == "post_before_T":
         post = [item("q", ["ans"], d=T - timedelta(days=1))]
     elif bad == "known_after_scoring":
@@ -300,4 +300,13 @@ def test_C3_run_all_guards_checks_every_data_date(bad, msg):
 def test_C3_real_data_dates_pass_the_guard_rule():
     kl, post, pre, ctl = load_data()
     assert all(CFG.T <= x.published < CFG.scoring_date for x in kl + post)
-    assert all(x.published < CFG.agent.training_cutoff for x in pre + ctl)
+    assert all(x.published < CFG.agent.training_cutoff for x in pre) and all(x.published < CFG.T for x in ctl)
+
+
+def test_M14_search_control_after_cutoff_but_before_T_passes():
+    from datetime import timedelta
+    ctl = ctrl()[:-1] + [ControlPaper(id="x", title="Control Paper Number 9", url="u",
+                                      published=CFG.agent.training_cutoff + timedelta(days=30))]
+    out = run_all_guards(FakeSearch(control=ctrl()), FakeLLM({"p": "ans"}), [kp()], [item("q", ["ans"])],
+                         [item("p", ["ans"], d=date(2020, 1, 1))], CFG, search_control=ctl, min_pre_correct=1)
+    assert out[0].passed

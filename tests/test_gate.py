@@ -303,7 +303,7 @@ def test_gate_refuses_test_topic_data():
     assert not [f for f in Scores.model_fields if "topic" in f]
     for fn in (decide, log_decision, human_summary):
         assert not [p for p in inspect.signature(fn).parameters if "topic" in p or "test" in p]
-    with pytest.raises(Exception):
+    with pytest.raises(TypeError, match="Scores objects only"):
         decide({"topic_id": "ML01", "mean_match": 1.0}, sc(), noise(), OK_SUITE, "approve", expected_cases=3)
 
 

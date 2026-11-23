@@ -149,3 +149,38 @@ def test_allowed_topic_set_never_contains_test_topics():
     assert allowed_topic_set(True) == frozenset(sp.dev) | frozenset(sp.dry)
     for dry in (False, True):
         assert not allowed_topic_set(dry) & set(sp.test)
+
+
+# ---------------- final review M5: propose_key_papers is dry and offline by default ----------------
+
+def _propose_mod(monkeypatch, tmp_path):
+    import importlib.util
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("propose_key_papers", root / "scripts/propose_key_papers.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    net = []
+    monkeypatch.setattr(mod, "_get", lambda *a, **k: net.append(a) or (_ for _ in ()).throw(AssertionError("net")))
+    out = tmp_path / "key_papers.json"
+    out.write_text((root / "navigator/topics/key_papers.json").read_text())
+    monkeypatch.setattr(mod, "OUT", out)
+    return mod, net, out
+
+
+def test_M5_propose_key_papers_default_is_offline_and_writes_nothing(monkeypatch, tmp_path, capsys):
+    import pytest as _pt
+    mod, net, out = _propose_mod(monkeypatch, tmp_path)
+    before = out.read_bytes()
+    with _pt.raises(SystemExit) as e:
+        mod.main(["--help"])
+    assert e.value.code == 0 and net == []
+    assert mod.main([]) == 0 and net == [] and out.read_bytes() == before
+    assert "nothing written" in capsys.readouterr().out
+
+
+def test_M5_propose_key_papers_write_needs_flag(monkeypatch, tmp_path):
+    import json as _j
+    mod, net, out = _propose_mod(monkeypatch, tmp_path)
+    out.write_text("{}")
+    assert mod.main(["--write"]) == 0 and net == []  # rebuilt from the stored raw responses, offline
+    assert _j.loads(out.read_text())["status"] == "proposed"

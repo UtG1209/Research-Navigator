@@ -37,23 +37,27 @@ def test_nan_repeat_rejected(bad):
 
 
 def test_measure_bypasses_llm_cache(tmp_path):
-    calls = []
-
-    def transport(spec, system, user, seed, params):
-        calls.append(seed)
-        return "out", 10, 10, "stop"
-
-    llm = LLM(SPEC, tracker=SpendTracker(Budgets(per_run_usd=100, per_round_usd=100, total_usd=100)),
-              transport=transport, cache_dir=tmp_path / "cache")
+    """The real path (final review M11): ARC's LLM traffic reaches the host through the LLMShim, which calls
+    LLM.complete with use_cache=False itself (D29). Identical requests through a shim whose LLM HAS a disk cache
+    must each reach the transport, so repeated noise evaluations are never served from the cache."""
+    from navigator.llm_shim import LLMShim
+    from tests.test_llm_shim import MODEL, SPEC as SHIM_SPEC, Rec, body, post
+    t = Rec()
+    llm = LLM(SHIM_SPEC, tracker=SpendTracker(Budgets(per_run_usd=100, per_round_usd=100, total_usd=100)),
+              transport=t, cache_dir=tmp_path / "cache", sleep=lambda x: None)
+    shim = LLMShim(llm, {MODEL}, "127.0.0.1", 0)
+    shim.start()
     vals = iter([0.5, 0.6, 0.7, 0.8])
 
     def run_eval(seed):
-        for _ in range(2):  # identical prompt each time: a cache would collapse these
-            llm.complete("s", "u", tag="t", use_cache=False)
+        for _ in range(2):  # identical request each time: a cache would collapse these
+            assert post(shim.url, body())[0] == 200
         return next(vals)
-
-    measure(run_eval, repeats=4, out_path=tmp_path / "noise.json")
-    assert len(calls) == 4 * 2
+    try:
+        measure(run_eval, repeats=4, out_path=tmp_path / "noise.json")
+    finally:
+        shim.stop()
+    assert len(t.calls) == 4 * 2
 
 
 def test_measure_uses_distinct_seeds(tmp_path):

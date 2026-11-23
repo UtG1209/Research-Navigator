@@ -36,10 +36,14 @@ def run_all_guards(search, llm, known_later, post_T_items, pre_T_items, cfg, *, 
              for x in [*known_later, *post_T_items] if x.published < T]
     stale += [f"FAIL data: {where(x)} dated {x.published} is on or after the scoring date {sd}"
               for x in [*known_later, *post_T_items] if x.published >= sd]
-    stale += [f"FAIL data: pre-T control {where(x)} dated {x.published} is not before the agent model's training "
-              f"cutoff {cutoff}" for x in [*pre_T_items, *search_control] if x.published >= cutoff]
+    stale += [f"FAIL data: pre-T quiz control {where(x)} dated {x.published} is not before the agent model's "
+              f"training cutoff {cutoff}" for x in pre_T_items if x.published >= cutoff]
+    # a search positive control only has to be findable by PastSearch: before T is enough (final review M14)
+    stale += [f"FAIL data: search control {where(x)} dated {x.published} is not before T={T}"
+              for x in search_control if x.published >= T]
     data = GuardResult(passed=not stale, details=stale or ["data dates: post-T items in [T, scoring date), pre-T "
-                                                           "controls before the agent's training cutoff"])
+                                                           "quiz controls before the agent's training cutoff, "
+                                                           "search controls before T"])
     results = [data, check_search_leak(search, known_later, search_control, min_control_found),
                check_quiz_leak(llm, post_T_items, pre_T_items, max_post_correct, min_pre_correct)]
     if bad := [d for r in results if not r.passed for d in r.details]:

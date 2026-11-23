@@ -42,7 +42,7 @@ from navigator.loop.gate import (METRICS, VOCABULARY, HumanApprover, count_vetoe
 from navigator.loop.improver import Proposal, ProposalParseError, _check_llm, propose_change
 from navigator.loop.noise import NoiseResult
 from navigator.loop.regress import CaseOutcome, RegressionCase, add_failures, case_id, run_regression
-from navigator.loop.state import (OVERRIDES_REL, LoopAlreadyFrozen, ProtocolChanged, ProtocolFileCorrupt,
+from navigator.loop.state import (OVERRIDES_REL, LoopAlreadyFrozen, ProtocolChanged,
                                   SpendCapMissing, StateMismatch, append_round, apply_state, atomic_write_text,
                                   budget_scope, check_caps, check_protocol, load_eval, load_states, loop_dir,
                                   loop_lock, read_rounds, restore_spend, save_eval, save_spend, state_hash,

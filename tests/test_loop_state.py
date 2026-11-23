@@ -201,3 +201,20 @@ def test_D2_atomic_write_text_fsyncs_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "fsync", fsync)
     state.atomic_write_text(tmp_path / "x.json", "{}")
     assert dirs and (tmp_path / "x.json").read_text() == "{}"
+
+
+def test_M13_lock_falls_back_when_hard_links_unsupported(tmp_path, monkeypatch, caplog):
+    import errno
+    import logging
+    import os
+
+    def no_link(src, dst, *a, **k):
+        raise OSError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(os, "link", no_link)
+    with caplog.at_level(logging.WARNING, logger="navigator.loop.state"):
+        with state.loop_lock(tmp_path) as p:
+            assert json.loads(p.read_text())["pid"] == os.getpid()
+            with pytest.raises(state.LoopLocked):  # still exclusive
+                with state.loop_lock(tmp_path):
+                    pass
+    assert not (tmp_path / "loop.lock").exists() and any("O_EXCL" in r.getMessage() for r in caplog.records)

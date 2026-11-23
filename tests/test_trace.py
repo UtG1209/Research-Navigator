@@ -109,9 +109,10 @@ def test_tracer_reopen_empty_file(tmp_path):
 
 def test_D3_non_serialisable_input_keeps_pending_calls(tmp_path):
     import pytest
+    from pydantic_core import PydanticSerializationError
     t = Tracer(tmp_path)
     t.emit(4, {"kind": "search", "query": "q", "cost_usd": 0.0})
-    with pytest.raises(Exception):
+    with pytest.raises(PydanticSerializationError):
         t.record(4, {"bad": object()}, {}, [], 0.0)
     assert not (tmp_path / "trace.jsonl").exists() or (tmp_path / "trace.jsonl").read_text() == ""
     t.record(4, {"ok": 1}, {}, [], 0.0)
