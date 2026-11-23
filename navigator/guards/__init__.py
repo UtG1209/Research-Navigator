@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from navigator.config.loader import add_months
 from navigator.guards.leak_quiz import check_quiz_leak
 from navigator.guards.leak_search import check_search_leak
 from navigator.guards.models import ControlPaper, GuardResult, KnownPaper, LeakDetected, QuizItem, check_thresholds
@@ -32,6 +33,8 @@ def run_all_guards(search, llm, known_later, post_T_items, pre_T_items, cfg, *, 
     def where(x):
         return x.url if hasattr(x, "url") else x.source_url
     cutoff, T, sd = cfg.agent.training_cutoff, cfg.T, cfg.scoring_date
+    if cutoff is None:  # undocumented cutoff (D85): quiz controls must still predate the latest cutoff the loader allows
+        cutoff = add_months(T, -3)
     stale = [f"FAIL data: {where(x)} dated {x.published} is before T={T}"
              for x in [*known_later, *post_T_items] if x.published < T]
     stale += [f"FAIL data: {where(x)} dated {x.published} is on or after the scoring date {sd}"

@@ -23,6 +23,15 @@ agent:
   tpm: 8000
   tpd: 200000
   rpm: 30
+# Local agent (Task 22, decisions.md D85). To switch, replace the agent block above with this one. The judge
+# stays anthropic. qwen3:8b has NO documented training cutoff (Qwen3 model card, technical report and Ollama
+# page checked 2026-11-22), so it needs training_cutoff: null with training_cutoff_documented: false; the loader
+# then warns that the leak quiz guard is the only control. No prices and no rate limits for local models.
+# agent:
+#   provider: ollama
+#   model: qwen3:8b
+#   training_cutoff: null
+#   training_cutoff_documented: false
 judge:
   provider: anthropic
   model: claude-haiku-5-5
@@ -57,3 +66,8 @@ loop:  # keep/drop gate (navigator/loop/gate.py, decisions.md D47); values below
   gate_k: 2.0
   max_new_cases_per_round: 5  # regression cases added per round (1..20), deterministic order (D49)
   max_suite_cases: 40  # total regression suite cap (1..200)
+ollama:  # local Ollama (navigator/llm.py OllamaTransport); used only when agent.provider is ollama
+  base_url: http://127.0.0.1:11434  # Ollama's native API (operational, not hashed)
+  num_ctx: 16384  # context window passed as options.num_ctx (2048..65536)
+  timeout_s: 900  # per request; long prompts take minutes on an M4 (operational, not hashed)
+  think: false  # thinking mode must stay off; true is refused

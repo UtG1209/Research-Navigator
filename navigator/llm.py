@@ -1,13 +1,19 @@
 import hashlib
 import json
+import logging
+import socket
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel
 
-from navigator.config.loader import Budgets, ModelSpec
+from navigator.config.loader import Budgets, ModelSpec, OllamaConfig
+
+log = logging.getLogger(__name__)
 
 
 class BudgetExceeded(RuntimeError):
@@ -16,6 +22,22 @@ class BudgetExceeded(RuntimeError):
 
 class RateLimited(RuntimeError):
     """Raised by a transport on HTTP 429."""
+
+
+class OllamaUnavailable(RuntimeError):
+    """Ollama did not answer (connection refused or timed out)."""
+
+
+class OllamaModelMissing(RuntimeError):
+    """Ollama answered 404: the model is not pulled."""
+
+
+class OllamaServerError(RuntimeError):
+    """Ollama answered 5xx: retried like a rate limit."""
+
+
+class EmptyCompletion(RuntimeError):
+    """The provider returned no text. Never passed on as a successful empty answer."""
 
 
 class Completion(BaseModel):
@@ -34,8 +56,63 @@ Transport = Callable[[ModelSpec, str, str, int | None, dict], tuple[str, int, in
 _ANTHROPIC_STOP = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length"}
 
 
+_OLLAMA_LOCK = threading.Lock()  # Ollama serves one request at a time on this machine: one in flight (D85)
+
+
+class OllamaTransport:
+    """Ollama's native POST {base_url}/api/chat, stream off, thinking off. Unverified live (Ollama not running)."""
+
+    def __init__(self, cfg: OllamaConfig):
+        self.cfg = cfg
+
+    def __call__(self, spec: ModelSpec, system: str, user: str, seed: int | None, params: dict):
+        options: dict = {"num_ctx": self.cfg.num_ctx}
+        if "temperature" in params:
+            options["temperature"] = params["temperature"]
+        if "max_tokens" in params:
+            options["num_predict"] = params["max_tokens"]
+        if "stop" in params:
+            options["stop"] = [params["stop"]] if isinstance(params["stop"], str) else list(params["stop"])
+        if seed is not None:
+            options["seed"] = seed  # noise repeats vary the seed (rule 7)
+        body = {"model": spec.model, "stream": False, "think": False, "options": options,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        rf = params.get("response_format") or {}
+        if rf.get("type") == "json_schema":
+            body["format"] = rf["json_schema"]["schema"]
+        elif rf.get("type") == "json_object":
+            body["format"] = "json"
+        req = urllib.request.Request(self.cfg.base_url.rstrip("/") + "/api/chat", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        down = (f"Ollama at {self.cfg.base_url} did not answer. Start it with `ollama serve` and make sure the model "
+                f"is pulled with `ollama pull {spec.model}`")
+        try:
+            with _OLLAMA_LOCK, urllib.request.urlopen(req, timeout=self.cfg.timeout_s) as r:
+                out = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:300]
+            if e.code == 404:
+                raise OllamaModelMissing(f"Ollama has no model {spec.model!r}: run `ollama pull {spec.model}` "
+                                         f"({detail})") from None
+            if e.code >= 500:
+                raise OllamaServerError(f"Ollama HTTP {e.code}: {detail}") from None
+            raise RuntimeError(f"Ollama HTTP {e.code}: {detail}") from None
+        except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as e:
+            raise OllamaUnavailable(f"{down} ({getattr(e, 'reason', e)})") from None
+        text = (out.get("message") or {}).get("content") or ""
+        if not text.strip():
+            raise EmptyCompletion(f"Ollama returned empty content for {spec.model}")
+        done = out.get("done_reason")
+        if done not in ("stop", "length"):
+            log.debug("Ollama done_reason %r mapped to stop", done)
+            done = "stop"
+        return text, out.get("prompt_eval_count") or 0, out.get("eval_count") or 0, done
+
+
 def default_transport(spec: ModelSpec, system: str, user: str, seed: int | None, params: dict):
     """Real provider call. Unverified live: no API keys were available when written."""
+    if spec.provider == "ollama":  # base.yaml defaults; factory.get_agent passes OllamaTransport(cfg.ollama)
+        return OllamaTransport(OllamaConfig())(spec, system, user, seed, params)
     if spec.provider == "groq":
         import groq
 
@@ -136,7 +213,7 @@ class LLM:
             except BaseException as e:
                 if self.limiter:
                     self.limiter.record(0)  # the request still counts toward rpm, its tokens do not
-                if not isinstance(e, RateLimited) or attempt == self.max_retries:
+                if not isinstance(e, (RateLimited, OllamaServerError)) or attempt == self.max_retries:
                     raise
                 self.sleep(min(2 ** attempt, 60))
                 continue

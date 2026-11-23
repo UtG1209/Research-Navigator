@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from navigator.config.loader import Config, load_config
-from navigator.llm import LLM, SpendTracker
+from navigator.llm import LLM, OllamaTransport, SpendTracker, default_transport
 from navigator.ratelimit import RateLimiter
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -34,6 +34,8 @@ def get_agent(cfg: Config | None = None) -> Agent:
         if _agent is None:
             cfg = cfg or load_config(ROOT / "navigator/config/base.yaml")
             limiter, tracker = RateLimiter.from_spec(cfg.agent), SpendTracker(cfg.budgets)
-            llm = LLM(cfg.agent, tracker=tracker, limiter=limiter, cache_dir=ROOT / "cache" / "llm")
+            transport = OllamaTransport(cfg.ollama) if cfg.agent.provider == "ollama" else default_transport
+            llm = LLM(cfg.agent, tracker=tracker, limiter=limiter, cache_dir=ROOT / "cache" / "llm",
+                      transport=transport)
             _agent = Agent(llm, limiter, tracker)
         return _agent

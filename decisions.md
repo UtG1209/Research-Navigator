@@ -640,3 +640,25 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - Runbook section 11: commit nothing at all (not even runs/) between the first start and DONE.json (M1). The command passes --per-round-cap 60 and --per-run-cap 1 explicitly, because one invocation is one round and base.yaml's per_round_usd of 30 would stop it at $30 (M12). SnapshotTooOld inside the experiment is a protocol deviation to record in decisions.md and the report, never a re-roll (M7; the error message now says so too).
 - Runbook step 4: chmod u+w navigator/lessons/dev_seed before a git operation that rewrites it. A team procedure for LessonLeak after a paid harvest: human review, an exclusion list recorded in decisions.md, and a reviewed rebuild (no exclusion code exists yet; assistant call: not built, to keep the store's write-once rule until the team decides) (M6).
 - M4: plan header (Python 3.12+, groq SDK), D8 and D9 amendment pointers, D44's noise path, and a refreshed Open list. CLAUDE.md is stale (it says 18 tasks, gives llama-3.3-70b-versatile as the agent default where base.yaml has openai/gpt-oss-120b, and names runs/overfit.jsonl, which the loop never writes, D48). It was NOT edited: changing CLAUDE.md needs the user's own approval. The proposed text is in final-fix-report.md.
+
+## D85. Local Ollama provider: native API, thinking off, one request in flight (Task 22)
+- Date: 2026-11-22. Decided by: controller brief for Task 22 (binding requirements); details marked are assistant calls.
+- Why: the free Groq tier cannot carry the study (D82). The user has Ollama with qwen3:8b on an Apple M4 with 16 GB RAM; a controller spike measured valid JSON on 9/9 gap-list prompts with thinking off.
+- `provider: ollama` uses Ollama's native `POST {base_url}/api/chat` (navigator/llm.py OllamaTransport), not its OpenAI-compatible endpoint, because only the native API takes `think`, `options.num_ctx` and a JSON-schema `format`.
+- Thinking mode is always off: the request sends `think: false` and the loader refuses `ollama.think: true`. Thinking spends minutes of local generation on hidden tokens and its text would reach the gap parser.
+- One Ollama request in flight per process (a module-level lock), because Ollama serves one request at a time on this machine; no rate limiter (an ollama ModelSpec refuses tpm/tpd/rpm and prices, cost is 0.0).
+- Errors: connection refused or timeout raise OllamaUnavailable naming `ollama serve` and `ollama pull <model>` (no chained traceback; the shim logs one line), 404 raises OllamaModelMissing, 5xx raises OllamaServerError and is retried with the existing bounded backoff, empty content raises EmptyCompletion.
+- Assistant calls: `options.seed` is sent when a seed is given (rule 7: noise repeats vary the seed). `ollama.base_url` and `ollama.timeout_s` are operational (left out of the scientific config hash, like D53); `num_ctx` and `think` count. When the agent's cutoff is undocumented, the leak guard's data check holds pre-T quiz controls to T minus 3 months, the latest cutoff the loader would accept for a documented model.
+- Alternatives: Ollama's OpenAI-compatible /v1 endpoint (no think or num_ctx control); LangExtract (rejected by the controller: not needed).
+
+## D86. OPEN: DECISION NEEDED BY TEAM. qwen3:8b has no documented training cutoff
+- Date: 2026-11-22. Recorded by: assistant (not decided). Status: OPEN.
+- Checked 2026-11-22, none states a training-data or knowledge cutoff:
+  - https://huggingface.co/Qwen/Qwen3-8B (model card): no cutoff stated.
+  - https://ollama.com/library/qwen3 (Ollama library page): no cutoff stated.
+  - https://arxiv.org/abs/2505.09388 and https://arxiv.org/html/2505.09388v1 (Qwen3 Technical Report, submitted 14 May 2025): no cutoff; it says only that pre-training used about 36 trillion tokens; the only 2024/2025 dates are benchmark versions (LiveBench 2024-11-25, LiveCodeBench v5 2024.10-2025.02).
+  - https://qwenlm.github.io/blog/qwen3/ (release blog, 29 April 2025): no cutoff.
+- What the code does: ModelSpec takes `training_cutoff: null` only with `training_cutoff_documented: false`; the loader then skips the 3-months-before-T rule and logs a loud warning. The leak quiz guard (Config.guards, never None) is the only control.
+- Observation, not a cutoff: the public release (29 April 2025) is an upper bound on the cutoff, and it is just inside T minus 3 months (T = 2025-08-01, so 2025-05-01). The gap is two days, and the model cannot have seen data from after its release, so a cutoff rule written against the release date would pass, but the real cutoff is unknown.
+- Options: (1) accept the quiz guard as the only control and say so in the report; (2) move T later (for example T = 2025-11-01 or later) so even the release date sits well before T minus 3 months, which also moves the scoring date and the frozen topic data; (3) use a local model with a documented cutoff.
+- Until decided, do not switch the agent to qwen3:8b for a live run.

@@ -9,7 +9,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from navigator.llm import LLM, PARAMS, BudgetExceeded
+from navigator.llm import LLM, PARAMS, BudgetExceeded, OllamaModelMissing, OllamaUnavailable
 from navigator.ratelimit import WaitTooLong
 
 MAX_BODY = 20 * 1024 * 1024
@@ -79,6 +79,9 @@ class LLMShim:
         except WaitTooLong as e:
             self.retry_after = e.wait_s
             return 503, _err(str(e), "rate_limit_wait"), {"Retry-After": str(math.ceil(e.wait_s))}
+        except (OllamaUnavailable, OllamaModelMissing) as e:  # an operator fix, not a bug: one line, no traceback
+            log.warning("upstream LLM call failed: %s", e)
+            return 502, _err("upstream provider error", "upstream_error")
         except Exception:  # provider text stays host-side
             log.warning("upstream LLM call failed", exc_info=True)
             return 502, _err("upstream provider error", "upstream_error")

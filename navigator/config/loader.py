@@ -1,3 +1,4 @@
+import logging
 import math
 from datetime import date
 from pathlib import Path
@@ -5,6 +6,8 @@ from typing import Literal
 
 import yaml
 from pydantic import BaseModel, model_validator
+
+log = logging.getLogger(__name__)
 
 
 def add_months(d: date, n: int) -> date:
@@ -15,14 +18,43 @@ def add_months(d: date, n: int) -> date:
 
 
 class ModelSpec(BaseModel):
-    provider: Literal["groq", "anthropic"]
+    provider: Literal["groq", "anthropic", "ollama"]
     model: str
-    training_cutoff: date
+    training_cutoff: date | None  # None only with training_cutoff_documented: false (decisions.md D85)
+    training_cutoff_documented: bool = True
     input_usd_per_mtok: float = 0.0
     output_usd_per_mtok: float = 0.0
     tpm: int | None = None  # provider rate limits; None means unlimited (RateLimiter)
     tpd: int | None = None
     rpm: int | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> "ModelSpec":
+        if self.training_cutoff_documented != (self.training_cutoff is not None):
+            raise ValueError("training_cutoff must be a date, or null with training_cutoff_documented: false "
+                             "when the model card states no cutoff")
+        if self.provider == "ollama" and (any(x is not None for x in (self.tpm, self.tpd, self.rpm))
+                                          or self.input_usd_per_mtok or self.output_usd_per_mtok):
+            raise ValueError("ollama models are local: no prices and no tpm/tpd/rpm rate limits")
+        return self
+
+
+class OllamaConfig(BaseModel):
+    # Ollama's native API (navigator/llm.py OllamaTransport); one request in flight at a time (D85)
+    base_url: str = "http://127.0.0.1:11434"
+    num_ctx: int = 16384
+    timeout_s: float = 900.0  # a ~4800-token prompt took ~76 s on an M4; long ones take minutes
+    think: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> "OllamaConfig":
+        if self.think:
+            raise ValueError("ollama.think must be false: thinking mode stays off (decisions.md D85)")
+        if not 2048 <= self.num_ctx <= 65536:
+            raise ValueError(f"ollama.num_ctx {self.num_ctx} must be in 2048..65536")
+        if self.timeout_s <= 0:
+            raise ValueError("ollama.timeout_s must be positive")
+        return self
 
 
 class Budgets(BaseModel):
@@ -128,12 +160,17 @@ class Config(BaseModel):
     judge_validation: JudgeValidationConfig = JudgeValidationConfig()
     loop: LoopConfig = LoopConfig()
     lessons: LessonsConfig = LessonsConfig()
+    ollama: OllamaConfig = OllamaConfig()
 
     @model_validator(mode="after")
     def _check(self) -> "Config":
         if self.agent.provider == self.judge.provider:
             raise ValueError("agent and judge must use different providers")
-        if self.agent.training_cutoff > add_months(self.T, -3):
+        if self.agent.training_cutoff is None:
+            # guards is never None (defaults when absent), so the leak quiz always runs (decisions.md D85)
+            log.warning("AGENT TRAINING CUTOFF UNDOCUMENTED for %s: the 3-months-before-T rule cannot be checked; "
+                        "the leak quiz guard is the only control (decisions.md D85)", self.agent.model)
+        elif self.agent.training_cutoff > add_months(self.T, -3):
             raise ValueError("agent training cutoff must be at least 3 months before T")
         if self.scoring_date < add_months(self.T, 12):
             raise ValueError("scoring date must be at least 12 months after T")
@@ -142,9 +179,11 @@ class Config(BaseModel):
 
 # Purely operational settings of base.yaml: they change how much may be spent, how fast calls go or where the host
 # shim listens, never what a run produces, so they are left out of the protocol and noise config hash (decisions.md
-# D53). Raising a spend cap after a budget stop must not invalidate the noise file or the loop's protocol.json.
+# D53; ollama.base_url and timeout_s too, D85). Raising a spend cap after a budget stop must not invalidate the
+# noise file or the loop's protocol.json.
 # Everything else (models, T, scoring date, seeds, guards, judge validation, loop section, container limits) counts.
-OPERATIONAL_KEYS = ("budgets", "shim", "agent.tpm", "agent.tpd", "agent.rpm", "judge.tpm", "judge.tpd", "judge.rpm")
+OPERATIONAL_KEYS = ("budgets", "shim", "ollama.base_url", "ollama.timeout_s",
+                    "agent.tpm", "agent.tpd", "agent.rpm", "judge.tpm", "judge.tpd", "judge.rpm")
 
 
 def strip_operational(d: dict) -> dict:
