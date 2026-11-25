@@ -373,6 +373,31 @@ def test_entry_needs_ceil_half_of_the_queries_to_succeed(monkeypatch, tmp_path, 
     assert len(_rows(skips)) == n - ok  # skips are recorded even when the call then raises
 
 
+def test_entry_stops_querying_once_quorum_is_impossible_and_leaves_a_marker(monkeypatch, tmp_path):
+    # E-L4: 30 queries, 11 ok then 19 x 429-502; the old patch kept issuing queries (~60 s each) after the quorum was lost
+    calls = []
+
+    def fetch(q, limit):
+        calls.append(q)
+        if int(q[1:]) >= 11:
+            raise _http(502)
+        return [paper(1)]
+    s, skips = _patched(monkeypatch, fetch, tmp_path)
+    with pytest.raises(OSError):
+        s.search_papers_multi_query([f"q{i}" for i in range(30)], limit_per_query=5)
+    assert len(calls) == 11 + 16  # 16th failure exceeds 30 - 15
+    assert json.loads((tmp_path / "search_aborted.json").read_text()) == {"queries": 30, "failed": 16}
+
+
+def test_host_raises_search_aborted_from_the_marker(tmp_path):
+    from navigator.systems.arc_runner import LeakRisk, SearchAborted, check_search_quorum
+    check_search_quorum(tmp_path)  # no marker: fine
+    (tmp_path / "search_aborted.json").write_text('{"queries": 30, "failed": 16}')
+    with pytest.raises(SearchAborted, match="16 of 30") as ei:
+        check_search_quorum(tmp_path)
+    assert isinstance(ei.value, LeakRisk)
+
+
 def test_entry_never_swallows_a_proxy_deny_or_a_non_io_error(monkeypatch, tmp_path):
     def fetch(q, limit):
         if q == "deny":

@@ -704,3 +704,8 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 
 ## D-T24. ARC gets a placeholder api_key, and a stage with zero shim calls is a hard error
 - Date: 2026-11-25. Decision: ARC_LLM.api_key = "placeholder-no-secret" (non-secret); _run_stage raises ArcNoLLM when a stage in {1,2,3,5,6,7,8} finishes with no completed shim call (exact count from LLMShim.n_ok). Why: ARC's executor treats an empty key as "no LLM" and writes canned output (E-L3); the shim ignores the header so no real key is needed in the container. Alternatives: inject the real key (rejected, D27); detect canned text by string match (brittle, an after-the-fact check); per-run rather than per-stage count (would pass if only one stage had a model). Who: assistant call, pending team confirmation.
+
+## D-T25. Stop stage-4 search as soon as the quorum is impossible; name the failure
+- Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
+- Decision: arc_entry aborts the query loop when failures exceed n - ceil(n/2) and leaves search_aborted.json; the host raises SearchAborted before check_no_leak. Results semantics and the ceil(n/2) rule are unchanged (the call raised anyway); only wasted backoff time and the error message change.
+- Alternatives: lower the 429 backoff cap in sources._get or add a circuit breaker (changes which papers are returned, not taken); make ARC not fall back (needs a vendor edit, forbidden).

@@ -239,6 +239,18 @@ def retrieved_from_log(log: Path) -> list[Paper]:
     return list(out.values())
 
 
+class SearchAborted(LeakRisk):
+    """Stage 4 lost its search quorum (E-L4): ARC then writes LLM-invented candidates, so the run is unusable."""
+
+
+def check_search_quorum(snap: Path) -> None:
+    f = snap / "search_aborted.json"
+    if f.exists():
+        d = json.loads(f.read_text())
+        raise SearchAborted(f"stage 4 search aborted: {d['failed']} of {d['queries']} queries failed (rate limit?); "
+                            "ARC's fallback candidates are discarded")
+
+
 def check_no_leak(snap: Path, log: Path, required: bool = False) -> None:
     """Every stage-04 candidate must be a paper the proxy returned (same id and title). Catches ARC's seminal
     injection, its LLM-invented candidates and its placeholder papers, whatever route they take.
@@ -443,6 +455,7 @@ def _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll
                         raise
                     ck["failed"] = {str(stage): str(e)[-2000:]}
                     break
+                check_search_quorum(snap)
                 check_no_leak(snap, log, required=stage >= 4)
                 ck["completed"].append(stage)
             finally:

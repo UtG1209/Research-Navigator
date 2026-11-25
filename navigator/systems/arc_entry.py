@@ -12,6 +12,7 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,6 +29,12 @@ def _record_skip(path: str | os.PathLike, query: str, exc: Exception) -> None:
     with open(path, "a") as f:  # under the run dir (/work): the host reads it as the run's degraded-retrieval record
         f.write(json.dumps({"q": query, "error": f"{type(exc).__name__}: {exc}",
                             "ts": datetime.now(timezone.utc).isoformat()}) + "\n")
+
+
+def _record_abort(skip_log: str | os.PathLike, n: int, failed: int) -> None:
+    """ARC swallows the raise and writes LLM-invented candidates (E-L4): leave a marker the host turns into a clear error."""
+    with open(Path(skip_log).with_name("search_aborted.json"), "w") as f:
+        json.dump({"queries": n, "failed": failed}, f)
 
 
 def _skippable(e: Exception) -> bool:
@@ -64,6 +71,9 @@ def install_patches(fetch=_fetch, skip_log: str | os.PathLike | None = None) -> 
                 print(f"[navigator] search failed for {q!r}: {e}", file=sys.stderr, flush=True)
                 _record_skip(skip_log, q, e)
                 errs.append(e)
+                if len(errs) > len(queries) - -(-len(queries) // 2):  # quorum now impossible: stop spending ~60 s per query
+                    _record_abort(skip_log, len(queries), len(errs))
+                    raise
                 continue
             for p in got:
                 if p.paper_id not in seen:
