@@ -1299,23 +1299,55 @@ def test_upstream_error_recorded_without_provider_text(tmp_path):
     assert "provider-secret-text" not in str(err) and "OllamaModelMissing" in str(err)
 
 
-@pytest.fixture(autouse=True)
-def _no_llm_check(monkeypatch):
-    """The fakes do not call the shim in every stage; the E-L3 tests below turn the check back on."""
-    monkeypatch.setattr(arc_runner, "LLM_STAGES", frozenset())
+ALL_LLM = frozenset({1, 2, 3, 5, 6, 7, 8})
 
 
-def test_stage_without_any_llm_call_fails_closed(tmp_path, monkeypatch):
+def _calls_in(stages, skip=()):
+    """on_stage hook for a fake that counts: one shim call in each of `stages` except `skip`."""
+    def hook(stage, stub, port, wd):
+        if stage in stages and stage not in skip:
+            assert shim_post(port)[0] == 200
+    return hook
+
+
+@pytest.mark.llm_check
+def test_llm_stages_pinned():
+    assert arc_runner.LLM_STAGES == ALL_LLM and 4 not in arc_runner.LLM_STAGES
+
+
+@pytest.mark.llm_check
+def test_check_is_per_stage_not_per_run(tmp_path):
+    """Stages 1-2 call the shim, stage 3 does not: the run fails at 3 although earlier stages made calls."""
+    stub = StubArc(on_stage=_calls_in(ALL_LLM, skip={3}))
+    with pytest.raises(arc_runner.ArcNoLLM, match="stage 3 "):
+        run(stub, tmp_path)
+    assert [c["stage"] for c in stub.calls] == [1, 2, 3]
+
+
+@pytest.mark.llm_check
+def test_phase1_with_a_counting_fake_passes_with_check_on(tmp_path):
+    run(StubArc(on_stage=_calls_in(ALL_LLM)), tmp_path)
+
+
+@pytest.mark.llm_check
+def test_run_full_with_check_on_fails_without_calls_and_passes_with(tmp_path):
+    r = run_full_(FullStub(on_stage=_calls_in(ALL_LLM)), tmp_path / "ok")
+    assert r is not None
+    with pytest.raises(arc_runner.ArcNoLLM):
+        run_full_(FullStub(), tmp_path / "bad")
+
+
+@pytest.mark.llm_check
+def test_stage_without_any_llm_call_fails_closed(tmp_path):
     """E-L3: ARC with no usable key runs its offline fallback; zero shim calls in an LLM stage must raise."""
-    monkeypatch.setattr(arc_runner, "LLM_STAGES", frozenset({1, 2, 3, 5, 6, 7, 8}))
     stub = StubArc()
     with pytest.raises(arc_runner.ArcNoLLM, match="stage 1 .*zero LLM calls"):
         run(stub, tmp_path)
     assert [c["stage"] for c in stub.calls] == [1]
 
 
-def test_stage_with_an_llm_call_passes_the_check(tmp_path, monkeypatch):
-    monkeypatch.setattr(arc_runner, "LLM_STAGES", frozenset({1, 2, 3, 5, 6, 7, 8}))
+@pytest.mark.llm_check
+def test_stage_with_an_llm_call_passes_the_check(tmp_path):
     agent, t = make_agent()
     stub = StubArc(on_stage=lambda st, s, port, wd: shim_post(port) and None)
     run(stub, tmp_path, agent=agent)

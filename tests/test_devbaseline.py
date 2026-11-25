@@ -27,7 +27,7 @@ from navigator.systems import arc_runner
 from navigator.systems.arc_runner import ArcStageFailed
 from navigator.topics.loader import TopicNotAllowed, load_split
 from navigator.types import Gap, Paper
-from tests.test_arc_runner import StubArc, _no_llm_check  # noqa: F401 (autouse: fakes make no shim calls)
+from tests.test_arc_runner import StubArc
 from tests.test_arc_runner import run as arc_run
 
 ROOT = Path(__file__).resolve().parents[1]

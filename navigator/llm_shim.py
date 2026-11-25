@@ -98,7 +98,7 @@ class LLMShim:
         except Exception:  # provider text stays host-side
             log.warning("upstream LLM call failed", exc_info=True)
             return 502, _err("upstream provider error", "upstream_error")
-        self.n_ok += 1
+        self.n_ok += 1  # unlocked: a lost update can only undercount, never reach 0 after a call, so ==0 stays exact
         return 200, {
             "id": f"chatcmpl-{uuid.uuid4().hex}", "object": "chat.completion", "created": int(time.time()),
             "model": model,

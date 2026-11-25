@@ -78,3 +78,5 @@ Caches:
 4. ARC cost tracker is dead code: budgets live in our shim.
 
 Task 23 note: the search patch (navigator/systems/arc_entry.py) skips a query that fails with a 5xx, timeout or connection error (recorded in /work/search_skips.jsonl), never a 403, and raises when fewer than ceil(n/2) queries succeed. ARC discards every paper on one exception, so this keeps one flaky source from turning stage 4 into placeholders; any skip makes the run degraded (D-T23).
+
+Task 24 note: the zero-LLM-call check (ArcNoLLM, LLM_STAGES = 1,2,3,5,6,7,8) does not cover phase 2 stages 9-23 yet.
