@@ -9,7 +9,8 @@ import pytest
 
 from navigator.search.cache import SearchCache
 from navigator.search.sources import DEFAULT_SOURCES, parse_sources
-from tests.test_arc_runner import StubArc, run
+from tests.test_arc_runner import FakeDocker, StubArc, cfg, make_agent, run
+from tests.test_report import TOPICS, tree  # noqa: F401
 from tests.test_dry_run_script import dry_run
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,8 +46,15 @@ def _built_sources(monkeypatch, tmp_path, env):
     return [s.name for s in p._get_search().sources]
 
 
-def test_proxy_default_is_openalex_and_arxiv(monkeypatch, tmp_path):
+def test_proxy_default_is_exactly_openalex_then_arxiv_and_cache_key_shape(monkeypatch, tmp_path):
+    from navigator.search.sources import ArxivSource, OpenAlexSource
     assert _built_sources(monkeypatch, tmp_path, None) == ["openalex", "arxiv"]
+    srcs = _proxy()._get_search().sources
+    assert [type(x) for x in srcs] == [OpenAlexSource, ArxivSource]
+    import sqlite3
+    cols = [r[1] for r in sqlite3.connect(tmp_path / "c.sqlite").execute("PRAGMA table_info(search)")]
+    pk = [r[1] for r in sqlite3.connect(tmp_path / "c.sqlite").execute("PRAGMA table_info(search)") if r[5]]
+    assert cols[:3] == ["source", "query", "window"] and set(pk) == {"source", "query", "window"}
 
 
 def test_proxy_reduced_and_fail_closed(monkeypatch, tmp_path):
@@ -84,35 +92,6 @@ def test_reduced_run_is_marked_and_launch_gets_the_sources(tmp_path):
     assert full.nondefault_sources is False  # explicit default pair is not a reduction
 
 
-def test_run_in_container_puts_the_env_on_the_proxy_only_when_asked(tmp_path, monkeypatch):
-    from navigator.isolation import container as c
-    calls = []
-
-    def fake(*args, **kw):
-        calls.append(args)
-        raise RuntimeError("stop")  # first network create: enough to prove parsing happened first
-    monkeypatch.setattr(c, "_docker", fake)
-    with pytest.raises(ValueError):
-        c.run_in_container(["x"], tmp_path / "w", {}, 5, T=date(2024, 1, 1), search_sources=("bing",))
-    assert not calls  # refused before any docker call
-    with pytest.raises(RuntimeError):
-        c.run_in_container(["x"], tmp_path / "w", {}, 5, T=date(2024, 1, 1), search_sources=("arxiv",))
-
-
-def test_only_dry_run_exposes_sources():
-    for rel in ("navigator/devbaseline/__main__.py", "navigator/devbaseline/cli.py", "navigator/experiment_cli.py",
-                "navigator/loop_cli.py", "navigator/noise_cli.py"):
-        f = ROOT / rel
-        if f.exists():
-            assert "--sources" not in f.read_text() and "search_sources" not in f.read_text(), rel
-    out = subprocess.run(["grep", "-rlE", "search_sources|NAVIGATOR_SEARCH_SOURCES", "navigator", "scripts", "docker"],
-                         cwd=ROOT, capture_output=True, text=True).stdout.split()
-    allowed = {"navigator/search/sources.py", "navigator/isolation/container.py", "navigator/systems/arc_runner.py",
-               "navigator/types.py", "navigator/experiment_deps.py", "navigator/devbaseline/baseline.py",
-               "navigator/report.py", "scripts/dry_run.py", "docker/search_proxy.py"}
-    assert {o for o in out if not o.endswith(".pyc")} <= allowed
-
-
 def test_dry_run_script_refuses_a_bad_sources_value(capsys, monkeypatch):
     monkeypatch.setattr("sys.argv", ["dry_run.py", "--cap", "1", "--sources", "bing"])
     assert dry_run.main() == 2
@@ -126,3 +105,115 @@ def test_devbaseline_manifest_and_report_flag_nondefault_units(tmp_path):
     (d / "seed0.json").write_text(json.dumps({"nondefault_sources": True, "search_sources": ["arxiv"]}))
     assert _degraded_units(tmp_path, ["A"], ["t1"], [0], "nondefault_sources") == ["A/t1/seed0"]
     assert _degraded_units(tmp_path, ["A"], ["t1"], [0]) == []
+
+
+def _proxy_run_args(monkeypatch, tmp_path, **kw):
+    """The `docker run` argv of the proxy container, with docker faked (no daemon, no network)."""
+    from navigator.isolation import container as c
+    calls = []
+
+    def fake(*args, **k):
+        calls.append(args)
+        if args[:1] == ("run",):
+            raise RuntimeError("stop after the proxy run")
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    monkeypatch.setattr(c, "_docker", fake)
+    with pytest.raises(RuntimeError):
+        c.run_in_container(["x"], tmp_path / "w", {}, 5, T=date(2024, 1, 1), **kw)
+    return next(a for a in calls if a[:1] == ("run",))
+
+
+def test_proxy_run_args_carry_sources_only_when_set(monkeypatch, tmp_path):
+    none = _proxy_run_args(monkeypatch, tmp_path)
+    assert not any("NAVIGATOR_SEARCH_SOURCES" in a for a in none)
+    red = _proxy_run_args(monkeypatch, tmp_path, search_sources=("arxiv",))
+    i = red.index("NAVIGATOR_SEARCH_SOURCES=arxiv")
+    assert red[i - 1] == "-e" and i < red.index("python")  # an env of the proxy container, before the command
+
+
+def test_bad_sources_refuse_before_any_docker_call(monkeypatch, tmp_path):
+    from navigator.isolation import container as c
+    monkeypatch.setattr(c, "_docker", lambda *a, **k: pytest.fail("docker called"))
+    with pytest.raises(ValueError):
+        c.run_in_container(["x"], tmp_path / "w", {}, 5, T=date(2024, 1, 1), search_sources=("bing",))
+
+
+def test_real_callers_never_pass_search_sources(monkeypatch, tmp_path):
+    """Behavioural: the experiment, dev-baseline and default launch paths hand run_phase1 / run_in_container no sources."""
+    from navigator.devbaseline.cli import RealDevDeps
+    from navigator.experiment_deps import RealExperimentDeps
+    from navigator.systems import arc_runner
+    for cls in (RealExperimentDeps, RealDevDeps):
+        d = object.__new__(cls)
+        d.dry_run, d.runs_dir = False, tmp_path
+        for system in ("A", "B", "C"):
+            st = type("S", (), {"overrides_dir": tmp_path, "config_path": tmp_path})()
+            d.cfg = d.agent = None
+            assert "search_sources" not in d.phase1_kwargs(system, st)
+    seen = []
+    d = object.__new__(RealDevDeps)
+    d.cfg = d.agent = None
+    d._run_phase1 = lambda *a, **k: seen.append(k)
+    d.run_a_harvest("t", "area", 0, tmp_path, tmp_path)
+    assert seen and "search_sources" not in seen[0]
+    got = []
+    monkeypatch.setattr(arc_runner, "run_in_container", lambda *a, **k: got.append(k) or "ok")
+    arc_runner.docker_launch(["c"], tmp_path, tag="t", proxy_log_dir=None, shim_port=1, timeout_s=1, run_label="l")
+    assert got == [{"tag": "t", "proxy_log_dir": None, "shim_port": 1, "label": "l", "search_sources": None}]
+    assert not (tmp_path / arc_runner.SOURCES_FILE).exists()
+
+
+def test_sources_are_recorded_and_bind_a_resume(tmp_path):
+    stub = SpyLaunch()
+    run(stub, tmp_path, search_sources=("arxiv",))
+    rd = tmp_path / "run"
+    assert json.loads((rd / "sources.json").read_text()) == {"search_sources": ["arxiv"]}
+    again = run(SpyLaunch(), tmp_path)  # resume without --sources keeps the record and the marker
+    assert again.search_sources == ["arxiv"] and again.nondefault_sources is True
+    from navigator.systems.arc_runner import SourcesMismatch
+    with pytest.raises(SourcesMismatch):
+        run(SpyLaunch(), tmp_path, search_sources=("openalex", "arxiv"))
+
+
+def test_resume_with_sources_of_a_default_run_is_refused(tmp_path):
+    from navigator.systems.arc_runner import SourcesMismatch
+    class Halt(StubArc):
+        def __call__(self, *a, **k):
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        run(Halt(), tmp_path)
+    assert (tmp_path / "run" / "checkpoint.json").exists()
+    with pytest.raises(SourcesMismatch):
+        run(SpyLaunch(), tmp_path, search_sources=("arxiv",))
+
+
+def test_dry_run_exits_2_on_a_sources_mismatch(monkeypatch, capsys):
+    from navigator.systems import arc_runner
+    monkeypatch.setattr("sys.argv", ["dry_run.py", "--cap", "1", "--sources", "arxiv"])
+    monkeypatch.setattr(dry_run, "load_env", lambda p: None)
+    monkeypatch.setattr(arc_runner, "run_phase1", lambda *a, **k: (_ for _ in ()).throw(arc_runner.SourcesMismatch("x")))
+    class Cfg:
+        agent = type("A", (), {"provider": "ollama"})()
+        def model_copy(self, **k): return self
+    monkeypatch.setattr("navigator.config.loader.load_config", lambda p: Cfg())
+    monkeypatch.setattr("navigator.systems.factory.get_agent", lambda c: type("G", (), {"tracker": type("T", (), {"total": 0})()})())
+    assert dry_run.main() == 2
+
+
+def test_real_run_flag_reaches_unit_json_and_report(tmp_path, tree):
+    """run_phase1 (reduced) -> run_system -> the unit JSON -> the report red flag, no hand-written flag."""
+    from navigator.experiment_deps import RealExperimentDeps
+    from navigator.systems.arc_runner import run_phase1
+    d = object.__new__(RealExperimentDeps)
+    d.arc_dir = lambda system, t, k: tmp_path / "arc"
+    d.phase1_kwargs = lambda system, st: {}
+    d._run_phase1 = lambda system, area, seed, rd, **kw: run_phase1(
+        system, area, seed, rd, cfg=cfg(), agent=make_agent()[0], launch=SpyLaunch(), kill=lambda t: None,
+        poll_s=0.01, docker=FakeDocker(), search_sources=("arxiv",))
+    o = d.run_system("A", "t1", "graph neural nets", 0, None)
+    unit = o.model_dump(mode="json", exclude={"tokens"})
+    assert unit["nondefault_sources"] is True and unit["search_sources"] == ["arxiv"]
+    t = tree()
+    f = t.out / "gaps/A" / TOPICS[0] / "seed0.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), **unit}))
+    assert any("NON-DEFAULT SEARCH SOURCES" in x for x in t.load().red_flags)

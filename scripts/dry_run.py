@@ -61,7 +61,7 @@ def main() -> int:
     from navigator.isolation.container import build_image
     from navigator.llm import OLLAMA_ERRORS, BudgetExceeded
     from navigator.loop.trace import context_summary
-    from navigator.systems.arc_runner import SearchAborted, run_phase1
+    from navigator.systems.arc_runner import SearchAborted, SourcesMismatch, run_phase1
     from navigator.systems.factory import get_agent
 
     cfg = load_config(ROOT / "navigator/config/base.yaml")
@@ -86,6 +86,9 @@ def main() -> int:
         print(f"gaps: {len(r.gaps)} (dropped {r.n_dropped}, status {r.status}), retrieved: {len(r.retrieved)}")
     except BudgetExceeded as e:
         print(f"stopped by budget: {e}")
+    except SourcesMismatch as e:
+        print(f"refusing: {e}", file=sys.stderr)
+        return 2
     except SearchAborted as e:  # a rate limit, not a leak: resume later with --resume
         print(f"stopped: {e}; resume later with --resume {run_dir}", file=sys.stderr)
         return 3
