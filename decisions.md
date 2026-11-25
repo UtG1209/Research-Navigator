@@ -716,3 +716,9 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - Alternatives: lower the 429 backoff cap in sources._get or add a circuit breaker (changes which papers are returned, not taken); make ARC not fall back (needs a vendor edit, forbidden).
 
 - D-T25 addendum (fix round 1, coordinator ruling): SearchAborted is a transient infrastructure stop, not a leak; marker cleared per launch.
+
+## D-T26. Dry runs may choose the proxy's search sources (OpenAlex keyless budget exhausted)
+- Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
+- Decision: docker/search_proxy.py reads optional NAVIGATOR_SEARCH_SOURCES (comma list from openalex, arxiv; unset = both, unchanged). Unknown name or empty list refuses to start. Set only through `scripts/dry_run.py --sources` -> run_phase1(search_sources=) -> run_in_container; no other CLI accepts it. A reduced run records search_sources and nondefault_sources=True on the Phase1Result/unit, shown as a manifest list (nondefault_source_units) and a report red flag.
+- Why: E-L5. Cache key is (source, query, window), so a reduced run cannot poison the default cache. Operational only: not in the scientific config hash.
+- Alternatives: user's free OpenAlex key (needs the user's email, not ours to use); degrade a failed source to partial results (changes semantics and the quorum rule).

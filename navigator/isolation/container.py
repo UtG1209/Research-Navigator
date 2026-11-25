@@ -80,8 +80,9 @@ def build_image() -> None:
 def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout_s: int, *,
                      T: date | None = None, cpus: float | None = None, memory: str | None = None,
                      cache_dir: Path | None = None, tag: str | None = None, proxy_log_dir: Path | None = None,
-                     shim_port: int | None = None, label: str | None = None) -> ExitInfo:
-    """tag names the containers (ARC is nav-arc-<tag>, see kill_arc). proxy_log_dir receives the proxy's
+                     shim_port: int | None = None, label: str | None = None,
+                     search_sources: tuple[str, ...] | None = None) -> ExitInfo:
+    """search_sources (dry_run only) narrows the proxy's sources; None = the default pair. tag names the containers (ARC is nav-arc-<tag>, see kill_arc). proxy_log_dir receives the proxy's
     request log (proxy.jsonl), outside the ARC workdir so ARC cannot write it."""
     bad = [k for k in env if SECRET_KEY.search(k)]
     if bad:  # LLM keys stay with the host shim (navigator/llm_shim.py); see decisions.md
@@ -89,6 +90,8 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
     if any("\n" in k or "\n" in v for k, v in env.items()):
         raise ValueError("newline in env key or value")
     from navigator.config.loader import load_config
+    from navigator.search.sources import parse_sources
+    src = [] if search_sources is None else ["-e", f"NAVIGATOR_SEARCH_SOURCES={','.join(parse_sources(','.join(search_sources)))}"]
     cfg = load_config(ROOT / "navigator/config/base.yaml")
     T, cpus, memory = T or cfg.T, cpus or cfg.container.cpus, memory or cfg.container.memory
     Path(workdir).mkdir(parents=True, exist_ok=True)
@@ -114,7 +117,7 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
                     "--add-host", "host.docker.internal:host-gateway",
                     "-e", f"NAVIGATOR_SHIM_URL=http://host.docker.internal:{shim_port or cfg.shim.port}", *log,
                     "-v", f"{cache}:/cache", "-e", f"NAVIGATOR_T={T.isoformat()}", "-e", "NAVIGATOR_AGENT=1",
-                    "-e", "NAVIGATOR_CACHE=/cache/search.sqlite", IMAGE, "python", "/app/search_proxy.py")
+                    "-e", "NAVIGATOR_CACHE=/cache/search.sqlite", *src, IMAGE, "python", "/app/search_proxy.py")
         if r.returncode:
             raise RuntimeError(r.stderr)
         if (r := _docker("network", "connect", "--alias", PROXY, internal, proxy)).returncode:

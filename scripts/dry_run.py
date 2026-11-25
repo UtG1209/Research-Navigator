@@ -34,6 +34,9 @@ def main() -> int:
     ap.add_argument("--system", default="A", choices=["A", "B", "C"])
     ap.add_argument("--topic", default="efficient fine-tuning of small language models")
     ap.add_argument("--resume", metavar="RUN_DIR", help="resume an existing run dir under runs/dry (cached searches are kept)")
+    ap.add_argument("--sources", default=None, metavar="LIST",
+                    help="proxy search sources, e.g. arxiv or openalex,arxiv (dry runs only; default both; the result is "
+                         "marked nondefault_sources when reduced; D-T26)")
     ap.add_argument("--build", action="store_true", help="build the container image first")
     a = ap.parse_args()
     if a.cap is None or a.cap <= 0:
@@ -44,6 +47,14 @@ def main() -> int:
         resume = resolve_resume(a.resume)
         if resume is None:
             print("refusing to run: --resume must be an existing directory under runs/dry", file=sys.stderr)
+            return 2
+    sources = None
+    if a.sources is not None:
+        from navigator.search.sources import parse_sources
+        try:
+            sources = parse_sources(a.sources)
+        except ValueError as e:
+            print(f"refusing to run: {e}", file=sys.stderr)
             return 2
     load_env(ROOT / ".env")
     from navigator.config.loader import Budgets, load_config
@@ -68,7 +79,10 @@ def main() -> int:
               file=sys.stderr)
     run_dir = resume or ROOT / "runs" / "dry" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     try:
-        r = run_phase1(a.system, a.topic, 0, run_dir, cfg=cfg, agent=agent, allow_empty_lessons=True)
+        r = run_phase1(a.system, a.topic, 0, run_dir, cfg=cfg, agent=agent, allow_empty_lessons=True,
+                       search_sources=sources)
+        if r.nondefault_sources:
+            print(f"WARNING: NON-DEFAULT search sources {r.search_sources}: a plumbing check, not a clean run", file=sys.stderr)
         print(f"gaps: {len(r.gaps)} (dropped {r.n_dropped}, status {r.status}), retrieved: {len(r.retrieved)}")
     except BudgetExceeded as e:
         print(f"stopped by budget: {e}")

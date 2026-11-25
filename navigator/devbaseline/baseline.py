@@ -157,6 +157,7 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
                         "pool_sizes": {t: len(p) for t, p in pools.items()},
                         "excluded_topics": [t for t in topics if len(pools[t]) < metrics.MIN_POOL],
                         "degraded_units": _degraded_units(out, order, topics, seeds),
+                        "nondefault_source_units": _degraded_units(out, order, topics, seeds, "nondefault_sources"),
                         "counts": {"gap_units": len(order) * len(topics) * len(seeds), "pools": len(topics)},
                         "spend_total_usd": deps.spend.total, "started": started, "finished": _now()}
             write_once(out / "DONE.json", rep.done)
@@ -168,10 +169,11 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
         return rep
 
 
-def _degraded_units(out: Path, systems, topics, seeds) -> list[str]:
-    """Gap units whose retrieval skipped a query after a source failure (D-T23): flagged, never treated as clean."""
+def _degraded_units(out: Path, systems, topics, seeds, key: str = "degraded_retrieval") -> list[str]:
+    """Gap units whose retrieval skipped a query after a source failure (D-T23), or (key nondefault_sources, D-T26)
+    ran on a reduced source set: flagged, never treated as clean."""
     return [f"{s}/{t}/seed{k}" for s in systems for t in topics for k in seeds
-            if (load_unit(out / "gaps" / s / t / f"seed{k}.json") or {}).get("degraded_retrieval")]
+            if (load_unit(out / "gaps" / s / t / f"seed{k}.json") or {}).get(key)]
 
 
 def _pool(deps, out: Path, t: str) -> list[Paper]:

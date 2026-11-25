@@ -17,6 +17,7 @@ with the checkpoint saved. On a long rate-limit wait (shim answered 503 + Retry-
 sleeps the Retry-After and relaunches the stage from the checkpoint; the killed attempt's spend is not refunded.
 """
 import contextlib
+import functools
 import hashlib
 import itertools
 import json
@@ -142,9 +143,10 @@ def _check_snapshot_age(system: str, run_dir: Path, ck: dict) -> None:
                              "section 11).")
 
 
-def docker_launch(cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s, run_label) -> ExitInfo:
+def docker_launch(cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s, run_label,
+                  search_sources=None) -> ExitInfo:
     return run_in_container(cmd, workdir, {}, timeout_s, tag=tag, proxy_log_dir=proxy_log_dir, shim_port=shim_port,
-                            label=run_label)
+                            label=run_label, search_sources=search_sources)
 
 
 def _ids(docker, flt: str) -> list[str]:
@@ -373,13 +375,27 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
                poll_s: float = 1.0, stage_timeout_s: int = 3600, max_pauses: int = 20, docker=_docker,
                allow_empty_lessons: bool = False, overrides_dir: Path | None = None,
                config_path: Path | None = None, states_dir: Path | None = None,
-               harvest_lessons_into: Path | None = None) -> Phase1Result:
+               harvest_lessons_into: Path | None = None, search_sources: tuple[str, ...] | None = None) -> Phase1Result:
     """seed only names the run (snapshot dir); it is not passed to ARC or the LLM, so replicates differ by
     sampling noise alone, the same for every system. overrides_dir / config_path (default OVERRIDES_DIR and
     navigator/config/<system>.yaml) are read as data when the run is first prepared; a resumed run keeps the
     config its checkpoint was made with.
     harvest_lessons_into (build_dev_seed only, D61): run A as HARVEST_VARIANT (lessons reset disabled) and copy the
-    run's evolution/lessons.jsonl into that dir after the run, whatever its outcome. Refused for any other system."""
+    run's evolution/lessons.jsonl into that dir after the run, whatever its outcome. Refused for any other system.
+    search_sources (scripts/dry_run.py only, D-T26): narrows the proxy's sources; the result then carries
+    search_sources and nondefault_sources=True. None (every other caller) = the default pair, unmarked."""
+    if search_sources is not None:
+        from navigator.search.sources import DEFAULT_SOURCES, parse_sources
+        if harvest_lessons_into is not None:
+            raise ValueError("search_sources cannot be combined with harvest_lessons_into")
+        search_sources = parse_sources(",".join(search_sources))
+        launch = functools.partial(launch, search_sources=search_sources)
+        res = run_phase1(system, topic, seed, run_dir, cfg=cfg, agent=agent, launch=launch, kill=kill, sleep=sleep,
+                         poll_s=poll_s, stage_timeout_s=stage_timeout_s, max_pauses=max_pauses, docker=docker,
+                         allow_empty_lessons=allow_empty_lessons, overrides_dir=overrides_dir,
+                         config_path=config_path, states_dir=states_dir)
+        return res.model_copy(update={"search_sources": list(search_sources),
+                                      "nondefault_sources": search_sources != DEFAULT_SOURCES})
     if system == HARVEST_VARIANT:
         raise ValueError(f"{HARVEST_VARIANT} runs only through run_phase1('A', ..., harvest_lessons_into=...)")
     if harvest_lessons_into is not None:

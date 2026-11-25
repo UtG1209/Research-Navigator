@@ -32,6 +32,8 @@ class SystemOutput(BaseModel):
     tokens: int | None = None
     skipped_queries: list[str] = []  # search queries ARC's patch skipped after a source failure (S: always [])
     degraded_retrieval: bool = False  # True: any skipped query; the report lists such units, never counts them clean
+    search_sources: list[str] = []  # non-default proxy sources (dry runs only, D-T26); [] = the default pair
+    nondefault_sources: bool = False  # True: the report and manifest flag the unit, never count it clean
 
 
 class MissingInput(FileNotFoundError):
@@ -160,7 +162,8 @@ class RealExperimentDeps:
                      for c in st.tool_calls if c.get("kind") == "llm")
         return SystemOutput(gaps=res.gaps, retrieved_ids=[p.id for p in res.retrieved], n_dropped=res.n_dropped,
                             parse_ok=res.parse_ok, status=res.status, tokens=tokens,
-                            skipped_queries=res.skipped_queries, degraded_retrieval=res.degraded_retrieval)
+                            skipped_queries=res.skipped_queries, degraded_retrieval=res.degraded_retrieval,
+                            search_sources=res.search_sources, nondefault_sources=res.nondefault_sources)
 
     def _run_s(self, topic_id: str, area: str, seed: int) -> SystemOutput:
         from navigator.systems.arc_runner import GapParseError

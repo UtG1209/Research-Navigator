@@ -65,6 +65,9 @@ class Phase1Result(BaseModel):
     # degraded, never clean: its retrieved set can differ from a sibling system's for the same query (D-T23)
     skipped_queries: list[str] = []
     degraded_retrieval: bool = False
+    # dry runs only (D-T26): the proxy sources actually used when not the default pair; such a run is never clean
+    search_sources: list[str] = []
+    nondefault_sources: bool = False
 
 
 class FullRunResult(BaseModel):

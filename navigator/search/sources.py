@@ -211,3 +211,17 @@ class SemanticScholarSource:
             params["publicationDateOrYear"] = f"{start.isoformat() if start else ''}:{end.isoformat() if end else ''}"
         h = {"x-api-key": self.key} if self.key else None
         return parse_s2(_get("https://api.semanticscholar.org/graph/v1/paper/search", params, self.limiter, h).json())
+
+
+DEFAULT_SOURCES = ("openalex", "arxiv")
+
+
+def parse_sources(raw: str | None) -> tuple[str, ...]:
+    """NAVIGATOR_SEARCH_SOURCES: None (unset) = the default pair; otherwise a non-empty comma list of known names.
+    Fails closed (ValueError) on an unknown name, an empty item or an empty list; duplicates collapse, order kept."""
+    if raw is None:
+        return DEFAULT_SOURCES
+    names = [n.strip().lower() for n in raw.split(",")]
+    if not raw.strip() or any(n not in DEFAULT_SOURCES for n in names):
+        raise ValueError(f"bad search sources {raw!r}: use a comma list from {', '.join(DEFAULT_SOURCES)}")
+    return tuple(dict.fromkeys(names))

@@ -7,6 +7,8 @@
 Env: NAVIGATOR_T (YYYY-MM-DD), NAVIGATOR_CACHE (sqlite path), NAVIGATOR_AGENT=1 is set so the agent guard is live,
 NAVIGATOR_SHIM_URL (e.g. http://host.docker.internal:8765), NAVIGATOR_PROXY_LOG (optional jsonl path: one line
 per served search with the papers returned, and one row (no "papers" key, with error/source/status) per failed search; the runner's `retrieved` and leak check read it).
+NAVIGATOR_SEARCH_SOURCES (optional, dry runs only): comma list from {openalex, arxiv}; unset = both. Anything else
+refuses to start. The cache is keyed per source, so a reduced run never writes under another source's key.
 """
 import ipaddress
 import json
@@ -66,10 +68,11 @@ def _get_search():
         from datetime import date
 
         from navigator.search.cache import SearchCache
-        from navigator.search.sources import ArxivSource, OpenAlexSource
+        from navigator.search.sources import ArxivSource, OpenAlexSource, parse_sources
         from navigator.search.timesplit import PastSearch
 
-        _search = PastSearch([OpenAlexSource(), ArxivSource()], date.fromisoformat(os.environ["NAVIGATOR_T"]),
+        _search = PastSearch([{"openalex": OpenAlexSource, "arxiv": ArxivSource}[n]()
+                             for n in parse_sources(os.environ.get("NAVIGATOR_SEARCH_SOURCES"))], date.fromisoformat(os.environ["NAVIGATOR_T"]),
                              SearchCache(os.environ.get("NAVIGATOR_CACHE", "/cache/search.sqlite")))
     return _search
 
@@ -147,4 +150,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    _get_search()  # fail closed on bad NAVIGATOR_SEARCH_SOURCES before listening
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

@@ -851,3 +851,10 @@ def test_I5_report_counts_replay_unavailable_drops(tree):
     lp = _section(tree(rounds=rows).report(), "## The loop")
     assert "dropped by regression: 3" in lp
     assert "dropped because the regression replay was unavailable: 2" in lp
+
+
+def test_nondefault_sources_unit_is_a_red_flag(tree):
+    t = tree()
+    f = t.out / "gaps/A" / TOPICS[0] / "seed0.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "nondefault_sources": True, "search_sources": ["arxiv"]}))
+    assert any("NON-DEFAULT SEARCH SOURCES" in x and f"A/{TOPICS[0]}/seed0" in x for x in t.load().red_flags)
