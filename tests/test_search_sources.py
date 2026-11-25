@@ -80,7 +80,7 @@ class SpyLaunch(StubArc):
 def test_default_run_passes_no_sources_and_is_unmarked(tmp_path):
     stub = StubArc()
     r = run(stub, tmp_path)
-    assert r.nondefault_sources is False and r.search_sources == []
+    assert r.nondefault_sources is False and r.search_sources == list(DEFAULT_SOURCES)
 
 
 def test_reduced_run_is_marked_and_launch_gets_the_sources(tmp_path):
@@ -175,16 +175,28 @@ def test_sources_are_recorded_and_bind_a_resume(tmp_path):
         run(SpyLaunch(), tmp_path, search_sources=("openalex", "arxiv"))
 
 
-def test_resume_with_sources_of_a_default_run_is_refused(tmp_path):
+def test_default_run_records_the_default_pair(tmp_path):
+    run(StubArc(), tmp_path)
+    assert json.loads((tmp_path / "run" / "sources.json").read_text()) == {"search_sources": ["openalex", "arxiv"]}
+
+
+@pytest.mark.parametrize("again", [None, ("arxiv",), ("openalex", "arxiv")])
+def test_resume_without_a_record_is_refused_with_or_without_sources(tmp_path, again):
     from navigator.systems.arc_runner import SourcesMismatch
-    class Halt(StubArc):
-        def __call__(self, *a, **k):
-            raise KeyboardInterrupt
-    with pytest.raises(KeyboardInterrupt):
-        run(Halt(), tmp_path)
-    assert (tmp_path / "run" / "checkpoint.json").exists()
-    with pytest.raises(SourcesMismatch):
-        run(SpyLaunch(), tmp_path, search_sources=("arxiv",))
+    run(StubArc(), tmp_path)
+    (tmp_path / "run" / "sources.json").unlink()  # a legacy run, or a lost record
+    (tmp_path / "run" / "result.json").unlink()
+    with pytest.raises(SourcesMismatch, match="no sources.json"):
+        run(StubArc(), tmp_path, **({} if again is None else {"search_sources": again}))
+
+
+@pytest.mark.parametrize("body", ["not json", "{}", '{"search_sources": ["bing"]}', '{"search_sources": 5}'])
+def test_malformed_record_is_refused(tmp_path, body):
+    from navigator.systems.arc_runner import SourcesMismatch
+    run(StubArc(), tmp_path)
+    (tmp_path / "run" / "sources.json").write_text(body)
+    with pytest.raises(SourcesMismatch, match="malformed"):
+        run(StubArc(), tmp_path)
 
 
 def test_dry_run_exits_2_on_a_sources_mismatch(monkeypatch, capsys):

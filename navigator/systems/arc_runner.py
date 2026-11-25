@@ -384,14 +384,14 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
     run's evolution/lessons.jsonl into that dir after the run, whatever its outcome. Refused for any other system.
     search_sources (scripts/dry_run.py only, D-T26): narrows the proxy's sources; the result then carries
     search_sources and nondefault_sources=True. None (every other caller) = the default pair, unmarked."""
-    if search_sources is not None or (Path(run_dir) / SOURCES_FILE).exists():
-        if harvest_lessons_into is not None:
-            raise ValueError("search_sources cannot be combined with harvest_lessons_into")
+    if harvest_lessons_into is not None and search_sources is not None:
+        raise ValueError("search_sources cannot be combined with harvest_lessons_into")
+    if harvest_lessons_into is None and system != HARVEST_VARIANT:
+        from navigator.search.sources import DEFAULT_SOURCES
         sources = _recorded_sources(Path(run_dir), search_sources)
-        res = _run_phase1(system, topic, seed, run_dir, cfg, agent, functools.partial(launch, search_sources=sources),
+        res = _run_phase1(system, topic, seed, run_dir, cfg, agent, launch if sources == DEFAULT_SOURCES else functools.partial(launch, search_sources=sources),
                           kill, sleep, poll_s, stage_timeout_s, max_pauses, docker, allow_empty_lessons,
                           overrides_dir, config_path, states_dir)
-        from navigator.search.sources import DEFAULT_SOURCES
         return res.model_copy(update={"search_sources": list(sources), "nondefault_sources": sources != DEFAULT_SOURCES})
     if system == HARVEST_VARIANT:
         raise ValueError(f"{HARVEST_VARIANT} runs only through run_phase1('A', ..., harvest_lessons_into=...)")
@@ -416,19 +416,26 @@ class SourcesMismatch(ValueError):
 
 
 def _recorded_sources(run_dir: Path, requested: tuple[str, ...] | None) -> tuple[str, ...]:
-    """The sources this run uses: recorded in run_dir/sources.json at first launch (atomic) and binding on every
-    resume. requested None on a recorded run = keep the record; any other difference is refused."""
+    """The sources this run uses, recorded in run_dir/sources.json at first launch (default pair included) and
+    binding on every resume. requested None = keep the record (default pair for a new run). Fail closed: a
+    differing request, a malformed record, or a run dir with a checkpoint but no record (made before D-T26) is
+    refused with SourcesMismatch."""
     from navigator.search.sources import DEFAULT_SOURCES, parse_sources
     f = run_dir / SOURCES_FILE
     req = None if requested is None else parse_sources(",".join(requested))
     if f.exists():
-        rec = tuple(json.loads(f.read_text())["search_sources"])
+        try:
+            rec = parse_sources(",".join(json.loads(f.read_text())["search_sources"]))
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise SourcesMismatch(f"{f} is malformed ({type(e).__name__}); not resuming") from None
         if req is not None and req != rec:
             raise SourcesMismatch(f"run {run_dir.name} started with search sources {list(rec)}, not {list(req)}")
         return rec
+    if (run_dir / "checkpoint.json").exists():
+        raise SourcesMismatch(f"run {run_dir.name} has a checkpoint but no {SOURCES_FILE} (made before D-T26): "
+                              "its sources are unknown; start a new run dir")
     run_dir.mkdir(parents=True, exist_ok=True)
-    if (run_dir / "checkpoint.json").exists() and req != DEFAULT_SOURCES:  # an earlier default-source run
-        raise SourcesMismatch(f"run {run_dir.name} started with the default sources, not {list(req)}")
+    req = req or DEFAULT_SOURCES
     tmp = run_dir / (SOURCES_FILE + ".tmp")
     tmp.write_text(json.dumps({"search_sources": list(req)}))
     os.replace(tmp, f)
