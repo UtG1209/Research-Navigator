@@ -315,6 +315,30 @@ def test_entry_patches_route_search_and_neutralise_seminal(monkeypatch):
     assert lit.search_papers is s.search_papers
 
 
+def test_entry_multi_query_survives_one_failed_query_but_not_all(monkeypatch):
+    # E-L2: one proxy 502 (a source error) used to discard every paper, so ARC fell back to placeholders
+    monkeypatch.syspath_prepend(str(ROOT / "vendor/AutoResearchClaw"))
+    import researchclaw.data as d
+    import researchclaw.literature as lit
+    import researchclaw.literature.search as s
+    for mod, name in ((s, "search_papers"), (s, "search_papers_multi_query"), (lit, "search_papers"),
+                      (d, "load_seminal_papers")):
+        monkeypatch.setattr(mod, name, getattr(mod, name))
+    from navigator.systems import arc_entry
+    calls = []
+
+    def flaky(q, limit):
+        calls.append(q)
+        if q == "bad":
+            raise OSError("HTTP Error 502")
+        return [paper(1)]
+    arc_entry.install_patches(flaky)
+    assert [p.paper_id for p in s.search_papers_multi_query(["a", "bad", "c"], limit_per_query=5)] == ["p1"]
+    assert calls == ["a", "bad", "c"]  # a failed query does not stop the later ones
+    with pytest.raises(OSError):  # every query failed: still an error, never a silent empty result
+        s.search_papers_multi_query(["bad", "bad"], limit_per_query=5)
+
+
 # ---- lessons, configs, overrides ----
 
 def _lessons_test(tmp_path, system):

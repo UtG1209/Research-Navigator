@@ -37,12 +37,20 @@ def install_patches(fetch=_fetch) -> None:
         return [to_paper(p) for p in fetch(query, limit)]
 
     def search_papers_multi_query(queries, *, limit_per_query=20, **_):
-        out, seen = [], set()
+        out, seen, errs = [], set(), []
         for q in queries:
-            for p in search_papers(q, limit=limit_per_query):
+            try:  # one failed query (a source 429 -> proxy 502) must not discard the other queries' papers
+                got = search_papers(q, limit=limit_per_query)
+            except OSError as e:
+                print(f"[navigator] search failed for {q!r}: {e}", file=sys.stderr, flush=True)
+                errs.append(e)
+                continue
+            for p in got:
                 if p.paper_id not in seen:
                     seen.add(p.paper_id)
                     out.append(p)
+        if errs and len(errs) == len(queries):
+            raise errs[0]  # never hand ARC a silent empty result
         return out
 
     search.search_papers = lit.search_papers = search_papers
