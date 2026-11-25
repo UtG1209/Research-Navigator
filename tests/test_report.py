@@ -234,6 +234,14 @@ def test_clean_tree_loads_with_only_git_flags(tree):
     assert all("git" in f for f in d.red_flags), d.red_flags  # tmp repo is not a git repo
 
 
+def test_degraded_retrieval_unit_is_a_red_flag(tree):
+    t = tree()
+    f = t.out / "gaps/A" / TOPICS[0] / "seed0.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "degraded_retrieval": True, "skipped_queries": ["q"]}))
+    flags = t.load().red_flags
+    assert any("degraded retrieval" in x and f"A/{TOPICS[0]}/seed0" in x for x in flags), flags
+
+
 # ---------------- red flags (ruling 1, 7) ----------------
 
 def _rows(t):

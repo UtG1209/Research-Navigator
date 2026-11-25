@@ -30,6 +30,8 @@ class SystemOutput(BaseModel):
     parse_ok: bool = True
     status: str = "ok"
     tokens: int | None = None
+    skipped_queries: list[str] = []  # search queries ARC's patch skipped after a source failure (S: always [])
+    degraded_retrieval: bool = False  # True: any skipped query; the report lists such units, never counts them clean
 
 
 class MissingInput(FileNotFoundError):
@@ -157,7 +159,8 @@ class RealExperimentDeps:
         tokens = sum(c.get("input_tokens", 0) + c.get("output_tokens", 0) for st in load_trace(rd)
                      for c in st.tool_calls if c.get("kind") == "llm")
         return SystemOutput(gaps=res.gaps, retrieved_ids=[p.id for p in res.retrieved], n_dropped=res.n_dropped,
-                            parse_ok=res.parse_ok, status=res.status, tokens=tokens)
+                            parse_ok=res.parse_ok, status=res.status, tokens=tokens,
+                            skipped_queries=res.skipped_queries, degraded_retrieval=res.degraded_retrieval)
 
     def _run_s(self, topic_id: str, area: str, seed: int) -> SystemOutput:
         from navigator.systems.arc_runner import GapParseError

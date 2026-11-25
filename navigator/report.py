@@ -175,8 +175,9 @@ def _check_topics(proto: dict, done: dict) -> None:
         raise ReportBlocked("the experiment's topics are not the test split in its order")
 
 
-def _units(out: Path, done: dict) -> tuple[dict, dict, dict, dict]:
+def _units(out: Path, done: dict) -> tuple[dict, dict, dict, dict, list]:
     scores, cost, tokens, nulls = {}, {}, {}, {}
+    degraded: list[str] = []  # gap units whose retrieval skipped a query (D-T23)
 
     def add(key, prov):
         cost[key] = cost.get(key, 0.0) + float(prov.get("cost_usd") or 0.0)
@@ -197,7 +198,8 @@ def _units(out: Path, done: dict) -> tuple[dict, dict, dict, dict]:
             scores[s][t] = []
             for k in done["seeds"]:
                 read(out / "gaps" / s / t / f"seed{k}.json", "a gap unit of the finished experiment",
-                     lambda r: add(s, r.get("provenance", {})))
+                     lambda r: (add(s, r.get("provenance", {})),
+                                r.get("degraded_retrieval") and degraded.append(f"{s}/{t}/seed{k}")))
                 scores[s][t].append(read(out / "scores" / s / t / f"seed{k}.json",
                                          "a score unit of the finished experiment",
                                          lambda r: (add(s, r.get("provenance", {})),
@@ -206,7 +208,7 @@ def _units(out: Path, done: dict) -> tuple[dict, dict, dict, dict]:
         nulls[t] = read(out / "nulls" / f"{t}.json", "a null-baseline unit of the finished experiment",
                         lambda r: (add("nulls", r.get("provenance", {})),
                                    {n: Scores.model_validate(r[n]) for n in NULLS})[1])
-    return scores, cost, tokens, nulls
+    return scores, cost, tokens, nulls, degraded
 
 
 def _analysis_set(done: dict, scores: dict, nulls: dict) -> tuple[list[str], dict[str, list[str]]]:
@@ -401,7 +403,7 @@ def load(runs_dir: Path, *, repo_root: Path) -> Data:
     fr, state = _check_frozen(runs_dir, proto, done)
     judge = _check_judge(proto)
     _check_topics(proto, done)
-    scores, cost, tokens, nulls = _units(out, done)
+    scores, cost, tokens, nulls, degraded = _units(out, done)
     tp = Path(agreement.THRESHOLD_PATH)
     threshold = _json(tp, "the frozen threshold") if tp.exists() else None
     attempts, bad = _lines(repo_root / "runs" / "experiment_attempts.jsonl")
@@ -423,6 +425,9 @@ def load(runs_dir: Path, *, repo_root: Path) -> Data:
     mine = [r for r in attempts if r.get("frozen_state_sha256") == sha]
     d.guards = _guards([r for r in mine if r.get("event") == "guards"], sum(r.get("event") == "start" for r in mine))
     d.red_flags = [*git_flags, *_judge_flags(judge, threshold)]
+    if degraded:
+        d.red_flags.append(f"degraded retrieval (a search query was skipped after a source failure) in "
+                           f"{len(degraded)} gap unit(s): {', '.join(degraded)}")
     if not d.guards:
         d.red_flags.append("guard results not recorded in the attempts log: the leak-check details are unverified")
     if d.integrity:

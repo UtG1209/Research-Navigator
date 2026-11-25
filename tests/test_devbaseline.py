@@ -890,3 +890,12 @@ def test_I1_export_refuses_legacy_done_without_contract(tmp_path, frozen_store):
     d.write_text(json.dumps({k: v for k, v in rec.items() if k != "judge_model"}))
     with pytest.raises(bl.LabelingInputError, match="judge_model"):
         bl.export_labeling_inputs(tmp_path / "runs", tmp_path / "again.json")
+
+
+def test_degraded_units_lists_gap_units_with_skipped_queries(tmp_path):
+    from navigator.devbaseline.baseline import _degraded_units
+    for s, deg in (("A", True), ("B", False)):
+        d = tmp_path / "gaps" / s / "t1"
+        d.mkdir(parents=True)
+        (d / "seed0.json").write_text(json.dumps({"degraded_retrieval": deg}))
+    assert _degraded_units(tmp_path, ["A", "B"], ["t1"], [0]) == ["A/t1/seed0"]
