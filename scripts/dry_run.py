@@ -33,10 +33,6 @@ def main() -> int:
         print("refusing to run: pass --cap USD (a positive spend cap)", file=sys.stderr)
         return 2
     load_env(ROOT / ".env")
-    if not os.environ.get("GROQ_API_KEY"):
-        print("refusing to run: GROQ_API_KEY missing (put it in .env)", file=sys.stderr)
-        return 2
-
     from navigator.config.loader import Budgets, load_config
     from navigator.isolation.container import build_image
     from navigator.llm import OLLAMA_ERRORS, BudgetExceeded
@@ -45,6 +41,9 @@ def main() -> int:
     from navigator.systems.factory import get_agent
 
     cfg = load_config(ROOT / "navigator/config/base.yaml")
+    if cfg.agent.provider == "groq" and not os.environ.get("GROQ_API_KEY"):
+        print("refusing to run: GROQ_API_KEY missing (put it in .env)", file=sys.stderr)
+        return 2
     cfg = cfg.model_copy(update={"budgets": Budgets(per_run_usd=a.cap, per_round_usd=a.cap, total_usd=a.cap)})
     agent = get_agent(cfg)
     if a.build:

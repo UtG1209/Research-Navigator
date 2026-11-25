@@ -12,6 +12,6 @@ COPY navigator/systems/__init__.py navigator/systems/arc_entry.py /app/navigator
 COPY pyproject.toml /app/
 COPY docker/search_proxy.py /app/search_proxy.py
 # shortcut: installs ARC and navigator deps unpinned beyond pyproject; pin via a lock when the image is finalised.
-RUN pip install --no-cache-dir /app/arc pydantic pyyaml httpx
+RUN pip install --no-cache-dir "hatchling==1.26.3" && pip install --no-cache-dir --no-build-isolation /app/arc pydantic pyyaml httpx
 ENV PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534

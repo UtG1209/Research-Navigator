@@ -131,3 +131,17 @@ Entry format:
 - Cause: a concurrent Task 19 review-fix session was editing and committing (ca973bd, 981e46f) on build/phase1 while the suite ran.
 - Fix: none needed; re-ran the suite after the other commits landed, checked `git status` and staged only Task 20 files by name.
 - Prevent: before committing, check `git log` and `git status` for foreign commits or edits; never `git add -A` on a shared branch. Also recurred: E-T1 (a hook-rewritten Bash call rejected once; retried with the exact rewritten command).
+
+## E-L1. First live Docker build failed: ARC wheel build rejects duplicate files
+- Date: 2026-11-25. Where: runbook step 2, `docker build -f docker/arc.Dockerfile` (first live run).
+- Symptom: `ValueError: A second file is being added to the wheel archive at the same path: researchclaw/templates/styles/iclr_2025/iclr2025_conference.bst` (hatch force-include).
+- Cause: vendored ARC's pyproject force-includes `researchclaw/templates/styles`, which the wheel already contains; current hatchling refuses duplicates. Not our .dockerignore.
+- Fix: Dockerfile installs `hatchling==1.26.3` first and runs `pip install --no-build-isolation` on ARC. vendor/ untouched.
+- Prevent: the image is built from a floating hatchling otherwise; keep the pin until ARC drops the force-include.
+
+## E-L2. First live ARC dry run: stage 4 produced placeholder papers although the proxy answered
+- Date: 2026-11-25. Where: `scripts/dry_run.py --system A` (agent qwen3:8b via Ollama), run dir runs/dry/20261125T102217Z.
+- Symptom: stages 1-3 completed live; stage 4 wrote `[Placeholder] Study N` candidates and `search_meta.json` with `real_search: false`, `bibtex_entries: 0`; check_no_leak raised LeakRisk "stage-04 candidate 'candidate-1' did not come through the search proxy". The proxy log has 4 entries with real OpenAlex papers, so ARC queried our proxy but did not use the answers.
+- Cause: not yet found. Likely the date-filter patch or the proxy response shape does not match what ARC's literature stage accepts, so ARC falls back to its placeholders. The guard worked as designed (fail closed).
+- Also fixed on the way: scripts/dry_run.py required GROQ_API_KEY even for the ollama provider (now only for groq).
+- Prevent: arc-hooks.md was verified by reading code only; this is the first live evidence the hook is wrong.
