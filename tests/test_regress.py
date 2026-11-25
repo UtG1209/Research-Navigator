@@ -254,3 +254,10 @@ def test_run_regression_reraises_budget_and_leak(run_dir, tmp_path):
         with pytest.raises(type(e)):
             _regress(tmp_path / "suite", {"key_paper_kept": True, "gap_not_already_addressed": True},
                      {"key_paper_kept": e, "gap_not_already_addressed": True})
+
+
+def test_run_suite_reraises_search_aborted(run_dir, tmp_path):
+    from navigator.systems.arc_runner import SearchAborted
+    add(run_dir, tmp_path / "suite")
+    with pytest.raises(SearchAborted):
+        run_suite(tmp_path / "suite", _stop(SearchAborted("x")))

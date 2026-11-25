@@ -47,7 +47,7 @@ from navigator.loop.state import (OVERRIDES_REL, LoopAlreadyFrozen, ProtocolChan
                                   budget_scope, check_caps, check_protocol, load_eval, load_states, loop_dir,
                                   loop_lock, read_rounds, restore_spend, save_eval, save_spend, state_hash,
                                   write_frozen_round, write_state)
-from navigator.systems.arc_runner import EmptyLessonsStore, LeakRisk
+from navigator.systems.arc_runner import EmptyLessonsStore, LeakRisk, SearchAborted
 from navigator.systems.factory import ROOT
 from navigator.topics.loader import (TopicNotAllowed, allowed_topic_set, assert_split_frozen, assert_topics_frozen,
                                      load_key_papers, load_split)
@@ -415,6 +415,10 @@ def _run(deps, rounds, dry_run, approver, out, repo_root, topics, allowed) -> Lo
         res.stop_reason, res.stop_scope = "budget", budget_scope(e)
         log.warning("loop stopped by the %s spend cap in round %d: %s", res.stop_scope, n, e)
         append_round(out, {"round": n, "step": "stopped", "reason": "budget", "scope": res.stop_scope})
+    except SearchAborted as e:  # a rate limit, not a leak: nothing in leak_events.jsonl, resumable
+        res.stop_reason = "search_aborted"
+        log.warning("loop stopped in round %d: %s", n, e)
+        append_round(out, {"round": n, "step": "stopped", "reason": "search_aborted"})
     except LeakRisk as e:
         with (out / "leak_events.jsonl").open("a") as f:
             f.write(json.dumps({"round": n, "error": type(e).__name__, "message": str(e)[:500],

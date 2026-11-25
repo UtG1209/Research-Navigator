@@ -53,8 +53,8 @@ def case_id(topic_id: str, check: str, target: str) -> str:
 
 
 def _stops() -> tuple:
-    from navigator.systems.arc_runner import LeakRisk  # lazy: the runner imports this module
-    return (BudgetExceeded, LeakRisk)
+    from navigator.systems.arc_runner import LeakRisk, SearchAborted  # lazy: the runner imports this module
+    return (BudgetExceeded, LeakRisk, SearchAborted)
 
 
 def add_failures(scores: StageScores, run_dir: Path, suite_dir: Path, *, missed_keys: list[str],

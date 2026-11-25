@@ -33,8 +33,10 @@ def _record_skip(path: str | os.PathLike, query: str, exc: Exception) -> None:
 
 def _record_abort(skip_log: str | os.PathLike, n: int, failed: int) -> None:
     """ARC swallows the raise and writes LLM-invented candidates (E-L4): leave a marker the host turns into a clear error."""
-    with open(Path(skip_log).with_name("search_aborted.json"), "w") as f:
-        json.dump({"queries": n, "failed": failed}, f)
+    dest = Path(skip_log).with_name("search_aborted.json")
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.write_text(json.dumps({"queries": n, "failed": failed}))
+    os.replace(tmp, dest)
 
 
 def _skippable(e: Exception) -> bool:

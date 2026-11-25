@@ -899,3 +899,15 @@ def test_degraded_units_lists_gap_units_with_skipped_queries(tmp_path):
         d.mkdir(parents=True)
         (d / "seed0.json").write_text(json.dumps({"degraded_retrieval": deg}))
     assert _degraded_units(tmp_path, ["A", "B"], ["t1"], [0]) == ["A/t1/seed0"]
+
+
+def test_cli_search_aborted_exits_3_without_a_traceback(tmp_path, cli_deps, frozen_store, capsys, monkeypatch):
+    from navigator.systems.arc_runner import SearchAborted
+
+    def boom(*a, **k):
+        raise SearchAborted("stage 4 search aborted: 16 of 30 queries failed")
+    monkeypatch.setattr(cli, "run_dev_baseline", boom)
+    assert cli.main(["run-baseline", "--live", "--confirm-live", "--total-cap", "1",
+                     "--runs-dir", str(tmp_path / "runs")]) == 3
+    err = capsys.readouterr().err
+    assert "not a leak" in err and "16 of 30" in err

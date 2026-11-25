@@ -34,6 +34,8 @@ def _approver():
 
 
 def stop_message(res) -> str:
+    if res.stop_reason == "search_aborted":
+        return "STOPPED: search was rate limited (E-L4), not a leak. The loop is resumable: rerun the same command later."
     if res.stop_reason != "budget":
         return ""
     flag = _FLAG.get(res.stop_scope, "--per-run-cap / --per-round-cap / --total-cap")

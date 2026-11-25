@@ -21,6 +21,7 @@ from pathlib import Path
 
 from navigator.experiment import TestEvalAlreadyRun, run_test_experiment
 from navigator.llm import OLLAMA_ERRORS
+from navigator.systems.arc_runner import SearchAborted
 from navigator.systems.factory import ROOT
 
 RUNS_DIR = ROOT / "runs" / "loop"  # the loop's runs dir: frozen_round.json and states/ live there
@@ -75,6 +76,9 @@ def main(argv: list[str] | None = None) -> int:
     except TestEvalAlreadyRun as e:
         print(f"refusing: {e}; the test experiment runs once and is never rerun", file=sys.stderr)
         return 2
+    except SearchAborted as e:  # a rate limit, not a leak: finished units are kept, DONE.json not written
+        print(f"STOPPED: {e}; the experiment is resumable, rerun the same command later", file=sys.stderr)
+        return 3
     except OLLAMA_ERRORS as e:  # the local model is down, missing, busy or the prompt does not fit (D89)
         print(f"refusing: {type(e).__name__}: {e}", file=sys.stderr)
         return 2

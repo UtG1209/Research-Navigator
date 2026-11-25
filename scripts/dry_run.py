@@ -22,22 +22,35 @@ def load_env(path: Path) -> None:
             os.environ.setdefault(k.strip(), v.strip().strip("'\""))
 
 
+def resolve_resume(arg: str) -> Path | None:
+    """An existing directory directly inside runs/dry (symlinks and .. resolved), else None."""
+    p = Path(arg).resolve()
+    return p if p.is_dir() and p.parent == (ROOT / "runs" / "dry").resolve() else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cap", type=float, help="hard USD cap for this run (required)")
     ap.add_argument("--system", default="A", choices=["A", "B", "C"])
     ap.add_argument("--topic", default="efficient fine-tuning of small language models")
+    ap.add_argument("--resume", metavar="RUN_DIR", help="resume an existing run dir under runs/dry (cached searches are kept)")
     ap.add_argument("--build", action="store_true", help="build the container image first")
     a = ap.parse_args()
     if a.cap is None or a.cap <= 0:
         print("refusing to run: pass --cap USD (a positive spend cap)", file=sys.stderr)
         return 2
+    resume = None
+    if a.resume:
+        resume = resolve_resume(a.resume)
+        if resume is None:
+            print("refusing to run: --resume must be an existing directory under runs/dry", file=sys.stderr)
+            return 2
     load_env(ROOT / ".env")
     from navigator.config.loader import Budgets, load_config
     from navigator.isolation.container import build_image
     from navigator.llm import OLLAMA_ERRORS, BudgetExceeded
     from navigator.loop.trace import context_summary
-    from navigator.systems.arc_runner import run_phase1
+    from navigator.systems.arc_runner import SearchAborted, run_phase1
     from navigator.systems.factory import get_agent
 
     cfg = load_config(ROOT / "navigator/config/base.yaml")
@@ -53,12 +66,15 @@ def main() -> int:
     if empty:
         print(f"WARNING: {DEV_SEED} has no lessons; this {a.system} dry run behaves like A. Not a real {a.system} run.",
               file=sys.stderr)
-    run_dir = ROOT / "runs" / "dry" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_dir = resume or ROOT / "runs" / "dry" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     try:
         r = run_phase1(a.system, a.topic, 0, run_dir, cfg=cfg, agent=agent, allow_empty_lessons=True)
         print(f"gaps: {len(r.gaps)} (dropped {r.n_dropped}, status {r.status}), retrieved: {len(r.retrieved)}")
     except BudgetExceeded as e:
         print(f"stopped by budget: {e}")
+    except SearchAborted as e:  # a rate limit, not a leak: resume later with --resume
+        print(f"stopped: {e}; resume later with --resume {run_dir}", file=sys.stderr)
+        return 3
     except OLLAMA_ERRORS as e:
         print(f"refusing: {type(e).__name__}: {e}", file=sys.stderr)
         return 2

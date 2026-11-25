@@ -709,3 +709,10 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
 - Decision: arc_entry aborts the query loop when failures exceed n - ceil(n/2) and leaves search_aborted.json; the host raises SearchAborted before check_no_leak. Results semantics and the ceil(n/2) rule are unchanged (the call raised anyway); only wasted backoff time and the error message change.
 - Alternatives: lower the 429 backoff cap in sources._get or add a circuit breaker (changes which papers are returned, not taken); make ARC not fall back (needs a vendor edit, forbidden).
+
+## D-T25. Stop stage-4 search as soon as the quorum is impossible; name the failure
+- Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
+- Decision: arc_entry aborts the query loop when failures exceed n - ceil(n/2) and leaves search_aborted.json; the host raises SearchAborted before check_no_leak. Results semantics and the ceil(n/2) rule are unchanged (the call raised anyway); only wasted backoff time and the error message change.
+- Alternatives: lower the 429 backoff cap in sources._get or add a circuit breaker (changes which papers are returned, not taken); make ARC not fall back (needs a vendor edit, forbidden).
+
+- D-T25 addendum (fix round 1, coordinator ruling): SearchAborted is a transient infrastructure stop, not a leak; marker cleared per launch.

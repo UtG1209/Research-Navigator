@@ -103,6 +103,9 @@ def _budgets(a):
         return None
 
 
+STOPPED = "STOPPED: search rate limited (E-L4), not a leak; finished units are kept, rerun the same command later"
+
+
 def _stopped(rep, deps) -> int:
     flag = _FLAG.get(rep.stop_scope, "--per-run-cap / --per-round-cap / --total-cap")
     print(f"STOPPED by the {rep.stop_scope} spend cap after {rep.units_run} new units; spent {deps.spend.total:.4f} "
@@ -167,13 +170,12 @@ def _run(a) -> int:
         print(estimate(cfg, 2 * len(topics) * cfg.seeds, len(topics) * cfg.seeds, 3 * len(topics) * cfg.seeds))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     deps = _make_deps(cfg, a.runs_dir, dry)
-    if a.cmd == "build-lessons":
-        rep = build_dev_seed(deps, dev_topics=topics, seeds=list(range(a.seeds)), runs_dir=a.runs_dir, dry_run=dry,
-                             break_lock=a.break_lock)
-    else:
-        rep = run_dev_baseline(deps, dev_topics=topics, seeds=list(range(cfg.seeds)), runs_dir=a.runs_dir,
-                               dry_run=dry, new_baseline=a.new_baseline, archive_unfinished=a.archive_unfinished,
-                               break_lock=a.break_lock)
+    from navigator.systems.arc_runner import SearchAborted
+    try:
+        rep = _dispatch(a, deps, topics, dry, cfg)
+    except SearchAborted as e:  # transient rate limit, not a leak: finished units stay, rerun resumes
+        print(f"{STOPPED}: {e}", file=sys.stderr)
+        return 3
     if dry and (summary := context_summary(loop_dir(Path(a.runs_dir), True))):  # size num_ctx (runbook 1a, D89)
         print("largest prompts per stage:\n" + summary)
     if rep.stop_reason == "budget":
@@ -181,6 +183,15 @@ def _run(a) -> int:
     if a.cmd == "run-baseline":
         print(f"dev baseline finished in {rep.out}; spent {deps.spend.total:.4f} USD in total")
     return 0
+
+
+def _dispatch(a, deps, topics, dry, cfg):
+    if a.cmd == "build-lessons":
+        return build_dev_seed(deps, dev_topics=topics, seeds=list(range(a.seeds)), runs_dir=a.runs_dir, dry_run=dry,
+                              break_lock=a.break_lock)
+    return run_dev_baseline(deps, dev_topics=topics, seeds=list(range(cfg.seeds)), runs_dir=a.runs_dir,
+                            dry_run=dry, new_baseline=a.new_baseline, archive_unfinished=a.archive_unfinished,
+                            break_lock=a.break_lock)
 
 
 if __name__ == "__main__":

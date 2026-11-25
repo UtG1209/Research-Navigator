@@ -239,16 +239,20 @@ def retrieved_from_log(log: Path) -> list[Paper]:
     return list(out.values())
 
 
-class SearchAborted(LeakRisk):
-    """Stage 4 lost its search quorum (E-L4): ARC then writes LLM-invented candidates, so the run is unusable."""
+class SearchAborted(RuntimeError):
+    """Stage 4 lost its search quorum (E-L4): ARC then writes LLM-invented candidates, so the stage is discarded.
+    Transient infrastructure stop (rate limit), NOT a leak: nothing leaked, the run is resumable from the cache."""
 
 
 def check_search_quorum(snap: Path) -> None:
     f = snap / "search_aborted.json"
     if f.exists():
-        d = json.loads(f.read_text())
-        raise SearchAborted(f"stage 4 search aborted: {d['failed']} of {d['queries']} queries failed (rate limit?); "
-                            "ARC's fallback candidates are discarded")
+        try:
+            d = json.loads(f.read_text())
+            what = f"{d['failed']} of {d['queries']} queries failed"
+        except (ValueError, KeyError, TypeError):  # killed mid-write or hand-edited: still an abort
+            what = "too many queries failed (marker unreadable)"
+        raise SearchAborted(f"stage 4 search aborted: {what} (rate limit?); ARC's fallback candidates are discarded")
 
 
 def check_no_leak(snap: Path, log: Path, required: bool = False) -> None:
@@ -564,6 +568,7 @@ def _check_arc_model(snap: Path, allowed) -> None:
 def _launch_watched(launch, kill, shim, poll_s, **kw) -> tuple[ExitInfo, str | None]:
     """Run one container launch while a watchdog kills it on a budget stop or a long rate-limit wait."""
     tag, stop, why = uuid.uuid4().hex[:12], threading.Event(), []
+    (Path(kw["workdir"]) / "search_aborted.json").unlink(missing_ok=True)  # a stale marker from an earlier attempt (E-L4)
 
     def watch():
         while not stop.wait(poll_s):

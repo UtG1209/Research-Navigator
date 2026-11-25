@@ -1136,3 +1136,13 @@ def test_I5_dry_run_without_any_replay_is_not_a_go(tmp_path, repo, monkeypatch, 
 def test_I5_live_run_records_no_replay_check(tmp_path, repo):
     res = go(FakeDeps(tmp_path, failures=GAPFAIL), repo, tmp_path, approver=ScriptedApprover(["approve"]))
     assert res.replay_check is None and not [r for r in read_rounds(tmp_path / "runs") if r["step"] == "replay_check"]
+
+
+def test_search_aborted_stops_loop_resumably_and_is_not_a_leak_event(tmp_path, repo):
+    # E-L4: a rate limit is infrastructure, not a leak: no leak_events.jsonl, no exception, a stopped round row
+    from navigator.systems.arc_runner import SearchAborted
+    d = FakeDeps(tmp_path, failures=GAPFAIL, replay_pass=lambda c, copy: SearchAborted("16 of 30") if copy else True)
+    res = go(d, repo, tmp_path)
+    assert res.stop_reason == "search_aborted" and res.frozen is None
+    assert not (tmp_path / "runs/leak_events.jsonl").exists()
+    assert not done_rows(tmp_path)

@@ -390,12 +390,11 @@ def test_entry_stops_querying_once_quorum_is_impossible_and_leaves_a_marker(monk
 
 
 def test_host_raises_search_aborted_from_the_marker(tmp_path):
-    from navigator.systems.arc_runner import LeakRisk, SearchAborted, check_search_quorum
+    from navigator.systems.arc_runner import SearchAborted, check_search_quorum
     check_search_quorum(tmp_path)  # no marker: fine
     (tmp_path / "search_aborted.json").write_text('{"queries": 30, "failed": 16}')
-    with pytest.raises(SearchAborted, match="16 of 30") as ei:
+    with pytest.raises(SearchAborted, match="16 of 30"):
         check_search_quorum(tmp_path)
-    assert isinstance(ei.value, LeakRisk)
 
 
 def test_entry_never_swallows_a_proxy_deny_or_a_non_io_error(monkeypatch, tmp_path):
@@ -1377,3 +1376,43 @@ def test_stage_with_an_llm_call_passes_the_check(tmp_path):
     stub = StubArc(on_stage=lambda st, s, port, wd: shim_post(port) and None)
     run(stub, tmp_path, agent=agent)
     assert len(t.calls) >= 7  # at least one per LLM stage
+
+
+# ---- E-L4 fix round 1: the abort marker ----
+
+def test_search_aborted_is_not_a_leak():
+    from navigator.systems.arc_runner import SearchAborted
+    assert not issubclass(SearchAborted, LeakRisk)
+
+
+def test_stale_marker_is_cleared_before_each_launch_so_a_healthy_rerun_passes(tmp_path):
+    import types
+    from navigator.systems.arc_runner import _launch_watched, check_search_quorum
+    marker = tmp_path / "search_aborted.json"
+    marker.write_text('{"queries": 30, "failed": 16}')  # left by an earlier rate-limited attempt
+    seen = []
+    shim = types.SimpleNamespace(budget_hit=threading.Event(), retry_after=None)
+
+    def launch(**kw):
+        seen.append(marker.exists())  # the container starts with no marker; a healthy run never writes one
+        return ExitInfo(0, False, "", "")
+    _launch_watched(launch, lambda tag: None, shim, 0.01, workdir=tmp_path)
+    assert seen == [False]
+    check_search_quorum(tmp_path)  # must not raise
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", '{"queries": 3}'])
+def test_unreadable_marker_still_counts_as_aborted(tmp_path, text):
+    from navigator.systems.arc_runner import SearchAborted, check_search_quorum
+    (tmp_path / "search_aborted.json").write_text(text)
+    with pytest.raises(SearchAborted, match="search aborted"):
+        check_search_quorum(tmp_path)
+
+
+def test_marker_is_written_atomically(monkeypatch, tmp_path):
+    def fetch(q, limit):
+        raise _http(502)
+    s, skips = _patched(monkeypatch, fetch, tmp_path)
+    with pytest.raises(OSError):
+        s.search_papers_multi_query(["a", "b", "c"], limit_per_query=5)
+    assert (tmp_path / "search_aborted.json").exists() and not list(tmp_path.glob("*.tmp"))
