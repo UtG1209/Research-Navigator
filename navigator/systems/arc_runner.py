@@ -77,8 +77,16 @@ HARVEST_VARIANT = "A_harvest"
 _RUN_LOCK = threading.Lock()  # one ARC run at a time per process (see factory.py)
 
 
+LLM_STAGES = frozenset({1, 2, 3, 5, 6, 7, 8})  # ARC stages that call the model (4 is search only)
+
+
 class LeakRisk(RuntimeError):
     """A paper reached ARC without passing through the search proxy (rule 1). The run fails closed."""
+
+
+class ArcNoLLM(RuntimeError):
+    """An ARC stage that needs the model finished without one call reaching the shim: ARC ran its offline
+    fallback (canned placeholder output). Never a result (E-L3)."""
 
 
 class ArcStageFailed(RuntimeError):
@@ -569,7 +577,7 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
         if reset_lessons:  # False only for HARVEST_VARIANT
             _reset_lessons(snap, run_dir)
         shutil.rmtree(d, ignore_errors=True)  # a relaunch never inherits files from a killed or degraded attempt
-        n0 = len(_log_entries(log))
+        n0, ok0 = len(_log_entries(log)), shim.n_ok
         shim.retry_after = shim.context_error = shim.upstream_error = None
         old, agent.llm.on_call = agent.llm.on_call, tracer.llm_hook(stage)
         try:
@@ -598,6 +606,9 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
         break
     if info.returncode:
         raise ArcStageFailed(f"stage {stage} exited {info.returncode}: {info.stderr[-2000:]}")
+    if stage in LLM_STAGES and shim.n_ok == ok0:  # stage 4 is search only; every other gap-finding stage prompts
+        raise ArcNoLLM(f"stage {stage} finished with zero LLM calls through the shim: ARC had no model and wrote "
+                       "offline placeholder output (check llm.api_key in the ARC config; E-L3)")
     calls = [{"kind": "search", "query": e["q"], "n": len(e.get("papers", [])),
               "ids": [p["id"] for p in e.get("papers", [])], "cost_usd": 0.0,
               **({"error": e["error"], "source": e.get("source")} if "error" in e else {})}

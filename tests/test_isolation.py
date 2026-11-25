@@ -145,7 +145,8 @@ def test_proxy_allows_own_search_path_only():
 def test_merged_arc_config_points_llm_at_proxy_shim_path(tmp_path, seed_dir):
     cfg = build_arc_config("A", snapshot_for("A", "t", 0, tmp_path / "runs"))
     assert cfg["llm"]["base_url"] == "http://search-proxy:8080/llm/v1"
-    assert cfg["llm"]["api_key"] == "" and cfg["llm"]["fallback_models"] == []
+    # non-empty placeholder: ARC treats an empty key as "no LLM" (E-L3); it is not a secret
+    assert cfg["llm"]["api_key"] == "placeholder-no-secret" and cfg["llm"]["fallback_models"] == []
     assert cfg["llm"]["primary_model"] == "openai/gpt-oss-120b"
 
 
@@ -518,6 +519,6 @@ def test_A_config_diff_allows_only_named_keys_including_model_keys(tmp_path, see
     merged = build_arc_config("A", snapshot_for("A", "t", 0, tmp_path / "runs"), cfg=_cfg_for("ollama", "qwen3:8b"))
     assert _diff_keys(merged, a) <= {"llm", "web_search"}
     llm_diff = _diff_keys(merged["llm"], a["llm"])
-    assert llm_diff == {"base_url", "primary_model", "timeout_sec"} and llm_diff <= MERGED_LLM_KEYS
+    assert llm_diff == {"base_url", "api_key", "primary_model", "timeout_sec"} and llm_diff <= MERGED_LLM_KEYS
     for k in set(a["llm"]) - MERGED_LLM_KEYS:  # any other llm key changed would show up
         assert k in _diff_keys(dict(merged["llm"], **{k: "changed"}), a["llm"])

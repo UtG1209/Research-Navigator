@@ -1297,3 +1297,26 @@ def test_upstream_error_recorded_without_provider_text(tmp_path):
     err, _, _, rec = _upstream_case(tmp_path, OllamaModelMissing("provider-secret-text 404 body"))
     assert "provider-secret-text" not in (tmp_path / "run" / "trace.jsonl").read_text()
     assert "provider-secret-text" not in str(err) and "OllamaModelMissing" in str(err)
+
+
+@pytest.fixture(autouse=True)
+def _no_llm_check(monkeypatch):
+    """The fakes do not call the shim in every stage; the E-L3 tests below turn the check back on."""
+    monkeypatch.setattr(arc_runner, "LLM_STAGES", frozenset())
+
+
+def test_stage_without_any_llm_call_fails_closed(tmp_path, monkeypatch):
+    """E-L3: ARC with no usable key runs its offline fallback; zero shim calls in an LLM stage must raise."""
+    monkeypatch.setattr(arc_runner, "LLM_STAGES", frozenset({1, 2, 3, 5, 6, 7, 8}))
+    stub = StubArc()
+    with pytest.raises(arc_runner.ArcNoLLM, match="stage 1 .*zero LLM calls"):
+        run(stub, tmp_path)
+    assert [c["stage"] for c in stub.calls] == [1]
+
+
+def test_stage_with_an_llm_call_passes_the_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(arc_runner, "LLM_STAGES", frozenset({1, 2, 3, 5, 6, 7, 8}))
+    agent, t = make_agent()
+    stub = StubArc(on_stage=lambda st, s, port, wd: shim_post(port) and None)
+    run(stub, tmp_path, agent=agent)
+    assert len(t.calls) >= 7  # at least one per LLM stage

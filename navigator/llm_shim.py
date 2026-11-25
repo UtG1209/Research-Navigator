@@ -25,6 +25,7 @@ class LLMShim:
         own timeout is 600 s). The runner watches budget_hit and retry_after to stop or pause the run."""
         self.llm, self.allowed, self.max_wait_s = llm, frozenset(allowed_models), max_wait_s
         self.budget_hit = threading.Event()
+        self.n_ok = 0  # completed chat calls served; the runner uses it to prove ARC really had a model (E-L3)
         self.retry_after: float | None = None
         self.context_error: str | None = None  # a prompt did not fit the local model's context (D88)
         self.upstream_error: str | None = None  # class name of an Ollama failure; the runner fails the stage (D89)
@@ -97,6 +98,7 @@ class LLMShim:
         except Exception:  # provider text stays host-side
             log.warning("upstream LLM call failed", exc_info=True)
             return 502, _err("upstream provider error", "upstream_error")
+        self.n_ok += 1
         return 200, {
             "id": f"chatcmpl-{uuid.uuid4().hex}", "object": "chat.completion", "created": int(time.time()),
             "model": model,

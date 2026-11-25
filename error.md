@@ -148,3 +148,10 @@ Entry format:
 - Prevent: any patch of an ARC call that ARC wraps in one broad try/except must degrade per item, not per call; test patches with a fake that fails one item.
 - Also fixed on the way: scripts/dry_run.py required GROQ_API_KEY even for the ollama provider (now only for groq).
 - Prevent: arc-hooks.md was verified by reading code only; this is the first live evidence the hook is wrong.
+
+## E-L3. Second live ARC dry run: ARC had no LLM and silently wrote placeholder output
+- Date: 2026-11-25. Where: `scripts/dry_run.py --cap 2.0 --system A`, run dir runs/dry/20261125T104020Z (Docker + Ollama qwen3:8b).
+- Symptom: rc 0 after 49 s, `gaps: 0 (status fallback_used)`. Stages 1-3 and 5-7 took 0.04 s each, stage-07/synthesis.md was ARC's canned text ("Limited consistency across benchmark protocols"), Ollama saw zero /api/chat requests, the shim was never called.
+- Cause (read from vendor code): our ARC config had `llm.api_key: ''` (isolation/snapshot.py ARC_LLM) and the container env has no GROQ_API_KEY. researchclaw/pipeline/executor.py:643-646 builds the client with `LLMClient.from_rc_config` and keeps it only `if candidate.config.base_url and candidate.config.api_key`; otherwise `llm = None`. Every stage impl has an `if llm is not None: ... else: <canned text>` branch (e.g. stage_impls/_synthesis.py:~58-87). Stage 4 does not use the LLM, which is why search looked fine.
+- Fix: ARC_LLM.api_key is now the public placeholder `placeholder-no-secret` (the shim never reads Authorization; the proxy drops it; no host env var enters the container). New fail-closed check in arc_runner._run_stage: LLMShim counts completed chat calls (n_ok); a stage in LLM_STAGES (1,2,3,5,6,7,8) that ends with zero new shim calls raises ArcNoLLM (never a result).
+- Prevent: never leave an ARC credential empty; a stage that should prompt a model and made no shim call is a hard error. Tests: tests/test_arc_runner.py (E-L3), tests/test_isolation.py.

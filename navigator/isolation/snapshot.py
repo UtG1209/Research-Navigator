@@ -28,8 +28,10 @@ MANIFEST, PENDING_MANIFEST = "MANIFEST.json", "MANIFEST.pending.json"
 
 ARC_ISOLATION = {"web_search": {"enabled": False, "enable_scholar": False, "enable_crawling": False,
                                 "enable_pdf_extraction": False}}
-# ARC's LLM traffic goes to the proxy, which forwards /llm/v1/* to the host shim; ARC holds no key (D27).
-ARC_LLM = {"base_url": "http://search-proxy:8080/llm/v1", "api_key": "", "fallback_models": []}
+# ARC's LLM traffic goes to the proxy, which forwards /llm/v1/* to the host shim; ARC holds no real key (D27).
+# api_key must be non-empty: ARC's executor treats an empty key as "no LLM" and writes canned placeholder output
+# (E-L3). The shim never reads Authorization and the proxy drops it, so this value is a public placeholder.
+ARC_LLM = {"base_url": "http://search-proxy:8080/llm/v1", "api_key": "placeholder-no-secret", "fallback_models": []}
 
 
 def store_files(dev_seed: Path | None = None) -> list[Path]:
