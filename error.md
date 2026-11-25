@@ -176,3 +176,9 @@ Entry format:
 - Proxy: `run_in_container` adds `-e OPENALEX_API_KEY` (by name, no value) to the search-proxy container only and hands the value to the docker CLI environment; ARC gets nothing (`arc_env` unchanged, secret-named env keys still refused).
 - Not a cache input: the cache key stays (source, query, window), so keyed and keyless runs share cached results. The scientific config hash and protocol.json do not read the key.
 - Prevent: any new source that takes a key in a URL must add its name to `_SECRET_ENV` in sources.py and a sentinel test in tests/test_openalex_key.py.
+
+### E-L5 resolution note (Task 27, 2026-11-25)
+- Fix: `OpenAlexSource` uses `OPENALEX_API_KEY` from the host environment (an explicit `api_key` argument wins; unset or empty = keyless as before). OpenAlex documents only the `api_key` query parameter (no header), so the URL carries the key and every place that records a URL or error text goes through `sources.redact()`: `_get` re-raises transport and HTTP-status errors with a redacted message, and a logging filter on `httpx` and `httpcore` redacts the INFO request line. That covers proxy.jsonl error rows, the 502 body to ARC, search_skips.jsonl and stage logs, since all of them are built from the exception text.
+- Proxy: `run_in_container` adds `-e OPENALEX_API_KEY` (by name, no value) to the search-proxy container only and hands the value to the docker CLI environment; ARC gets nothing (`arc_env` unchanged, secret-named env keys still refused).
+- Not a cache input: the cache key stays (source, query, window), so keyed and keyless runs share cached results. The scientific config hash and protocol.json do not read the key.
+- Prevent: any new source that takes a key in a URL must add its name to `_SECRET_ENV` in sources.py and a sentinel test in tests/test_openalex_key.py.

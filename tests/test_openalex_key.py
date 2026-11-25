@@ -152,3 +152,55 @@ def test_docker_cli_env_gets_key_only_when_asked(monkeypatch):
     container._docker("ps")
     container._docker("run", pass_env=("OPENALEX_API_KEY",))
     assert "OPENALEX_API_KEY" not in seen[0] and seen[1]["OPENALEX_API_KEY"] == S
+
+
+def test_child_logger_record_is_redacted(monkeypatch, caplog):
+    monkeypatch.setenv("OPENALEX_API_KEY", S)
+    caplog.set_level(logging.DEBUG)
+    logging.getLogger("httpcore.http11").debug("send GET https://api.openalex.org/works?api_key=%s&x=1", S)
+    logging.getLogger("httpcore.connection").debug("raw %s", S)
+    assert S not in caplog.text and "api_key=REDACTED" in caplog.text
+
+
+def test_argument_only_key_is_redacted_and_repr_is_clean(monkeypatch, caplog):
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    arg = "ARGKEY-SENTINEL-456"
+    src = OpenAlexSource(api_key=arg)
+    assert arg not in repr(src) and arg not in str(src)
+    caplog.set_level(logging.DEBUG)
+    logging.getLogger("anything").info("params %s", {"api_key": arg})
+    assert arg not in caplog.text
+    with pytest.raises(httpx.ConnectError) as ei:
+        _get("https://api.openalex.org/works", {"x": 1}, RateLimiter(0),
+             http_get=lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError(f"bad {{'k': '{arg}'}}")))
+    assert arg not in str(ei.value)
+
+
+def test_real_search_path_keyed_failure_leaves_no_sentinel(monkeypatch, tmp_path, caplog):
+    """Real OpenAlexSource.search -> _get -> PastSearch + SearchCache; then the proxy 502 body and the skips file."""
+    from navigator.search.timesplit import PastSearch
+    from navigator.systems import arc_entry
+    monkeypatch.setenv("OPENALEX_API_KEY", S)
+    caplog.set_level(logging.DEBUG)
+    calls = []
+    monkeypatch.setattr(sources.httpx, "get", fake_get(500, calls))
+    monkeypatch.setattr(sources, "_get", lambda *a, _g=sources._get, **k: _g(*a, sleep=lambda s: None, http_get=fake_get(500, calls), **k))
+    db = tmp_path / "c.sqlite"
+    ps = PastSearch([OpenAlexSource()], date(2025, 8, 1), SearchCache(db))
+    with pytest.raises(Exception) as ei:
+        ps.search("q", 5)
+    assert calls and calls[0].get("api_key") == S  # the keyed path really ran
+    skips = tmp_path / "search_skips.jsonl"
+    arc_entry._record_skip(skips, "q", ei.value)
+    body = json.dumps({"error": str(ei.value)})
+    log = tmp_path / "proxy.jsonl"
+    monkeypatch.setenv("NAVIGATOR_PROXY_LOG", str(log))
+    _proxy().log_search_error("q", 5, ei.value)
+    for text in (skips.read_text(), body, log.read_text(), caplog.text, str(ei.value) + repr(ei.value)):
+        assert S not in text
+    # success path stores papers only, never the key
+    ok = fake_get(200, calls)
+    monkeypatch.setattr(sources, "_get", lambda url, params, lim, h=None: sources.parse_openalex(
+        {"results": [{"id": "W1", "title": "t", "publication_date": "2024-01-01"}]}) and _resp(200, url, {"results": [{"id": "W1", "title": "t", "publication_date": "2024-01-01"}]}))
+    ps.search("q2", 5)
+    assert S.encode() not in b"".join(bytes(str(r), "utf8") for r in sqlite3.connect(db).execute("select * from search"))

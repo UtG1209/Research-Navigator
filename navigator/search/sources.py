@@ -23,26 +23,30 @@ USER_AGENT = "research-navigator-study/0.1 (academic literature search client)"
 
 _KEY_PARAM = re.compile(r"(api_key=)[^&\s'\")]+", re.I)
 _SECRET_ENV = ("OPENALEX_API_KEY",)
+_REGISTERED: set[str] = set()  # key values passed as arguments (env unset): replaced literally too
 
 
 def redact(text: str) -> str:
     """Strip API keys from any text that may be logged or stored: the api_key= URL parameter (OpenAlex accepts the
     key only there) and the literal value of every secret env var, wherever it appears."""
     text = _KEY_PARAM.sub(r"\1REDACTED", text)
-    for name in _SECRET_ENV:
-        if v := os.environ.get(name):
+    for v in (*(os.environ.get(n) for n in _SECRET_ENV), *_REGISTERED):
+        if v:
             text = text.replace(v, "REDACTED")
     return text
 
 
-class _RedactFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg, record.args = redact(record.getMessage()), None
-        return True
+# Redact at record creation: a logger filter does not run for child loggers (httpcore.http11 ...), a factory does.
+_make_record = logging.getLogRecordFactory()
 
 
-for _n in ("httpx", "httpcore"):  # httpx logs "HTTP Request: GET <full url>" at INFO
-    logging.getLogger(_n).addFilter(_RedactFilter())
+def _redacting_factory(*a, **kw):
+    r = _make_record(*a, **kw)
+    r.msg, r.args = redact(r.getMessage()), None
+    return r
+
+
+logging.setLogRecordFactory(_redacting_factory)
 
 
 class RawPaper(BaseModel):
@@ -210,7 +214,12 @@ class OpenAlexSource:
     def __init__(self, api_key: str | None = None):
         # explicit argument wins; unset or empty env = keyless, exactly as before. Never stored in cache keys or logs.
         self.key = (api_key if api_key is not None else os.environ.get("OPENALEX_API_KEY")) or None
+        if self.key:
+            _REGISTERED.add(self.key)
         self.limiter = RateLimiter(0.2)
+
+    def __repr__(self):
+        return f"OpenAlexSource(keyed={bool(self.key)})"
 
     def search(self, query, limit, window):
         check_window(window)
