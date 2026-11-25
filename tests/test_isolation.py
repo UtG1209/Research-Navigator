@@ -312,6 +312,35 @@ def test_proxy_logs_each_search_with_papers(tmp_path, monkeypatch):
     assert rows == [{"q": "q1", "limit": 5, "papers": [{"id": "a", "title": "A"}]}, {"q": "q2", "limit": 5, "papers": []}]
 
 
+def test_proxy_logs_failed_search_with_source_and_status(tmp_path, monkeypatch):
+    # E-L2 evidence: a failed query leaves a durable row (no "papers" key), never a silent 502
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    p = _proxy()
+    log = tmp_path / "proxy.jsonl"
+    monkeypatch.setenv("NAVIGATOR_PROXY_LOG", str(log))
+
+    class Boom:
+        def search(self, q, limit):
+            raise RuntimeError("Server error '429' for url 'https://export.arxiv.org/api/query'")
+    monkeypatch.setattr(p, "_search", Boom())
+    px = ThreadingHTTPServer(("127.0.0.1", 0), p.Handler)
+    threading.Thread(target=px.serve_forever, daemon=True).start()
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{px.server_address[1]}/search?q=lang&limit=7",
+                                     headers={"Host": "search-proxy:8080"})
+        with pytest.raises(urllib.error.HTTPError) as ei:
+            urllib.request.urlopen(req, timeout=10)
+    finally:
+        px.shutdown()
+    assert ei.value.code == 502
+    (row,) = [json.loads(ln) for ln in log.read_text().splitlines()]
+    assert row["q"] == "lang" and row["limit"] == 7 and "papers" not in row
+    assert row["source"] == "arxiv" and "429" in row["error"] and row["ts"]
+
+
 # ---------------- Task 21 Group B ----------------
 
 def test_B1_snapshot_refuses_store_that_mismatches_manifest(tmp_path, seed_dir):

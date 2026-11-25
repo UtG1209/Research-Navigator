@@ -6,12 +6,13 @@
 - everything else            403, including every CONNECT: the ARC side holds no LLM keys and has no LLM route.
 Env: NAVIGATOR_T (YYYY-MM-DD), NAVIGATOR_CACHE (sqlite path), NAVIGATOR_AGENT=1 is set so the agent guard is live,
 NAVIGATOR_SHIM_URL (e.g. http://host.docker.internal:8765), NAVIGATOR_PROXY_LOG (optional jsonl path: one line
-per served search with the papers returned; the runner's `retrieved` and leak check read it).
+per served search with the papers returned, and one row (no "papers" key, with error/source/status) per failed search; the runner's `retrieved` and leak check read it).
 """
 import ipaddress
 import json
 import os
 import threading
+from datetime import datetime, timezone
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +47,17 @@ def log_search(q: str, limit: int, papers: list[dict]) -> None:
     if path := os.environ.get("NAVIGATOR_PROXY_LOG"):
         with _log_lock, open(path, "a") as f:
             f.write(json.dumps({"q": q, "limit": limit, "papers": papers}, default=str) + "\n")
+
+
+def log_search_error(q: str, limit: int, e: Exception) -> None:
+    """A failed query leaves a row too (no "papers" key): the evidence for a degraded run, never a silent 502."""
+    if path := os.environ.get("NAVIGATOR_PROXY_LOG"):
+        msg = f"{type(e).__name__}: {e}"
+        src = next((n for n in ("openalex", "arxiv", "semanticscholar") if n in msg.lower()), None)
+        row = {"q": q, "limit": limit, "error": msg, "source": src, "status": getattr(getattr(e, "response", None),
+               "status_code", None), "ts": datetime.now(timezone.utc).isoformat()}
+        with _log_lock, open(path, "a") as f:
+            f.write(json.dumps(row) + "\n")
 
 
 def _get_search():
@@ -88,6 +100,8 @@ class Handler(BaseHTTPRequestHandler):
                       for p in _get_search().search(query, limit)]
             log_search(query, limit, papers)  # logged before sending, so nothing reaches ARC unlogged
         except Exception as e:  # surface source errors; ARC must not silently fall back to invented papers
+            if "limit" in locals():  # parsed together with query
+                log_search_error(query, limit, e)
             body = json.dumps({"error": str(e)}).encode()
             self.send_response(502)
         else:

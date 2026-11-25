@@ -11,6 +11,8 @@ Usage (inside the ARC container): python -m navigator.systems.arc_entry run --co
 import json
 import os
 import sys
+from datetime import datetime, timezone
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -22,11 +24,26 @@ def _fetch(query: str, limit: int) -> list[dict]:
         return json.loads(r.read())  # a proxy error raises: never hand ARC a silent empty result
 
 
-def install_patches(fetch=_fetch) -> None:
+def _record_skip(path: str | os.PathLike, query: str, exc: Exception) -> None:
+    with open(path, "a") as f:  # under the run dir (/work): the host reads it as the run's degraded-retrieval record
+        f.write(json.dumps({"q": query, "error": f"{type(exc).__name__}: {exc}",
+                            "ts": datetime.now(timezone.utc).isoformat()}) + "\n")
+
+
+def _skippable(e: Exception) -> bool:
+    """5xx, timeouts and connection errors only. A 4xx (a proxy 403 deny is a policy violation) and non-IO errors raise."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500
+    return isinstance(e, OSError)
+
+
+def install_patches(fetch=_fetch, skip_log: str | os.PathLike | None = None) -> None:
     import researchclaw.data as data
     import researchclaw.literature as lit
     import researchclaw.literature.search as search
     from researchclaw.literature.models import Paper
+
+    skip_log = skip_log or os.environ.get("NAVIGATOR_SKIP_LOG", "/work/search_skips.jsonl")
 
     def to_paper(p: dict) -> Paper:
         return Paper(paper_id=p["id"], title=p["title"], year=int(p["published"][:4]),
@@ -39,18 +56,21 @@ def install_patches(fetch=_fetch) -> None:
     def search_papers_multi_query(queries, *, limit_per_query=20, **_):
         out, seen, errs = [], set(), []
         for q in queries:
-            try:  # one failed query (a source 429 -> proxy 502) must not discard the other queries' papers
+            try:  # ARC drops ALL papers on one exception, so a failed query is skipped, recorded and counted
                 got = search_papers(q, limit=limit_per_query)
-            except OSError as e:
+            except Exception as e:  # noqa: BLE001
+                if not _skippable(e):
+                    raise
                 print(f"[navigator] search failed for {q!r}: {e}", file=sys.stderr, flush=True)
+                _record_skip(skip_log, q, e)
                 errs.append(e)
                 continue
             for p in got:
                 if p.paper_id not in seen:
                     seen.add(p.paper_id)
                     out.append(p)
-        if errs and len(errs) == len(queries):
-            raise errs[0]  # never hand ARC a silent empty result
+        if errs and len(queries) - len(errs) < -(-len(queries) // 2):  # fewer than ceil(n/2) succeeded: stage fails
+            raise errs[0]
         return out
 
     search.search_papers = lit.search_papers = search_papers

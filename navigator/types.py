@@ -61,6 +61,10 @@ class Phase1Result(BaseModel):
     # ok | repaired (one reformat call) | parse_failed | fallback_used (ARC's canned _default_hypotheses text,
     # no repair call) | missing (no stage-08/hypotheses.md, no repair call); the last three always have gaps == []
     status: str = "ok"
+    # queries ARC's search patch skipped after a source failure (arc_entry, search_skips.jsonl); any skip makes the run
+    # degraded, never clean: its retrieved set can differ from a sibling system's for the same query (D-T23)
+    skipped_queries: list[str] = []
+    degraded_retrieval: bool = False
 
 
 class FullRunResult(BaseModel):

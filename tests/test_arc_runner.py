@@ -16,7 +16,7 @@ from navigator.isolation.container import ExitInfo
 from navigator.llm import LLM, SpendTracker
 from navigator.loop.trace import load_trace
 from navigator.systems import arc_runner, factory
-from navigator.systems.arc_runner import LeakRisk, parse_gaps, run_phase1
+from navigator.systems.arc_runner import LeakRisk, check_no_leak, parse_gaps, run_phase1
 
 ROOT = Path(__file__).resolve().parent.parent
 CFG = load_config(ROOT / "navigator/config/base.yaml")
@@ -315,8 +315,7 @@ def test_entry_patches_route_search_and_neutralise_seminal(monkeypatch):
     assert lit.search_papers is s.search_papers
 
 
-def test_entry_multi_query_survives_one_failed_query_but_not_all(monkeypatch):
-    # E-L2: one proxy 502 (a source error) used to discard every paper, so ARC fell back to placeholders
+def _patched(monkeypatch, fetch, tmp_path):
     monkeypatch.syspath_prepend(str(ROOT / "vendor/AutoResearchClaw"))
     import researchclaw.data as d
     import researchclaw.literature as lit
@@ -325,18 +324,102 @@ def test_entry_multi_query_survives_one_failed_query_but_not_all(monkeypatch):
                       (d, "load_seminal_papers")):
         monkeypatch.setattr(mod, name, getattr(mod, name))
     from navigator.systems import arc_entry
+    skips = tmp_path / "search_skips.jsonl"
+    arc_entry.install_patches(fetch, skip_log=skips)
+    return s, skips
+
+
+def _http(code):
+    import urllib.error
+    return urllib.error.HTTPError("http://search-proxy/search", code, "x", {}, None)
+
+
+def _rows(p):
+    return [json.loads(ln) for ln in p.read_text().splitlines()] if p.exists() else []
+
+
+def test_entry_skips_failed_queries_records_them_and_keeps_papers(monkeypatch, tmp_path):
+    # E-L2: one proxy 502 (a source error) used to discard every paper, so ARC fell back to placeholders
     calls = []
 
     def flaky(q, limit):
         calls.append(q)
         if q == "bad":
-            raise OSError("HTTP Error 502")
+            raise _http(502)
         return [paper(1)]
-    arc_entry.install_patches(flaky)
+    s, skips = _patched(monkeypatch, flaky, tmp_path)
     assert [p.paper_id for p in s.search_papers_multi_query(["a", "bad", "c"], limit_per_query=5)] == ["p1"]
     assert calls == ["a", "bad", "c"]  # a failed query does not stop the later ones
-    with pytest.raises(OSError):  # every query failed: still an error, never a silent empty result
-        s.search_papers_multi_query(["bad", "bad"], limit_per_query=5)
+    (row,) = _rows(skips)  # durable record under the run dir, not only stderr
+    assert row["q"] == "bad" and "502" in row["error"] and row["ts"]
+
+
+@pytest.mark.parametrize("n,ok,raises", [(5, 3, False), (5, 2, True), (4, 2, False), (4, 1, True), (2, 1, False),
+                                         (1, 0, True), (3, 2, False), (3, 1, True)])
+def test_entry_needs_ceil_half_of_the_queries_to_succeed(monkeypatch, tmp_path, n, ok, raises):
+    qs = [f"q{i}" for i in range(n)]
+    good = set(qs[:ok])
+
+    def fetch(q, limit):
+        if q not in good:
+            raise OSError("connection refused")
+        return [paper(1)]
+    s, skips = _patched(monkeypatch, fetch, tmp_path)
+    if raises:
+        with pytest.raises(OSError):
+            s.search_papers_multi_query(qs, limit_per_query=5)
+    else:
+        assert s.search_papers_multi_query(qs, limit_per_query=5)
+    assert len(_rows(skips)) == n - ok  # skips are recorded even when the call then raises
+
+
+def test_entry_never_swallows_a_proxy_deny_or_a_non_io_error(monkeypatch, tmp_path):
+    def fetch(q, limit):
+        if q == "deny":
+            raise _http(403)
+        if q == "json":
+            raise ValueError("not json")
+        return [paper(1)]
+    s, skips = _patched(monkeypatch, fetch, tmp_path)
+    import urllib.error
+    with pytest.raises(urllib.error.HTTPError):
+        s.search_papers_multi_query(["a", "deny", "c"], limit_per_query=5)
+    with pytest.raises(ValueError):
+        s.search_papers_multi_query(["a", "json", "c"], limit_per_query=5)
+    assert _rows(skips) == []
+
+
+def test_entry_single_query_search_failure_still_raises(monkeypatch, tmp_path):
+    def fetch(q, limit):
+        raise _http(502)
+    s, skips = _patched(monkeypatch, fetch, tmp_path)
+    with pytest.raises(OSError):  # stage 8's novelty check calls search_papers: never a silent empty result
+        s.search_papers("q", limit=3)
+
+
+def test_host_reports_skipped_queries_as_degraded_retrieval(tmp_path):
+    from navigator.systems.arc_runner import _finish, skipped_queries
+    snap, log = tmp_path / "snap", tmp_path / "proxy.jsonl"
+    snap.mkdir()
+    log.write_text(json.dumps({"q": "x", "limit": 5, "error": "502", "source": "arxiv", "ts": "t"}) + "\n"
+                   + json.dumps({"q": "y", "limit": 5, "papers": [paper(1)]}) + "\n")
+    assert skipped_queries(snap) == []
+    res = _finish(snap, log, None, None, "t")  # no stage-08 file: nothing parsed, no agent call
+    assert [p.id for p in res.retrieved] == ["p1"] and res.degraded_retrieval is False  # error rows are not papers
+    (snap / "search_skips.jsonl").write_text(json.dumps({"q": "bad", "error": "502", "ts": "t"}) + "\n"
+                                             + json.dumps({"q": "bad", "error": "502", "ts": "t"}) + "\n")
+    assert skipped_queries(snap) == ["bad"]
+    res = _finish(snap, log, None, None, "t")
+    assert res.degraded_retrieval is True and res.skipped_queries == ["bad"]
+
+
+def test_no_leak_check_tolerates_error_rows_in_the_proxy_log(tmp_path):
+    snap, log = tmp_path / "snap", tmp_path / "proxy.jsonl"
+    (snap / "stage-04").mkdir(parents=True)
+    log.write_text(json.dumps({"q": "x", "limit": 5, "error": "502"}) + "\n"
+                   + json.dumps({"q": "y", "limit": 5, "papers": [{"id": "p1", "title": "Title 1"}]}) + "\n")
+    (snap / "stage-04" / "candidates.jsonl").write_text(json.dumps({"id": "p1", "title": "Title 1"}) + "\n")
+    check_no_leak(snap, log, required=True)
 
 
 # ---- lessons, configs, overrides ----

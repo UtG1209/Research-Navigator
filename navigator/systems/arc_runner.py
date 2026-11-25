@@ -216,10 +216,17 @@ def _log_entries(log: Path) -> list[dict]:
     return [json.loads(ln) for ln in log.read_text().splitlines() if ln.strip()]
 
 
+def skipped_queries(snap: Path) -> list[str]:
+    """Queries ARC's search patch skipped (container-written snap/search_skips.jsonl), unique, first-seen order."""
+    f = snap / "search_skips.jsonl"
+    rows = [json.loads(ln) for ln in f.read_text().splitlines() if ln.strip()] if f.exists() else []
+    return list(dict.fromkeys(r["q"] for r in rows))
+
+
 def retrieved_from_log(log: Path) -> list[Paper]:
     out: dict[str, Paper] = {}
-    for e in _log_entries(log):
-        for p in e["papers"]:
+    for e in _log_entries(log):  # an error row (a failed query) has no "papers"
+        for p in e.get("papers", []):
             out.setdefault(p["id"], Paper.model_validate(p))
     return list(out.values())
 
@@ -233,7 +240,7 @@ def check_no_leak(snap: Path, log: Path, required: bool = False) -> None:
         if required:
             raise LeakRisk("stage-04/candidates.jsonl missing after stage 4: cannot verify where papers came from")
         return
-    seen = {p["id"]: p["title"] for e in _log_entries(log) for p in e["papers"]}
+    seen = {p["id"]: p["title"] for e in _log_entries(log) for p in e.get("papers", [])}
     for ln in f.read_text().splitlines():
         if not ln.strip():
             continue
@@ -591,10 +598,14 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
         break
     if info.returncode:
         raise ArcStageFailed(f"stage {stage} exited {info.returncode}: {info.stderr[-2000:]}")
-    calls = [{"kind": "search", "query": e["q"], "n": len(e["papers"]), "ids": [p["id"] for p in e["papers"]],
-              "cost_usd": 0.0} for e in _log_entries(log)[n0:]]
+    calls = [{"kind": "search", "query": e["q"], "n": len(e.get("papers", [])),
+              "ids": [p["id"] for p in e.get("papers", [])], "cost_usd": 0.0,
+              **({"error": e["error"], "source": e.get("source")} if "error" in e else {})}
+             for e in _log_entries(log)[n0:]]
     files = sorted(p.name for p in d.iterdir()) if d.is_dir() else []
     out = {"files": files, "returncode": info.returncode, "relaunches": attempt}
+    if skipped := skipped_queries(snap):  # degraded retrieval: visible in the trace, not only in container stderr
+        out["skipped_queries"] = skipped
     if stage == 5 and (f := d / "shortlist.jsonl").exists():  # kept papers, for screening recall (loop/evals.py)
         out["shortlist"] = [{k: r.get(k) for k in ("paper_id", "title", "doi", "arxiv_id")}
                             for r in map(json.loads, filter(str.strip, f.read_text().splitlines()))]
@@ -602,6 +613,12 @@ def _run_stage(stage, topic, snap, run_dir, log, agent, tracer, shim, launch, ki
 
 
 def _finish(snap: Path, log: Path, agent: Agent, tracer: Tracer, topic: str) -> Phase1Result:
+    res = _finish_gaps(snap, log, agent, tracer, topic)
+    skipped = skipped_queries(snap)
+    return res.model_copy(update={"skipped_queries": skipped, "degraded_retrieval": bool(skipped)})
+
+
+def _finish_gaps(snap: Path, log: Path, agent: Agent, tracer: Tracer, topic: str) -> Phase1Result:
     f = snap / "stage-08" / "hypotheses.md"
     retrieved = retrieved_from_log(log)
     if not f.exists():  # nothing to parse or repair: no paid call
