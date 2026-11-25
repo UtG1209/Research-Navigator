@@ -697,3 +697,6 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - M3: our 400 messages contain none of ARC's transient-400 keywords (client.py:378-392), so ARC does not retry them (test).
 - M4: training_cutoff_documented: false is accepted only for provider ollama.
 - M5: the loop, noise, experiment and devbaseline CLIs and scripts/dry_run.py report OLLAMA_ERRORS (the four Ollama classes, ContextOverflow and EmptyCompletion) as a one-line refusal with exit 2.
+
+## D-T23. A failed search query is skipped, not fatal, inside the ARC search patch
+- Date: 2026-11-25. Decision: arc_entry.search_papers_multi_query skips a query whose proxy call fails and raises only if all fail. Why: ARC discards all papers on one exception and invents placeholders (E-L2). Alternatives: make the proxy return partial results when one source fails (rejected: PastSearch fails closed on source errors by design and caching a partial result would poison the cache); retry in the patch (rejected: the proxy already retries with backoff). Cost: a skipped query is not cached, so retrieval can differ between repeats of a run; the skip is logged to stderr. Who: assistant call, pending team confirmation.
