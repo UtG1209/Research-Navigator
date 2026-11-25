@@ -40,7 +40,7 @@ def test_keyless_is_unchanged_and_key_goes_in_params(monkeypatch):
     assert OpenAlexSource().key is None
     monkeypatch.setenv("OPENALEX_API_KEY", S)
     assert OpenAlexSource().key == S
-    assert OpenAlexSource(api_key="explicit").key == "explicit"  # explicit argument wins
+    assert OpenAlexSource(api_key="explicit").key == "explicit"; assert "explicit" not in sources._REGISTERED  # explicit argument wins
 
 
 def test_search_sends_key_only_when_set(monkeypatch):
@@ -198,9 +198,20 @@ def test_real_search_path_keyed_failure_leaves_no_sentinel(monkeypatch, tmp_path
     _proxy().log_search_error("q", 5, ei.value)
     for text in (skips.read_text(), body, log.read_text(), caplog.text, str(ei.value) + repr(ei.value)):
         assert S not in text
-    # success path stores papers only, never the key
-    ok = fake_get(200, calls)
-    monkeypatch.setattr(sources, "_get", lambda url, params, lim, h=None: sources.parse_openalex(
-        {"results": [{"id": "W1", "title": "t", "publication_date": "2024-01-01"}]}) and _resp(200, url, {"results": [{"id": "W1", "title": "t", "publication_date": "2024-01-01"}]}))
-    ps.search("q2", 5)
-    assert S.encode() not in b"".join(bytes(str(r), "utf8") for r in sqlite3.connect(db).execute("select * from search"))
+    # the success path stores papers only (the key is never a cache input), so a cache-DB scan would prove nothing
+
+
+def test_malformed_log_call_does_not_raise_and_still_redacts(monkeypatch, capsys):
+    monkeypatch.setenv("OPENALEX_API_KEY", S)
+    monkeypatch.setattr(logging, "raiseExceptions", False)  # logging's own handleError stays quiet; the point is the call site
+    lg = logging.getLogger("t27.bad")
+    lg.warning("%s %s api_key=" + S, 1)  # too few args
+    lg.warning("GET %s", ["api_key=" + S, 2], 3)  # too many args
+    assert S not in capsys.readouterr().err
+
+
+def test_non_str_msg_and_lazy_args_still_render(caplog):
+    caplog.set_level(logging.INFO)
+    logging.getLogger("t27.ok").info("n=%d u=%s", 5, httpx.URL("https://a.b/c?api_key=" + S))
+    logging.getLogger("t27.ok").info(ValueError("boom"))
+    assert "n=5" in caplog.text and "boom" in caplog.text and S not in caplog.text

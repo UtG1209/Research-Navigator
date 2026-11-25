@@ -41,8 +41,20 @@ _make_record = logging.getLogRecordFactory()
 
 
 def _redacting_factory(*a, **kw):
+    """Never raises: a malformed log call must still be reported by logging itself (handleError), not abort the caller.
+    A str msg is formatted first (a regex on the raw msg could eat a %s), then redacted; a non-str msg is left alone."""
     r = _make_record(*a, **kw)
-    r.msg, r.args = redact(r.getMessage()), None
+    if not isinstance(r.msg, str):
+        return r
+    try:
+        r.msg, r.args = redact(r.getMessage()), None
+    except Exception:  # noqa: BLE001  malformed args: keep them so handleError reports it, but redact what we can
+        try:
+            r.msg = redact(r.msg)
+            if isinstance(r.args, tuple):
+                r.args = tuple(redact(x) if isinstance(x, str) else x for x in r.args)
+        except Exception:  # noqa: BLE001
+            pass
     return r
 
 
@@ -214,7 +226,7 @@ class OpenAlexSource:
     def __init__(self, api_key: str | None = None):
         # explicit argument wins; unset or empty env = keyless, exactly as before. Never stored in cache keys or logs.
         self.key = (api_key if api_key is not None else os.environ.get("OPENALEX_API_KEY")) or None
-        if self.key:
+        if self.key and len(self.key) >= 12:  # shorter strings are not real keys and would corrupt unrelated text
             _REGISTERED.add(self.key)
         self.limiter = RateLimiter(0.2)
 
