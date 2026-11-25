@@ -76,3 +76,5 @@ Caches:
 2. `web_search.enabled` defaults True and `seminal_papers` and the LLM-invented-candidates fallback bypass `PastSearch`: disable or log, and add a test that a run's network calls equal only PastSearch plus the LLM shim.
 3. B lessons: no toggle, 90-day expiry, content is failure notes; seed per run dir and re-stamp timestamps. A: empty `evolution`, `HOME` isolated.
 4. ARC cost tracker is dead code: budgets live in our shim.
+
+Task 23 note: the search patch (navigator/systems/arc_entry.py) skips a query that fails with a 5xx, timeout or connection error (recorded in /work/search_skips.jsonl), never a 403, and raises when fewer than ceil(n/2) queries succeed. ARC discards every paper on one exception, so this keeps one flaky source from turning stage 4 into placeholders; any skip makes the run degraded (D-T23).
