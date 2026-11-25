@@ -7,6 +7,7 @@ year-only or missing date reaches the layer and is dropped there.
 """
 import logging
 import os
+import re
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -18,6 +19,30 @@ import httpx
 from pydantic import BaseModel
 
 USER_AGENT = "research-navigator-study/0.1 (academic literature search client)"
+
+
+_KEY_PARAM = re.compile(r"(api_key=)[^&\s'\")]+", re.I)
+_SECRET_ENV = ("OPENALEX_API_KEY",)
+
+
+def redact(text: str) -> str:
+    """Strip API keys from any text that may be logged or stored: the api_key= URL parameter (OpenAlex accepts the
+    key only there) and the literal value of every secret env var, wherever it appears."""
+    text = _KEY_PARAM.sub(r"\1REDACTED", text)
+    for name in _SECRET_ENV:
+        if v := os.environ.get(name):
+            text = text.replace(v, "REDACTED")
+    return text
+
+
+class _RedactFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg, record.args = redact(record.getMessage()), None
+        return True
+
+
+for _n in ("httpx", "httpcore"):  # httpx logs "HTTP Request: GET <full url>" at INFO
+    logging.getLogger(_n).addFilter(_RedactFilter())
 
 
 class RawPaper(BaseModel):
@@ -108,8 +133,11 @@ def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = No
     waited = 0.0
     for attempt in range(4):
         limiter.wait()
-        r = http_get(url, params=params, headers={"User-Agent": USER_AGENT, **(headers or {})},
-                     timeout=30, follow_redirects=True)
+        try:
+            r = http_get(url, params=params, headers={"User-Agent": USER_AGENT, **(headers or {})},
+                         timeout=30, follow_redirects=True)
+        except httpx.HTTPError as e:  # its message can carry the URL, key included
+            raise type(e)(redact(str(e))) from None
         if r.status_code != 429 and r.status_code < 500:
             break
         if attempt == 3:
@@ -120,7 +148,10 @@ def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = No
             break
         sleep(delay)
         waited += delay
-    r.raise_for_status()
+    try:
+        r.raise_for_status()
+    except httpx.HTTPStatusError as e:  # "... for url '<url>'" would carry the key
+        raise httpx.HTTPStatusError(redact(str(e)), request=e.request, response=e.response) from None
     return r
 
 
@@ -176,7 +207,9 @@ def parse_openalex(data: dict) -> list[RawPaper]:
 class OpenAlexSource:
     name = "openalex"
 
-    def __init__(self):
+    def __init__(self, api_key: str | None = None):
+        # explicit argument wins; unset or empty env = keyless, exactly as before. Never stored in cache keys or logs.
+        self.key = (api_key if api_key is not None else os.environ.get("OPENALEX_API_KEY")) or None
         self.limiter = RateLimiter(0.2)
 
     def search(self, query, limit, window):
@@ -187,6 +220,8 @@ class OpenAlexSource:
         params = {"search": query, "per-page": min(limit, 200)}
         if flt:
             params["filter"] = flt
+        if self.key:  # docs.openalex.org documents only the api_key query parameter, so the URL carries it: see redact()
+            params["api_key"] = self.key
         return parse_openalex(_get("https://api.openalex.org/works", params, self.limiter).json())
 
 

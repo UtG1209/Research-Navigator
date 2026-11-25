@@ -170,3 +170,9 @@ Entry format:
 - Fix (plumbing only, D-T26): the optional NAVIGATOR_SEARCH_SOURCES proxy env, set only by `scripts/dry_run.py --sources arxiv`; the run is marked nondefault_sources and flagged in the manifest and report.
 - Recommendation: a free OpenAlex API key (own $1/day budget) from the user; it needs the user's email, so only the user can create it. Until then, production-default runs stay blocked while the budget is exhausted.
 - Prevent: never treat a reduced-source run as a clean run; do not use one for dev baseline, loop or test experiments.
+
+### E-L5 resolution note (Task 27, 2026-11-25)
+- Fix: `OpenAlexSource` uses `OPENALEX_API_KEY` from the host environment (an explicit `api_key` argument wins; unset or empty = keyless as before). OpenAlex documents only the `api_key` query parameter (no header), so the URL carries the key and every place that records a URL or error text goes through `sources.redact()`: `_get` re-raises transport and HTTP-status errors with a redacted message, and a logging filter on `httpx` and `httpcore` redacts the INFO request line. That covers proxy.jsonl error rows, the 502 body to ARC, search_skips.jsonl and stage logs, since all of them are built from the exception text.
+- Proxy: `run_in_container` adds `-e OPENALEX_API_KEY` (by name, no value) to the search-proxy container only and hands the value to the docker CLI environment; ARC gets nothing (`arc_env` unchanged, secret-named env keys still refused).
+- Not a cache input: the cache key stays (source, query, window), so keyed and keyless runs share cached results. The scientific config hash and protocol.json do not read the key.
+- Prevent: any new source that takes a key in a URL must add its name to `_SECRET_ENV` in sources.py and a sentinel test in tests/test_openalex_key.py.

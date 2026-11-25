@@ -24,10 +24,12 @@ class ExitInfo:
     stderr: str
 
 
-def _docker(*args: str, **kw) -> subprocess.CompletedProcess:
+def _docker(*args: str, pass_env: tuple[str, ...] = (), **kw) -> subprocess.CompletedProcess:
     # docker CLI gets PATH/HOME only; secrets reach the container solely through run_in_container's env.
-    return subprocess.run(["docker", *args], capture_output=True, text=True,
-                          env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}, **kw)
+    # pass_env: host env names handed to the CLI so a by-name `-e NAME` can read them (value never in argv).
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""),
+           **{k: os.environ[k] for k in pass_env if os.environ.get(k)}}
+    return subprocess.run(["docker", *args], capture_output=True, text=True, env=env, **kw)
 
 
 SECRET_KEY = re.compile(r"API_KEY|TOKEN|SECRET", re.I)
@@ -92,6 +94,8 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
     from navigator.config.loader import load_config
     from navigator.search.sources import parse_sources
     src = [] if search_sources is None else ["-e", f"NAVIGATOR_SEARCH_SOURCES={','.join(parse_sources(','.join(search_sources)))}"]
+    if os.environ.get("OPENALEX_API_KEY"):  # proxy only, by NAME: the value never enters argv or the ARC env
+        src += ["-e", "OPENALEX_API_KEY"]
     cfg = load_config(ROOT / "navigator/config/base.yaml")
     T, cpus, memory = T or cfg.T, cpus or cfg.container.cpus, memory or cfg.container.memory
     Path(workdir).mkdir(parents=True, exist_ok=True)
@@ -117,7 +121,8 @@ def run_in_container(cmd: list[str], workdir: Path, env: dict[str, str], timeout
                     "--add-host", "host.docker.internal:host-gateway",
                     "-e", f"NAVIGATOR_SHIM_URL=http://host.docker.internal:{shim_port or cfg.shim.port}", *log,
                     "-v", f"{cache}:/cache", "-e", f"NAVIGATOR_T={T.isoformat()}", "-e", "NAVIGATOR_AGENT=1",
-                    "-e", "NAVIGATOR_CACHE=/cache/search.sqlite", *src, IMAGE, "python", "/app/search_proxy.py")
+                    "-e", "NAVIGATOR_CACHE=/cache/search.sqlite", *src, IMAGE, "python", "/app/search_proxy.py",
+                    pass_env=("OPENALEX_API_KEY",))
         if r.returncode:
             raise RuntimeError(r.stderr)
         if (r := _docker("network", "connect", "--alias", PROXY, internal, proxy)).returncode:

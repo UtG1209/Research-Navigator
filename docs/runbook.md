@@ -18,7 +18,7 @@ Run all commands from the repo root.
    uv sync
    ```
 
-2. Copy `.env.example` to `.env` and fill in `GROQ_API_KEY` and `ANTHROPIC_API_KEY`. `SEMANTIC_SCHOLAR_API_KEY` is optional (step 3).
+2. Copy `.env.example` to `.env` and fill in `GROQ_API_KEY` and `ANTHROPIC_API_KEY`. `SEMANTIC_SCHOLAR_API_KEY` is optional (step 3). `OPENALEX_API_KEY` (free, own $1/day budget; keyless OpenAlex returns 429 after the shared $0.10/day, E-L5) is strongly recommended: the host sources and the search-proxy container use it, the ARC container never gets it, and its value is redacted from logs, errors and the proxy log. Keyed and keyless runs share the search cache and give identical results.
 3. The navigator CLIs read the keys from the environment. They do not read `.env` themselves; only `scripts/dry_run.py` does. Export the keys in every new shell:
 
    ```

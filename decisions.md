@@ -722,3 +722,10 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - Decision: docker/search_proxy.py reads optional NAVIGATOR_SEARCH_SOURCES (comma list from openalex, arxiv; unset = both, unchanged). Unknown name or empty list refuses to start. Set only through `scripts/dry_run.py --sources` -> run_phase1(search_sources=) -> run_in_container; no other CLI accepts it. A reduced run records search_sources and nondefault_sources=True on the Phase1Result/unit, shown as a manifest list (nondefault_source_units) and a report red flag.
 - Why: E-L5. Cache key is (source, query, window), so a reduced run cannot poison the default cache. Operational only: not in the scientific config hash.
 - Alternatives: user's free OpenAlex key (needs the user's email, not ours to use); degrade a failed source to partial results (changes semantics and the quorum rule).
+
+## D-T27. Use the OpenAlex API key through the environment, redacted everywhere
+- Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
+- Decision: OpenAlexSource reads `OPENALEX_API_KEY` (explicit argument wins; empty = keyless) and sends it as the `api_key` query parameter, the only method OpenAlex documents. Output is redacted at the source (`redact()` on exception text, a filter on the httpx/httpcore loggers). The proxy container receives the key by name (`-e OPENALEX_API_KEY`), the ARC container never does.
+- Why: E-L5 and E-L6: keyless OpenAlex is exhausted by the shared per-IP budget; a free key has its own $1/day. Redacting at the source keeps every downstream record (proxy log, skips file, traces, SearchAborted) clean without touching each writer.
+- Operational only: not in the scientific config hash or protocol.json, not in the cache key; results are identical with and without a key.
+- Alternatives not taken: header auth (not documented by OpenAlex); passing the key to the proxy as `-e NAME=value` (appears in `ps` and `docker inspect` argv); redacting in each log writer (easy to miss one).
