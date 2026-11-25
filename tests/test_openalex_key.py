@@ -201,13 +201,40 @@ def test_real_search_path_keyed_failure_leaves_no_sentinel(monkeypatch, tmp_path
     # the success path stores papers only (the key is never a cache input), so a cache-DB scan would prove nothing
 
 
-def test_malformed_log_call_does_not_raise_and_still_redacts(monkeypatch, capsys):
+def _scan(caplog, capsys):
+    return caplog.text + capsys.readouterr().err
+
+
+def test_malformed_calls_do_not_raise_and_emit_no_sentinel(monkeypatch, capsys):
     monkeypatch.setenv("OPENALEX_API_KEY", S)
-    monkeypatch.setattr(logging, "raiseExceptions", False)  # logging's own handleError stays quiet; the point is the call site
-    lg = logging.getLogger("t27.bad")
+    assert logging.raiseExceptions  # handleError output (with the args repr) must be exercised
+    seen = []
+    lg = logging.getLogger("t27.bad")  # own handlers: pytest's caplog handler re-raises formatting errors
+    lg.propagate, lg.level = False, logging.DEBUG
+    sh = logging.StreamHandler()  # stderr as captured by capsys; handleError prints there
+    mem = logging.Handler()
+    mem.emit = lambda r: seen.append((r.msg, r.args))
+    lg.handlers = [sh, mem]
+    url = httpx.URL("https://a.b/c?api_key=" + S)
     lg.warning("%s %s api_key=" + S, 1)  # too few args
-    lg.warning("GET %s", ["api_key=" + S, 2], 3)  # too many args
-    assert S not in capsys.readouterr().err
+    lg.warning("GET %s", ["api_key=" + S, 2], 3)  # too many args, list arg
+    lg.warning("%s %s", url)  # too few, URL arg
+    lg.warning("%d", {"k": S})  # wrong type
+    out = capsys.readouterr().err
+    assert S not in out and "Logging error" in out  # logging still reported the malformed calls
+    assert len(seen) == 4 and all(S not in repr(x) for x in seen)  # nothing raw left on any record
+
+
+def test_non_str_messages_with_key_are_redacted(monkeypatch, caplog, capsys):
+    monkeypatch.setenv("OPENALEX_API_KEY", S)
+    caplog.set_level(logging.INFO)
+    lg = logging.getLogger("t27.nonstr")
+    lg.info(ValueError("bad api_key=" + S))
+    lg.info(ValueError("bare " + S))
+    lg.info(httpx.URL("https://a.b/c?api_key=" + S))
+    lg.info("u=%s t=%s", httpx.URL("https://a.b/c?api_key=" + S), ("x", [S]))
+    out = _scan(caplog, capsys)
+    assert S not in out and "REDACTED" in out
 
 
 def test_non_str_msg_and_lazy_args_still_render(caplog):

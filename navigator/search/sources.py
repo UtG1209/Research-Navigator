@@ -41,20 +41,22 @@ _make_record = logging.getLogRecordFactory()
 
 
 def _redacting_factory(*a, **kw):
-    """Never raises: a malformed log call must still be reported by logging itself (handleError), not abort the caller.
-    A str msg is formatted first (a regex on the raw msg could eat a %s), then redacted; a non-str msg is left alone."""
+    """Never raises. Redacts the RENDERED text; only if that changes it are msg/args replaced by the redacted string,
+    otherwise the record is left exactly as logged (non-str msg and lazy args render as before)."""
     r = _make_record(*a, **kw)
-    if not isinstance(r.msg, str):
-        return r
     try:
-        r.msg, r.args = redact(r.getMessage()), None
-    except Exception:  # noqa: BLE001  malformed args: keep them so handleError reports it, but redact what we can
+        text = str(r.msg) % r.args if r.args else str(r.msg)
+        if (clean := redact(text)) != text:
+            r.msg, r.args = clean, None
+    except Exception:  # noqa: BLE001  malformed call: logging reports it via handleError; show only redacted text
         try:
-            r.msg = redact(r.msg)
-            if isinstance(r.args, tuple):
-                r.args = tuple(redact(x) if isinstance(x, str) else x for x in r.args)
+            r.msg = redact(str(r.msg))
+            if isinstance(r.args, dict):
+                r.args = {k: redact(str(v)) for k, v in r.args.items()}
+            elif r.args:
+                r.args = tuple(redact(str(x)) for x in r.args)
         except Exception:  # noqa: BLE001
-            pass
+            r.msg, r.args = "<unredactable log record>", None
     return r
 
 
