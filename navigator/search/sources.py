@@ -7,6 +7,7 @@ year-only or missing date reaches the layer and is dropped there.
 """
 import logging
 import os
+import random
 import re
 import threading
 import time
@@ -156,12 +157,20 @@ def shared_limiter(kind: str, keyed: bool, interval: float) -> RateLimiter:
         return _SHARED.setdefault((kind, keyed), RateLimiter(interval))
 
 
+# Semantic Scholar throttles about 40 percent of keyed requests whatever the pacing (D-T28), so it retries patiently.
+S2_ATTEMPTS = 8
+S2_WAIT_CAP = 30.0  # seconds: cap for the backoff (2, 4, 8, 16, 30 ...) and for Retry-After
+S2_JITTER = 0.2
+
+
 def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = None, *,
-         sleep=time.sleep, http_get=httpx.get) -> httpx.Response:
-    """GET with up to 4 attempts on 429/5xx, exponential backoff from 2 s, Retry-After honoured (capped at 30 s),
-    total wait <= 60 s."""
+         sleep=time.sleep, http_get=httpx.get, patient: bool = False, rand=random.random) -> httpx.Response:
+    """GET on 429/5xx with exponential backoff from 2 s and Retry-After honoured (capped at 30 s). Default: up to
+    4 attempts, total wait <= 60 s. patient (Semantic Scholar): S2_ATTEMPTS attempts, waits capped at S2_WAIT_CAP
+    with +/-S2_JITTER jitter, no total cap. The limiter is applied before every attempt, retries included."""
+    attempts, cap = (S2_ATTEMPTS, S2_WAIT_CAP) if patient else (4, 30.0)
     waited = 0.0
-    for attempt in range(4):
+    for attempt in range(attempts):
         limiter.wait()
         try:
             r = http_get(url, params=params, headers={"User-Agent": USER_AGENT, **(headers or {})},
@@ -170,10 +179,15 @@ def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = No
             raise type(e)(redact(str(e))) from None
         if r.status_code != 429 and r.status_code < 500:
             break
-        if attempt == 3:
+        if attempt == attempts - 1:
             break
         ra = r.headers.get("Retry-After", "")
-        delay = min(min(float(ra), 30.0) if ra.replace(".", "", 1).isdigit() else 2.0 ** (attempt + 1), 60 - waited)
+        if ra.replace(".", "", 1).isdigit():
+            delay = min(float(ra), cap)
+        else:
+            delay = min(2.0 ** (attempt + 1), cap) * (1 + S2_JITTER * (2 * rand() - 1) if patient else 1)
+        if not patient:
+            delay = min(delay, 60 - waited)
         if delay <= 0:
             break
         sleep(delay)
@@ -286,7 +300,7 @@ class SemanticScholarSource:
         if start or end:
             params["publicationDateOrYear"] = f"{start.isoformat() if start else ''}:{end.isoformat() if end else ''}"
         h = {"x-api-key": self.key} if self.key else None
-        return parse_s2(_get("https://api.semanticscholar.org/graph/v1/paper/search", params, self.limiter, h).json())
+        return parse_s2(_get("https://api.semanticscholar.org/graph/v1/paper/search", params, self.limiter, h, patient=True).json())
 
 
 DEFAULT_SOURCES = ("openalex", "arxiv")

@@ -130,3 +130,53 @@ def test_image_id_fails_closed_when_both_fail():
     with pytest.raises(ImageUnavailable):
         arc_image_id(d, sleep=lambda s: None)
     assert len(calls) == 4
+
+
+def test_patient_always_failing_raises_after_exactly_8_attempts_with_bounded_wait():
+    c = Clock()
+    g, calls = seq(429)
+    lim = RateLimiter(1.5, now=c.now, sleep=c.sleep)
+    with pytest.raises(httpx.HTTPStatusError):
+        _get("https://x/y", {}, lim, sleep=c.sleep, http_get=g, patient=True)
+    assert len(calls) == sources.S2_ATTEMPTS == 8
+    waits = c.t - 100.0
+    assert 0.8 * 120 <= waits <= 1.2 * 120 + 8 * 1.5  # 2+4+8+16+30+30+30 with +/-20 percent, plus limiter slack
+
+
+def test_patient_waits_are_capped_and_jittered(monkeypatch):
+    sl = []
+    g, _ = seq(429)
+    with pytest.raises(httpx.HTTPStatusError):
+        _get("https://x/y", {}, RateLimiter(0), sleep=sl.append, http_get=g, patient=True, rand=lambda: 1.0)
+    assert sl == [2.4, 4.8, 9.6, 19.2, 36.0, 36.0, 36.0]  # +20 percent; the 30 s cap applies before jitter
+
+
+def test_patient_limiter_applies_before_every_attempt_and_retry_after_capped():
+    c = Clock()
+    g, calls = seq((429, {"Retry-After": "500"}), 200)
+    lim = RateLimiter(1.5, now=c.now, sleep=c.sleep)
+    _get("https://x/y", {}, lim, sleep=lambda s: None, http_get=g, patient=True)
+    assert len(calls) == 2 and c.sleeps == [1.5]  # second attempt went through the limiter (fake sleep adds no time)
+
+
+def test_patient_all_succeed_with_40_percent_throttle_over_200_queries():
+    import random
+    rng = random.Random(7)  # jitter only
+    c = Clock()
+    lim = RateLimiter(1.5, now=c.now, sleep=c.sleep)
+    n = [0]
+
+    def g(url, **kw):
+        n[0] += 1
+        return resp(429 if n[0] % 5 in (1, 3) else 200)  # deterministic: 2 of every 5 requests throttled
+    for _ in range(200):
+        assert _get("https://x/y", {}, lim, sleep=c.sleep, http_get=g, patient=True,
+                    rand=rng.random).status_code == 200
+    assert n[0] > 200  # retries really happened
+
+
+def test_default_policy_for_other_sources_is_still_4_attempts():
+    g, calls = seq(500)
+    with pytest.raises(httpx.HTTPStatusError):
+        _get("https://x/y", {}, RateLimiter(0), sleep=lambda s: None, http_get=g)
+    assert len(calls) == 4

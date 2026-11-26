@@ -743,3 +743,4 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - Why: E-L6 (429 with a key: per-instance limiters add up past the 1 req/s cumulative quota) and E-L8 (intermittent Docker name lookup).
 - Operational only: no change to results, cache keys, config hash or protocol.json. The guard still fails closed after retries are exhausted.
 - Alternatives not taken: a limiter per instance with a larger interval (still additive); retrying in the guard instead of the source (hides the cause); only re-tagging by hand (needs a person each time).
+- Addendum (fix round 1): the real S2 key was measured to throttle about 40 percent of requests whatever the pacing (no Retry-After), so S2 only retries up to 8 times (waits 2, 4, 8, 16, 30, 30, 30 s, +/-20 percent jitter, Retry-After capped at 30 s, limiter before every attempt) and still fails closed; OpenAlex and arXiv keep 4 attempts.
