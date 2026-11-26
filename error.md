@@ -182,3 +182,9 @@ Entry format:
 - Proxy: `run_in_container` adds `-e OPENALEX_API_KEY` (by name, no value) to the search-proxy container only and hands the value to the docker CLI environment; ARC gets nothing (`arc_env` unchanged, secret-named env keys still refused).
 - Not a cache input: the cache key stays (source, query, window), so keyed and keyless runs share cached results. The scientific config hash and protocol.json do not read the key.
 - Prevent: any new source that takes a key in a URL must add its name to `_SECRET_ENV` in sources.py and a sentinel test in tests/test_openalex_key.py.
+
+### E-L6 resolution note (Task 28, 2026-11-26)
+- Symptom with a key: the guard still stopped on 429 for Semantic Scholar although SEMANTIC_SCHOLAR_API_KEY was loaded.
+- Cause: the key grants 1 request per second cumulative over all endpoints, but every SemanticScholarSource built its own RateLimiter(1.1), so the guard, future pool and key-paper lookups added up past the quota; the 1.1 s margin was thin, retry backoff started at 1 s, and Retry-After was capped only by the 60 s total.
+- Fix: one process-wide limiter per (source kind, key present) via `shared_limiter` in navigator/search/sources.py, interval 1.5 s keyed (5 s keyless); retries back off 2, 4, 8 s and honour Retry-After capped at 30 s; fail-closed behaviour after 4 attempts unchanged. The S2 key is registered with `redact()` (min length 12, as OpenAlex) so an x-api-key value cannot reach a log or exception text. Result semantics and cache keys unchanged.
+- Prevent: a new keyed source gets its limiter from `shared_limiter`, never per instance; tests in tests/test_s2_limit.py.

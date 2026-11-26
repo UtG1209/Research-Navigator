@@ -245,7 +245,7 @@ def run_get(statuses):
 
 def test_retry_on_429_then_success():
     go, sleeps, calls = run_get([Resp(429), Resp(503), Resp(200)])
-    assert go().status_code == 200 and len(calls) == 3 and sleeps == [1.0, 2.0]
+    assert go().status_code == 200 and len(calls) == 3 and sleeps == [2.0, 4.0]
 
 
 def test_retry_gives_up_after_max_attempts_and_raises():
@@ -257,7 +257,7 @@ def test_retry_gives_up_after_max_attempts_and_raises():
 
 def test_retry_honors_retry_after_without_real_sleep():
     go, sleeps, _ = run_get([Resp(429, {"Retry-After": "7"}), Resp(429, {"Retry-After": "500"}), Resp(200)])
-    assert go().status_code == 200 and sleeps == [7.0, 53.0]  # capped by the 60 s total
+    assert go().status_code == 200 and sleeps == [7.0, 30.0]  # Retry-After capped at 30 s
 
 
 def test_limit_interleaves_sources(tmp_path):

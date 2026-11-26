@@ -59,18 +59,28 @@ class ImageUnavailable(RuntimeError):
     """The ARC image id cannot be read (docker missing, image not built): the protocol cannot name the image."""
 
 
-def arc_image_id(docker=None) -> str:
+def arc_image_id(docker=None, *, tries: int = 3, wait_s: float = 5.0, sleep=time.sleep) -> str:
     """The local id (sha256) of the ARC image, so a rebuilt image changes the experiment protocol (final review
-    I2). Fails closed: no docker or no image raises ImageUnavailable."""
+    I2). Name lookup is intermittently wrong on Docker Desktop (E-L8): retry inspect, then `docker images -q`.
+    Fails closed: no docker or no image raises ImageUnavailable."""
+    run, err = docker or _docker, ""
     try:
-        r = (docker or _docker)("image", "inspect", "--format", "{{.Id}}", IMAGE)
+        for i in range(tries):
+            if i:
+                sleep(wait_s)
+            r = run("image", "inspect", "--format", "{{.Id}}", IMAGE)
+            iid = (r.stdout or "").strip()
+            if not r.returncode and iid.startswith("sha256:"):
+                return iid
+            err = (r.stderr or "").strip()[:300]
+        r = run("images", "-q", "--no-trunc", IMAGE)
+        iid = (r.stdout or "").strip().splitlines()[0] if (r.stdout or "").strip() else ""
+        if not r.returncode and iid.startswith("sha256:"):
+            return iid
     except OSError as e:
         raise ImageUnavailable(f"docker could not run ({e}): the ARC image id is unknown") from None
-    iid = (r.stdout or "").strip()
-    if r.returncode or not iid.startswith("sha256:"):
-        raise ImageUnavailable(f"docker image inspect {IMAGE} failed: {(r.stderr or '').strip()[:300]} (build it "
-                               "first: docs/runbook.md step 2)")
-    return iid
+    raise ImageUnavailable(f"docker image inspect {IMAGE} failed {tries} times: {err} (build it first: "
+                           "docs/runbook.md step 2)")
 
 
 def build_image() -> None:

@@ -736,3 +736,10 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - Why: E-L5 and E-L6: keyless OpenAlex is exhausted by the shared per-IP budget; a free key has its own $1/day. Redacting at the source keeps every downstream record (proxy log, skips file, traces, SearchAborted) clean without touching each writer.
 - Operational only: not in the scientific config hash or protocol.json, not in the cache key; results are identical with and without a key.
 - Alternatives not taken: header auth (not documented by OpenAlex); passing the key to the proxy as `-e NAME=value` (appears in `ps` and `docker inspect` argv); redacting in each log writer (easy to miss one).
+
+## D-T28. One shared Semantic Scholar limiter, Retry-After honoured, ARC image id retried
+- Date: 2026-11-26. Decided by: assistant call, to confirm with the team.
+- Decision: a process-wide RateLimiter per (source kind, key present) shared by all SemanticScholarSource instances, 1.5 s keyed; _get backs off 2/4/8 s and honours Retry-After capped at 30 s (total wait still <= 60 s); the S2 key is registered with redact(); arc_image_id retries inspect 3 times (5 s apart) and falls back to `docker images -q`.
+- Why: E-L6 (429 with a key: per-instance limiters add up past the 1 req/s cumulative quota) and E-L8 (intermittent Docker name lookup).
+- Operational only: no change to results, cache keys, config hash or protocol.json. The guard still fails closed after retries are exhausted.
+- Alternatives not taken: a limiter per instance with a larger interval (still additive); retrying in the guard instead of the source (hides the cause); only re-tagging by hand (needs a person each time).

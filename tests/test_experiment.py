@@ -1192,7 +1192,7 @@ def test_I2_arc_image_id_fails_closed_and_is_in_protocol():
     for bad in (lambda *a: SimpleNamespace(returncode=1, stdout="", stderr="No such image"),
                 lambda *a: SimpleNamespace(returncode=0, stdout="", stderr="")):
         with pytest.raises(ImageUnavailable):
-            arc_image_id(bad)
+            arc_image_id(bad, sleep=lambda s: None)
 
     def no_docker(*a):
         raise FileNotFoundError("docker")

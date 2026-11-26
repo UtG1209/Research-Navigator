@@ -134,20 +134,32 @@ class Source(Protocol):
 
 
 class RateLimiter:
-    def __init__(self, min_interval: float):
-        self.min_interval, self._last, self._lock = min_interval, 0.0, threading.Lock()
+    def __init__(self, min_interval: float, *, now=time.monotonic, sleep=time.sleep):
+        self.min_interval, self._last, self._lock = min_interval, None, threading.Lock()
+        self._now, self._sleep = now, sleep
 
     def wait(self) -> None:
         with self._lock:
-            sleep = self._last + self.min_interval - time.monotonic()
-            if sleep > 0:
-                time.sleep(sleep)
-            self._last = time.monotonic()
+            if self._last is not None and (d := self._last + self.min_interval - self._now()) > 0:
+                self._sleep(d)
+            self._last = self._now()
+
+
+_SHARED: dict[tuple[str, bool], RateLimiter] = {}
+_SHARED_LOCK = threading.Lock()
+
+
+def shared_limiter(kind: str, keyed: bool, interval: float) -> RateLimiter:
+    """One process-wide limiter per (source kind, key presence): the key's quota is cumulative across every
+    instance (guard, future pool, key papers ...), so per-instance limiters add up past the limit (E-L6)."""
+    with _SHARED_LOCK:
+        return _SHARED.setdefault((kind, keyed), RateLimiter(interval))
 
 
 def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = None, *,
          sleep=time.sleep, http_get=httpx.get) -> httpx.Response:
-    """GET with up to 4 attempts on 429/5xx, exponential backoff, Retry-After honoured, total wait <= 60 s."""
+    """GET with up to 4 attempts on 429/5xx, exponential backoff from 2 s, Retry-After honoured (capped at 30 s),
+    total wait <= 60 s."""
     waited = 0.0
     for attempt in range(4):
         limiter.wait()
@@ -161,7 +173,7 @@ def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = No
         if attempt == 3:
             break
         ra = r.headers.get("Retry-After", "")
-        delay = min(float(ra) if ra.replace(".", "", 1).isdigit() else 2.0 ** attempt, 60 - waited)
+        delay = min(min(float(ra), 30.0) if ra.replace(".", "", 1).isdigit() else 2.0 ** (attempt + 1), 60 - waited)
         if delay <= 0:
             break
         sleep(delay)
@@ -259,7 +271,13 @@ class SemanticScholarSource:
 
     def __init__(self):
         self.key = os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
-        self.limiter = RateLimiter(1.1 if self.key else 5.0)  # keyless pool is shared and slow
+        if self.key and len(self.key) >= 12:  # same rule as OpenAlex: x-api-key must never reach a log or exception
+            _REGISTERED.add(self.key)
+        # 1.5 s keyed (quota is 1 req/s cumulative, margin for start-to-start jitter); keyless pool is shared and slow
+        self.limiter = shared_limiter("semanticscholar", bool(self.key), 1.5 if self.key else 5.0)
+
+    def __repr__(self) -> str:
+        return f"SemanticScholarSource(keyed={bool(self.key)})"
 
     def search(self, query, limit, window):
         check_window(window)
