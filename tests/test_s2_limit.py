@@ -43,6 +43,7 @@ def seq(*statuses):
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(sources, "_SHARED", {})
+    monkeypatch.setattr(sources, "_S2_BREAKER", sources.S2Breaker())
     monkeypatch.setenv("SEMANTIC_SCHOLAR_API_KEY", S)
 
 
@@ -63,18 +64,22 @@ def test_keyed_and_keyless_do_not_share(monkeypatch):
     assert keyed is not keyless and keyless.min_interval == 5.0
 
 
-def test_retry_after_honoured_and_capped():
+def test_patient_retry_after_honoured_and_capped():
     sl = []
-    g, calls = seq((429, {"Retry-After": "7"}), (429, {"Retry-After": "500"}), 200)
-    r = _get("https://x/y", {}, RateLimiter(0), sleep=sl.append, http_get=g)
-    assert r.status_code == 200 and len(calls) == 3 and sl == [7.0, 30.0]
+    g, calls = seq((429, {"Retry-After": "7"}), (429, {"Retry-After": "500"}), (429, {"Retry-After": "0"}), 200)
+    r = _get("https://x/y", {}, RateLimiter(0), sleep=sl.append, http_get=g, patient=True)
+    assert r.status_code == 200 and len(calls) == 4 and sl == [7.0, 30.0, 1.0]  # Retry-After 0 floors to 1 s
 
 
-def test_backoff_starts_at_2s_and_429_then_success():
+def test_other_sources_keep_pre_task28_policy():
     sl = []
-    g, calls = seq(429, 429, 200)
-    assert _get("https://x/y", {}, RateLimiter(0), sleep=sl.append, http_get=g).status_code == 200
-    assert sl == [2.0, 4.0]
+    g, calls = seq(429, 429, 500, 200)
+    assert _get('https://x/y', {}, RateLimiter(0), sleep=sl.append, http_get=g).status_code == 200
+    assert sl == [1.0, 2.0, 4.0] and len(calls) == 4
+    sl2 = []
+    g2, _ = seq((429, {'Retry-After': '500'}), 200)
+    _get('https://x/y', {}, RateLimiter(0), sleep=sl2.append, http_get=g2)
+    assert sl2 == [60.0]  # Retry-After capped by the 60 s total
 
 
 def test_exhausted_retries_still_raise():
@@ -180,3 +185,72 @@ def test_default_policy_for_other_sources_is_still_4_attempts():
     with pytest.raises(httpx.HTTPStatusError):
         _get("https://x/y", {}, RateLimiter(0), sleep=lambda s: None, http_get=g)
     assert len(calls) == 4
+
+
+def _s2_src(monkeypatch, outcomes, clock):
+    """SemanticScholarSource whose _get follows `outcomes` (HTTP statuses) and counts calls."""
+    calls = []
+
+    def fake(url, params, lim, h=None, **kw):
+        calls.append(1)
+        r = resp(outcomes[min(len(calls) - 1, len(outcomes) - 1)])
+        r.raise_for_status()
+        return r
+    monkeypatch.setattr(sources, "_get", fake)
+    monkeypatch.setattr(sources, "_S2_BREAKER", sources.S2Breaker(now=clock.now))
+    return SemanticScholarSource(), calls
+
+
+def test_breaker_opens_after_3_fails_fast_resets_and_recloses(monkeypatch):
+    c = Clock()
+    src, calls = _s2_src(monkeypatch, [429, 429, 429, 429, 200], c)
+    for _ in range(3):
+        with pytest.raises(httpx.HTTPStatusError) as ei:
+            src.search("q", 5, WIN)
+        assert not isinstance(ei.value, sources.S2Unavailable)
+    n = len(calls)
+    with pytest.raises(sources.S2Unavailable, match="3 consecutive queries exhausted their retries") as ei:
+        src.search("q", 5, WIN)
+    assert isinstance(ei.value, httpx.HTTPStatusError) and len(calls) == n and c.sleeps == []  # fast, no sleeping
+    assert S not in str(ei.value)
+    c.t += 119
+    with pytest.raises(sources.S2Unavailable):
+        src.search("q", 5, WIN)
+    c.t += 2  # cooldown over: one probe goes through (429) and re-opens at once
+    with pytest.raises(httpx.HTTPStatusError) as ei:
+        src.search("q", 5, WIN)
+    assert not isinstance(ei.value, sources.S2Unavailable) and len(calls) == n + 1
+    with pytest.raises(sources.S2Unavailable):
+        src.search("q", 5, WIN)
+    c.t += 121
+    src.search("q", 5, WIN)  # probe succeeds (200): breaker closed and reset
+    assert sources._S2_BREAKER.fails == 0 and sources._S2_BREAKER.opened_at is None
+
+
+def test_breaker_success_resets_counter_and_non_throttle_errors_do_not_count(monkeypatch):
+    c = Clock()
+    src, calls = _s2_src(monkeypatch, [429, 429, 200, 429, 429, 403, 403, 403, 200], c)
+    out = []
+    for _ in range(9):
+        try:
+            src.search("q", 5, WIN)
+            out.append("ok")
+        except httpx.HTTPStatusError as e:
+            out.append(type(e).__name__)
+    assert "S2Unavailable" not in out and len(calls) == 9
+
+
+def test_leak_guard_fails_closed_on_open_breaker():
+    from navigator.guards.leak_search import check_search_leak
+    from tests.test_guards import ctrl, kp
+    err = httpx.HTTPStatusError("x", request=httpx.Request("GET", "https://x/y"), response=resp(429))
+    br = sources.S2Breaker()
+    for _ in range(3):
+        br.after(err)
+    sources._S2_BREAKER = br
+
+    class Search:
+        def search(self, q, limit=20):
+            SemanticScholarSource().search(q, limit, WIN)
+    r = check_search_leak(Search(), [kp()], ctrl())
+    assert not r.passed and any("S2Unavailable" in d for d in r.details)

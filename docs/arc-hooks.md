@@ -80,3 +80,5 @@ Caches:
 Task 23 note: the search patch (navigator/systems/arc_entry.py) skips a query that fails with a 5xx, timeout or connection error (recorded in /work/search_skips.jsonl), never a 403, and raises when fewer than ceil(n/2) queries succeed. ARC discards every paper on one exception, so this keeps one flaky source from turning stage 4 into placeholders; any skip makes the run degraded (D-T23).
 
 Task 24 note: the zero-LLM-call check (ArcNoLLM, LLM_STAGES = 1,2,3,5,6,7,8) does not cover phase 2 stages 9-23 yet.
+
+- Search proxy latency (Task 28): a query can take about 60 s (OpenAlex) + 60 s (arXiv) + up to 144 s (Semantic Scholar retries) before the proxy answers, close to ARC's 300 s fetch timeout. A client timeout is an OSError, so arc_entry records and skips that query (not silent). Raising the fetch timeout needs an image rebuild: follow-up, not done. The S2 circuit breaker (3 exhausted queries, 120 s cooldown) limits how often this happens.

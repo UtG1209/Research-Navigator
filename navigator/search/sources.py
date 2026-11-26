@@ -165,10 +165,10 @@ S2_JITTER = 0.2
 
 def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = None, *,
          sleep=time.sleep, http_get=httpx.get, patient: bool = False, rand=random.random) -> httpx.Response:
-    """GET on 429/5xx with exponential backoff from 2 s and Retry-After honoured (capped at 30 s). Default: up to
-    4 attempts, total wait <= 60 s. patient (Semantic Scholar): S2_ATTEMPTS attempts, waits capped at S2_WAIT_CAP
-    with +/-S2_JITTER jitter, no total cap. The limiter is applied before every attempt, retries included."""
-    attempts, cap = (S2_ATTEMPTS, S2_WAIT_CAP) if patient else (4, 30.0)
+    """GET on 429/5xx with backoff and Retry-After honoured. Default: up to 4 attempts, waits 1, 2, 4 s, total wait
+    <= 60 s. patient (Semantic Scholar): S2_ATTEMPTS attempts, waits 2, 4, 8, 16, 30 ... capped at S2_WAIT_CAP
+    (Retry-After too) with +/-S2_JITTER jitter, no total cap. The limiter is applied before every attempt, retries included."""
+    attempts, cap = (S2_ATTEMPTS, S2_WAIT_CAP) if patient else (4, 60.0)
     waited = 0.0
     for attempt in range(attempts):
         limiter.wait()
@@ -182,12 +182,11 @@ def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = No
         if attempt == attempts - 1:
             break
         ra = r.headers.get("Retry-After", "")
-        if ra.replace(".", "", 1).isdigit():
-            delay = min(float(ra), cap)
-        else:
-            delay = min(2.0 ** (attempt + 1), cap) * (1 + S2_JITTER * (2 * rand() - 1) if patient else 1)
-        if not patient:
-            delay = min(delay, 60 - waited)
+        ra_s = float(ra) if ra.replace(".", "", 1).isdigit() else None
+        if patient:
+            delay = max(1.0, min(ra_s, cap)) if ra_s is not None else min(2.0 ** (attempt + 1), cap) * (1 + S2_JITTER * (2 * rand() - 1))
+        else:  # exactly the pre-Task-28 policy: 1, 2, 4 s, Retry-After honoured, total wait <= 60 s
+            delay = min(ra_s if ra_s is not None else 2.0 ** attempt, 60 - waited)
         if delay <= 0:
             break
         sleep(delay)
@@ -197,6 +196,40 @@ def _get(url: str, params: dict, limiter: RateLimiter, headers: dict | None = No
     except httpx.HTTPStatusError as e:  # "... for url '<url>'" would carry the key
         raise httpx.HTTPStatusError(redact(str(e)), request=e.request, response=e.response) from None
     return r
+
+
+S2_BREAKER_OPEN_AFTER = 3  # consecutive queries that exhausted all attempts
+S2_BREAKER_COOLDOWN = 120.0  # seconds before one probe query may try again
+
+
+class S2Unavailable(httpx.HTTPStatusError):
+    """Raised at once while the Semantic Scholar breaker is open. Still an HTTPStatusError, so callers fail closed."""
+
+
+class S2Breaker:
+    """Process-wide consecutive-failure breaker: an outage must not cost every query the full ~144 s of retries."""
+
+    def __init__(self, now=time.monotonic):
+        self._now, self.fails, self.opened_at, self._last, self._lock = now, 0, None, None, threading.Lock()
+
+    def before(self) -> None:
+        with self._lock:
+            if self.opened_at is not None and self._now() - self.opened_at < S2_BREAKER_COOLDOWN and self._last:
+                e = self._last
+                raise S2Unavailable(f"Semantic Scholar unavailable: {self.fails} consecutive queries exhausted their "
+                                    "retries", request=e.request, response=e.response)
+
+    def after(self, err: httpx.HTTPStatusError | None) -> None:
+        with self._lock:
+            if err is None:
+                self.fails, self.opened_at = 0, None
+            elif err.response.status_code == 429 or err.response.status_code >= 500:  # an exhausted retry loop
+                self.fails, self._last = self.fails + 1, err
+                if self.fails >= S2_BREAKER_OPEN_AFTER:  # also re-opens after a failed probe
+                    self.opened_at = self._now()
+
+
+_S2_BREAKER = S2Breaker()
 
 
 def _full_date(s: str | None) -> str | None:
@@ -300,7 +333,14 @@ class SemanticScholarSource:
         if start or end:
             params["publicationDateOrYear"] = f"{start.isoformat() if start else ''}:{end.isoformat() if end else ''}"
         h = {"x-api-key": self.key} if self.key else None
-        return parse_s2(_get("https://api.semanticscholar.org/graph/v1/paper/search", params, self.limiter, h, patient=True).json())
+        _S2_BREAKER.before()
+        try:
+            r = _get("https://api.semanticscholar.org/graph/v1/paper/search", params, self.limiter, h, patient=True)
+        except httpx.HTTPStatusError as e:
+            _S2_BREAKER.after(e)
+            raise
+        _S2_BREAKER.after(None)
+        return parse_s2(r.json())
 
 
 DEFAULT_SOURCES = ("openalex", "arxiv")

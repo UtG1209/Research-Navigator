@@ -73,7 +73,7 @@ def install_patches(fetch=_fetch, skip_log: str | os.PathLike | None = None) -> 
                 print(f"[navigator] search failed for {q!r}: {e}", file=sys.stderr, flush=True)
                 _record_skip(skip_log, q, e)
                 errs.append(e)
-                if len(errs) > len(queries) - -(-len(queries) // 2):  # quorum now impossible: stop spending ~60 s per query
+                if len(errs) > len(queries) - -(-len(queries) // 2):  # quorum now impossible: stop spending up to ~5 min per query (S2 retries, D-T28)
                     _record_abort(skip_log, len(queries), len(errs))
                     raise
                 continue
