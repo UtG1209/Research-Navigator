@@ -600,6 +600,7 @@ def cli_deps(monkeypatch):
         made.append(d)
         return d
     monkeypatch.setattr(cli, "_make_deps", make)
+    monkeypatch.setattr(cli, "_preflight", lambda cfg: None)  # real preflight tested separately
     return made
 
 
@@ -962,3 +963,42 @@ def test_other_clis_resolve_runs_dir(modname):
     import importlib
     src = inspect.getsource(importlib.import_module(modname).main)
     assert "a.runs_dir = a.runs_dir.resolve()" in src
+
+
+def test_cli_seeds_restrict_and_refuse(tmp_path, cli_deps):
+    runs = ["--total-cap", "5", "--runs-dir", str(tmp_path / "r")]
+    assert cli.main(["run-baseline", *runs, "--seeds", "1", "--max-topics", "1", "--systems", "A"]) == 0
+    assert {c[3] for c in cli_deps[0].calls if c[0] == "run"} == {0}
+    assert cli.main(["run-baseline", *runs, "--seeds", "2,5", "--max-topics", "1", "--systems", "A,S",
+                     "--archive-unfinished"]) == 0
+    assert {c[3] for c in cli_deps[1].calls if c[0] == "run"} == {2, 5}
+    for bad in ("0", "x", "1,1", "-1,2"):
+        assert cli.main(["run-baseline", *runs, f"--seeds={bad}"]) == 2, bad
+    assert cli.main(["run-baseline", "--live", "--confirm-live", "--total-cap", "5", "--seeds", "1",
+                     "--runs-dir", str(tmp_path / "r2")]) == 2
+    assert len(cli_deps) == 2
+
+
+def test_preflight_missing_key_and_embedder_refuse_before_any_unit(tmp_path, monkeypatch, capsys):
+    made = []
+    monkeypatch.setattr(cli, "_make_deps", lambda cfg, r, d: made.append(FakeDeps(budgets=cfg.budgets)) or made[-1])
+    runs = ["--total-cap", "5", "--runs-dir", str(tmp_path / "r"), "--max-topics", "1", "--systems", "A"]
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert cli.main(["run-baseline", *runs]) == 2
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy-not-a-real-key")
+
+    def boom():
+        raise OSError("offline")
+    monkeypatch.setattr(cli, "_make_embedder", boom)
+    assert cli.main(["run-baseline", *runs]) == 2
+    err = capsys.readouterr().err
+    assert "SPECTER" in err and "dummy-not-a-real-key" not in err
+    assert made and all(d.calls == [] for d in made)  # no unit and no guard ran
+    calls = []
+
+    class E:
+        def embed(self, texts):
+            calls.append(texts)
+    monkeypatch.setattr(cli, "_make_embedder", E)
+    assert cli.main(["run-baseline", *runs]) == 0 and len(calls) == 1

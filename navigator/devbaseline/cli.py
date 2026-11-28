@@ -15,6 +15,7 @@ import argparse
 import json
 import logging
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -34,9 +35,13 @@ from navigator.systems.arc_runner import EmptyLessonsStore, ShimPortInUse
 from navigator.systems.factory import ROOT
 from navigator.topics.loader import TopicNotAllowed
 
+class PreflightError(RuntimeError):
+    pass
+
+
 RUNS_DIR = ROOT / "runs" / "loop"  # the loop's runs dir: the same lock as the loop and the experiment
 # every project refusal these commands can raise: a message on stderr and exit 2, never a traceback (review M-9)
-REFUSALS = (EmptyLessonsStore, TopicNotAllowed, ProtocolChanged, ProtocolFileCorrupt, LoopLocked, LessonProvenanceError,
+REFUSALS = (PreflightError, EmptyLessonsStore, TopicNotAllowed, ProtocolChanged, ProtocolFileCorrupt, LoopLocked, LessonProvenanceError,
             MissingInput, PromptMismatch, UnfinishedBaseline, NoLessonsHarvested, LessonsStoreExists,
             BaselineAlreadyDone, LabelingInputError, StaleLabelingInputs, SpendCapMissing, LeakDetected, ShimPortInUse,
             LessonsStoreCorrupt, *OLLAMA_ERRORS)
@@ -65,6 +70,28 @@ class RealDevDeps(RealExperimentDeps):
         r = subprocess.run(["git", "-C", str(ROOT / "vendor/AutoResearchClaw"), "rev-parse", "HEAD"],
                            capture_output=True, text=True)
         return r.stdout.strip() or "unknown"
+
+
+_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "groq": "GROQ_API_KEY"}  # presence is checked, the value never read
+
+
+def _make_embedder():
+    from navigator.scoring.matcher import SpecterEmbedder
+    return SpecterEmbedder()
+
+
+def _preflight(cfg, env=None, make_embedder=None) -> None:
+    """Fail fast (exit 2) on what would only break hours later, in the scoring phase: the judge's API key and the
+    SPECTER model. Injectable (env, make_embedder) so fake-deps tests stay fast."""
+    env = os.environ if env is None else env
+    var = _KEY_ENV.get(cfg.judge.provider)
+    if var and not env.get(var):
+        raise PreflightError(f"the judge provider {cfg.judge.provider} needs {var} in the environment (not set)")
+    try:
+        (make_embedder or _make_embedder)().embed(["preflight"])
+    except Exception as e:  # noqa: BLE001 - any load failure (offline, missing package, bad cache) is a refusal
+        raise PreflightError(f"the SPECTER embedder cannot be loaded ({type(e).__name__}); fetch it into the "
+                             "Hugging Face cache first") from None
 
 
 def _make_deps(cfg, runs_dir: Path, dry_run: bool):
@@ -133,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             p.add_argument("--systems", help="DRY ONLY: comma list of A,S,B to run (default all three; A is required)")
             p.add_argument("--max-topics", type=int, help="DRY ONLY: run only the first N dry topics (default all)")
+            p.add_argument("--seeds", help="DRY ONLY: a count N (seeds 0..N-1; 1 = seed 0) or a comma list of seeds "
+                           "(default: base.yaml seeds)")
             p.add_argument("--new-baseline", action="store_true", help="archive a FINISHED baseline and rerun")
             p.add_argument("--archive-unfinished", action="store_true",
                            help="archive an unfinished baseline (instead of resuming it) and start over")
@@ -159,12 +188,22 @@ def _run(a) -> int:
         p = export_labeling_inputs(a.runs_dir, a.out)
         print(f"wrote {p}; next: python -m navigator.labeling.cli make-pairs --inputs {p} --out-dir labeling")
         return 0
-    systems = None
-    if a.cmd == "run-baseline" and (a.systems is not None or a.max_topics is not None):
+    systems = seeds = None
+    if a.cmd == "run-baseline" and (a.systems, a.max_topics, a.seeds) != (None, None, None):
         if a.live:
-            print("refusing: --systems and --max-topics are for the dry run only (the live protocol is fixed)",
-                  file=sys.stderr)
+            print("refusing: --systems, --max-topics and --seeds are for the dry run only (the live protocol is "
+                  "fixed)", file=sys.stderr)
             return 2
+        if a.seeds is not None:
+            try:
+                raw = [int(x) for x in a.seeds.split(",")]
+                seeds = raw if "," in a.seeds else list(range(raw[0]))
+            except ValueError:
+                seeds = []
+            if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
+                print(f"refusing: --seeds must be a count >= 1 or distinct non-negative ints, got {a.seeds!r}",
+                      file=sys.stderr)
+                return 2
         if a.systems is not None:
             systems = tuple(x.strip() for x in a.systems.split(","))
             if not systems or len(set(systems)) != len(systems) or not set(systems) <= set(SYSTEMS) or "A" not in systems:
@@ -190,13 +229,16 @@ def _run(a) -> int:
         print(estimate(cfg, len(topics) * a.seeds, 0, 0))
     else:
         ns = systems or SYSTEMS
-        n_arc = len({"A", "B"} & set(ns)) * len(topics) * cfg.seeds
-        print(estimate(cfg, n_arc, ("S" in ns) * len(topics) * cfg.seeds, len(ns) * len(topics) * cfg.seeds))
+        ks = len(seeds) if seeds else cfg.seeds
+        n_arc = len({"A", "B"} & set(ns)) * len(topics) * ks
+        print(estimate(cfg, n_arc, ("S" in ns) * len(topics) * ks, len(ns) * len(topics) * ks))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     deps = _make_deps(cfg, a.runs_dir, dry)
+    if a.cmd == "run-baseline":
+        _preflight(cfg)  # before the leak guards spend and before the first unit
     from navigator.systems.arc_runner import SearchAborted
     try:
-        rep = _dispatch(a, deps, topics, dry, cfg, systems)
+        rep = _dispatch(a, deps, topics, dry, cfg, systems, seeds)
     except SearchAborted as e:  # transient rate limit, not a leak: finished units stay, rerun resumes
         print(f"{STOPPED}: {e}", file=sys.stderr)
         return 3
@@ -230,11 +272,11 @@ def summarize(out: Path, dry: bool) -> str:
     return "\n".join(rows)
 
 
-def _dispatch(a, deps, topics, dry, cfg, systems=None):
+def _dispatch(a, deps, topics, dry, cfg, systems=None, seeds=None):
     if a.cmd == "build-lessons":
         return build_dev_seed(deps, dev_topics=topics, seeds=list(range(a.seeds)), runs_dir=a.runs_dir, dry_run=dry,
                               break_lock=a.break_lock)
-    return run_dev_baseline(deps, dev_topics=topics, seeds=list(range(cfg.seeds)), runs_dir=a.runs_dir,
+    return run_dev_baseline(deps, dev_topics=topics, seeds=seeds or list(range(cfg.seeds)), runs_dir=a.runs_dir,
                             dry_run=dry, **({"systems": systems} if systems else {}), new_baseline=a.new_baseline, archive_unfinished=a.archive_unfinished,
                             break_lock=a.break_lock)
 
