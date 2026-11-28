@@ -44,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repair-attempts-log", action="store_true",
                     help="truncate a torn last line of the attempts log (printed first) and exit; runs nothing")
     a = ap.parse_args(argv)
+    a.runs_dir = a.runs_dir.resolve()  # Docker mounts never see a relative path (E-L9)
     if a.repair_attempts_log:
         from navigator import experiment
         try:

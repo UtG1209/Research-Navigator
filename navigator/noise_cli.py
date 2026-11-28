@@ -182,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--break-lock", action="store_true", help="remove a STALE loop.lock (its pid is dead)")
     ap.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
     a = ap.parse_args(argv)
+    a.runs_dir = a.runs_dir.resolve()  # Docker mounts never see a relative path (E-L9)
     if a.live and not a.confirm_live:
         print("refusing to start a live noise run without --confirm-live", file=sys.stderr)
         return 2

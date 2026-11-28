@@ -12,13 +12,14 @@ docs/cost-estimate.md's per-run assumptions) is printed before anything runs. A 
 everything resumable: rerun with a raised cap. Exit 2: refused.
 """
 import argparse
+import json
 import logging
 import math
 import subprocess
 import sys
 from pathlib import Path
 
-from navigator.devbaseline.baseline import (BaselineAlreadyDone, LabelingInputError, UnfinishedBaseline,
+from navigator.devbaseline.baseline import (SYSTEMS, BaselineAlreadyDone, LabelingInputError, UnfinishedBaseline,
                                             export_labeling_inputs, run_dev_baseline)
 from navigator.devbaseline.lessons import (LessonProvenanceError, LessonsStoreExists, NoLessonsHarvested,
                                            build_dev_seed, finalize_manifest)
@@ -130,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "build-lessons":
             p.add_argument("--seeds", type=int, default=1, help="seeds per dev topic (default 1)")
         else:
+            p.add_argument("--systems", help="DRY ONLY: comma list of A,S,B to run (default all three; A is required)")
+            p.add_argument("--max-topics", type=int, help="DRY ONLY: run only the first N dry topics (default all)")
             p.add_argument("--new-baseline", action="store_true", help="archive a FINISHED baseline and rerun")
             p.add_argument("--archive-unfinished", action="store_true",
                            help="archive an unfinished baseline (instead of resuming it) and start over")
@@ -139,6 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
     e.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
+    if hasattr(a, "runs_dir"):
+        a.runs_dir = a.runs_dir.resolve()  # Docker mounts never see a relative path (E-L9)
     try:
         return _run(a)
     except REFUSALS as err:
@@ -154,6 +159,21 @@ def _run(a) -> int:
         p = export_labeling_inputs(a.runs_dir, a.out)
         print(f"wrote {p}; next: python -m navigator.labeling.cli make-pairs --inputs {p} --out-dir labeling")
         return 0
+    systems = None
+    if a.cmd == "run-baseline" and (a.systems is not None or a.max_topics is not None):
+        if a.live:
+            print("refusing: --systems and --max-topics are for the dry run only (the live protocol is fixed)",
+                  file=sys.stderr)
+            return 2
+        if a.systems is not None:
+            systems = tuple(x.strip() for x in a.systems.split(","))
+            if not systems or len(set(systems)) != len(systems) or not set(systems) <= set(SYSTEMS) or "A" not in systems:
+                print(f"refusing: --systems must be distinct members of {SYSTEMS} (never C) and include A, "
+                      f"got {a.systems!r}", file=sys.stderr)
+                return 2
+        if a.max_topics is not None and a.max_topics < 1:
+            print("refusing: --max-topics must be >= 1", file=sys.stderr)
+            return 2
     cfg = _budgets(a)
     if cfg is None:
         return 2
@@ -161,18 +181,22 @@ def _run(a) -> int:
     split = load_split()
     dry = not a.live
     topics = list(split.dry if dry else split.dev)
+    if a.cmd == "run-baseline" and a.max_topics is not None:
+        topics = topics[:a.max_topics]
     if a.cmd == "build-lessons":
         if a.seeds < 1:
             print("refusing: --seeds must be >= 1", file=sys.stderr)
             return 2
         print(estimate(cfg, len(topics) * a.seeds, 0, 0))
     else:
-        print(estimate(cfg, 2 * len(topics) * cfg.seeds, len(topics) * cfg.seeds, 3 * len(topics) * cfg.seeds))
+        ns = systems or SYSTEMS
+        n_arc = len({"A", "B"} & set(ns)) * len(topics) * cfg.seeds
+        print(estimate(cfg, n_arc, ("S" in ns) * len(topics) * cfg.seeds, len(ns) * len(topics) * cfg.seeds))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     deps = _make_deps(cfg, a.runs_dir, dry)
     from navigator.systems.arc_runner import SearchAborted
     try:
-        rep = _dispatch(a, deps, topics, dry, cfg)
+        rep = _dispatch(a, deps, topics, dry, cfg, systems)
     except SearchAborted as e:  # transient rate limit, not a leak: finished units stay, rerun resumes
         print(f"{STOPPED}: {e}", file=sys.stderr)
         return 3
@@ -182,15 +206,36 @@ def _run(a) -> int:
         return _stopped(rep, deps)
     if a.cmd == "run-baseline":
         print(f"dev baseline finished in {rep.out}; spent {deps.spend.total:.4f} USD in total")
+        if rep.done:
+            print(summarize(rep.out, dry))
     return 0
 
 
-def _dispatch(a, deps, topics, dry, cfg):
+def summarize(out: Path, dry: bool) -> str:
+    """Per (system, topic, seed) from the unit files: gap count, degraded flag, judge mean (mean over gaps of the best
+    judge score in the shortlist, ok gaps only) and the run's own spend (the judge's spend is in the total)."""
+    rows = ["system topic seed | gaps degraded judge_mean run_usd"]
+    for g in sorted((out / "gaps").glob("*/*/seed*.json")):
+        gap, sc = json.loads(g.read_text()), out / "scores" / g.relative_to(out / "gaps")
+        best = []
+        if sc.exists():
+            d = json.loads(sc.read_text())
+            best = [max(m.values(), default=0) for m, ok in zip(d["scores"], d["ok"]) if ok]
+        deg = bool(gap.get("degraded_retrieval") or gap.get("nondefault_sources"))
+        mean = f"{sum(best) / len(best):.2f}" if best else "-"
+        rows.append(f"{gap['system']} {gap['topic']} seed{gap['seed']} | {len(gap['gaps'])} {deg} {mean} "
+                    f"{gap.get('cost_usd', 0):.4f}")
+    if dry:
+        rows.append("note: dry scores are for plumbing only, not results")
+    return "\n".join(rows)
+
+
+def _dispatch(a, deps, topics, dry, cfg, systems=None):
     if a.cmd == "build-lessons":
         return build_dev_seed(deps, dev_topics=topics, seeds=list(range(a.seeds)), runs_dir=a.runs_dir, dry_run=dry,
                               break_lock=a.break_lock)
     return run_dev_baseline(deps, dev_topics=topics, seeds=list(range(cfg.seeds)), runs_dir=a.runs_dir,
-                            dry_run=dry, new_baseline=a.new_baseline, archive_unfinished=a.archive_unfinished,
+                            dry_run=dry, **({"systems": systems} if systems else {}), new_baseline=a.new_baseline, archive_unfinished=a.archive_unfinished,
                             break_lock=a.break_lock)
 
 

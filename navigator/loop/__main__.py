@@ -101,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rounds", type=int, default=None, help="1-5 (live only; a dry run is one round)")
     ap.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
     a = ap.parse_args(argv)
+    a.runs_dir = a.runs_dir.resolve()  # Docker mounts never see a relative path (E-L9)
     if a.finish:
         if not a.confirm_live:
             print("refusing to freeze without --confirm-live", file=sys.stderr)

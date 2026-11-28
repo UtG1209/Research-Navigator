@@ -911,3 +911,54 @@ def test_cli_search_aborted_exits_3_without_a_traceback(tmp_path, cli_deps, froz
                      "--runs-dir", str(tmp_path / "runs")]) == 3
     err = capsys.readouterr().err
     assert "not a leak" in err and "16 of 30" in err
+
+
+# ---------------- Task 29: dry restrictions, absolute runs-dir, summary ----------------
+
+def test_cli_dry_systems_and_max_topics_restrict(tmp_path, cli_deps, capsys):
+    runs = tmp_path / "runs"
+    assert cli.main(["run-baseline", "--total-cap", "5", "--systems", "A,S", "--max-topics", "2",
+                     "--runs-dir", str(runs)]) == 0
+    calls = [c for c in cli_deps[0].calls if c[0] == "run"]
+    assert {c[1] for c in calls} == {"A", "S"} and {c[2] for c in calls} == set(DRY[:2]) and calls
+    out = capsys.readouterr().out
+    assert "system topic seed" in out and "plumbing only" in out and f"A {DRY[0]} seed0" in out
+    assert cli.main(["run-baseline", "--total-cap", "5", "--systems", "A,S,B", "--max-topics", "2",
+                     "--runs-dir", str(tmp_path / "runs2")]) == 0
+    assert "B" in {c[1] for c in cli_deps[-1].calls if c[0] == "run"}
+
+
+def test_cli_dry_restriction_changes_protocol_in_same_dir(tmp_path, cli_deps, capsys):
+    runs = ["--runs-dir", str(tmp_path / "runs"), "--total-cap", "5"]
+    (tmp_path / "runs" / "dry" / "dev_baseline").mkdir(parents=True)
+    assert cli.main(["run-baseline", *runs, "--systems", "A,S", "--max-topics", "1", "--archive-unfinished"]) == 0
+    assert cli.main(["run-baseline", *runs, "--systems", "A,B,S", "--max-topics", "1", "--new-baseline"]) == 0
+    # the DONE one was archived by --new-baseline; without it a changed restriction on an UNFINISHED dir is refused
+    out = tmp_path / "runs" / "dry" / "dev_baseline"
+    (out / "DONE.json").unlink()
+    capsys.readouterr()
+    assert cli.main(["run-baseline", *runs, "--systems", "A,S", "--max-topics", "1"]) == 2
+    assert "new runs dir" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("args", [["--systems", "C,A"], ["--systems", "A,A"], ["--systems", "S"], ["--systems", "A,X"],
+                                  ["--max-topics", "0"], ["--systems", "A,S", "--live", "--confirm-live"],
+                                  ["--max-topics", "1", "--live", "--confirm-live"]])
+def test_cli_restriction_refusals(tmp_path, cli_deps, args):
+    assert cli.main(["run-baseline", "--total-cap", "5", "--runs-dir", str(tmp_path / "r"), *args]) == 2
+    assert cli_deps == []
+
+
+def test_runs_dir_resolved_absolute(tmp_path, cli_deps, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["run-baseline", "--total-cap", "5", "--runs-dir", "rel/runs", "--max-topics", "1",
+                     "--systems", "A"]) == 0
+    assert (tmp_path / "rel" / "runs" / "dry" / "dev_baseline" / "DONE.json").exists()
+
+
+@pytest.mark.parametrize("modname", ["navigator.experiment_cli", "navigator.noise_cli", "navigator.loop.__main__"])
+def test_other_clis_resolve_runs_dir(modname):
+    import inspect
+    import importlib
+    src = inspect.getsource(importlib.import_module(modname).main)
+    assert "a.runs_dir = a.runs_dir.resolve()" in src
