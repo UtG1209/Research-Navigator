@@ -38,7 +38,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from navigator.experiment_deps import ExperimentDeps, MissingInput, SystemOutput
-from navigator.isolation import snapshot as _snapshot
 from navigator.llm import BudgetExceeded
 from navigator.loop.state import (FrozenState, FrozenStateMismatch, ProtocolChanged, atomic_write_text, budget_scope,
                                   check_caps, check_protocol, load_frozen_state, loop_lock, restore_spend, save_spend,
@@ -47,7 +46,6 @@ from navigator.loop.state import load_unit as _load, write_once as _write_once  
 from navigator.scoring import freeze
 from navigator.scoring.metrics import MIN_POOL
 from navigator.scoring.null_baselines import null_gaps
-from navigator.systems.arc_runner import EmptyLessonsStore
 from navigator.systems.factory import ROOT, reject_dropped
 from navigator.topics import loader
 from navigator.topics.loader import assert_split_frozen, assert_topics_frozen, load_split, topic_area
@@ -231,8 +229,6 @@ def _preconditions(deps: ExperimentDeps, runs_dir: Path, order: list[str]) -> Fr
     assert_topics_frozen()
     deps.judge_frozen()
     state = load_frozen_state(runs_dir)  # verifies the snapshot hash and recomputes the dev-only selection
-    if "C" in order and not _snapshot.has_frozen_store():
-        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; C would not start from the frozen dev store")
     check_caps(deps.spend.budgets)
     return state
 

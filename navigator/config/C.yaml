@@ -1,5 +1,4 @@
-# Condition C: A plus our loop. Same ARC config as A, but C starts from the frozen dev lessons store while A is
-# lessons-off (ARC wrote zero lessons in stages 1-8, D83); the runner (navigator/systems/arc_runner.py)
+# Condition C: A plus our loop. Same ARC config as A; C is lessons-off like A (D94), and the runner (navigator/systems/arc_runner.py)
 # applies prompt overrides from the directory below for C only. The navigator key is stripped before ARC sees it.
 navigator:
   prompt_overrides_dir: navigator/loop/overrides/

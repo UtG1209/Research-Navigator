@@ -454,12 +454,11 @@ def _lessons_test(tmp_path, system):
     return stub
 
 
-def test_A_lessons_off_C_on(tmp_path):
+def test_A_and_C_both_lessons_off(tmp_path):  # D94: C starts lessons-off exactly like A, even with a store present
     a = _lessons_test(tmp_path / "a", "A")
-    assert all(c["lessons"] == [] for c in a.calls)  # ARC's own end-of-launch lessons are reset each stage
+    assert a.calls and all(c["lessons"] == [] for c in a.calls)  # ARC's own end-of-launch lessons are reset each stage
     b = _lessons_test(tmp_path / "b", "C")
-    for c in b.calls:
-        assert len(c["lessons"]) == 1 and "dev lesson" in c["lessons"][0]
+    assert b.calls and [c["lessons"] for c in b.calls] == [c["lessons"] for c in a.calls]
 
 
 @pytest.mark.parametrize("system", ["A", "C"])
@@ -798,16 +797,13 @@ def test_cleanup_kills_own_containers_on_exception(tmp_path):
     assert d2.removed() == [["own1"]]
 
 
-def test_B_and_C_refuse_empty_dev_seed(tmp_path, monkeypatch):
+def test_C_runs_with_no_frozen_store(tmp_path, monkeypatch):  # D94: no store needed, no allow_empty flag
     empty = tmp_path / "empty_seed"
     empty.mkdir()
     (empty / "README.md").write_text("doc")
     monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", empty)
-    for system in ("C",):
-        stub = StubArc()
-        with pytest.raises(arc_runner.EmptyLessonsStore):
-            run(stub, tmp_path / system, system=system)
-        assert stub.calls == []
+    stub = StubArc()
+    assert len(run(stub, tmp_path / "C", system="C").gaps) == 3 and stub.calls
 
 
 def test_allow_empty_lessons_flag_permits_dry_run(tmp_path, monkeypatch):
@@ -1017,7 +1013,7 @@ def test_run_full_runs_23_stages_with_same_isolation(tmp_path):
         cmd = c["cmd"]
         assert cmd[cmd.index("--to-stage") + 1] == cmd[cmd.index("--from-stage") + 1]
         assert "--output" in cmd and cmd[cmd.index("--output") + 1] == "/work"
-        assert len(c["lessons"]) == 1 and "dev lesson" in c["lessons"][0]  # lessons reset before every launch
+        assert c["lessons"] == []  # lessons-off (D94)
     assert inspect.signature(arc_runner.run_full).parameters["launch"].default is arc_runner.docker_launch
     assert r.stage_status == {s: "done" for s in range(1, 24)}
     snap = tmp_path / "full" / json.loads((tmp_path / "full" / "checkpoint.json").read_text())["snapshot"]
@@ -1161,41 +1157,16 @@ def test_run_full_failed_stage_not_relaunched_on_resume(tmp_path):
 
 # ---------------- Task 21 Group B ----------------
 
-def test_B1_run_phase1_refuses_store_that_mismatches_manifest(tmp_path, seed_dir):
-    from navigator.isolation.snapshot import LessonsStoreCorrupt
+def test_B1_runs_ignore_a_store_that_mismatches_manifest(tmp_path, seed_dir):  # D94: neither A nor C reads the store
     (seed_dir / "lessons.jsonl").write_text('{"text": "edited after the freeze"}\n')
-    for system in ("C",):
-        stub = StubArc()
-        with pytest.raises(LessonsStoreCorrupt):
-            run(stub, tmp_path / system, system=system)
-        assert stub.calls == [] and not (tmp_path / system / "run" / "checkpoint.json").exists()
-    assert len(run(StubArc(), tmp_path / "A", system="A").gaps) == 3  # A never reads the store
+    for system in ("A", "C"):
+        assert len(run(StubArc(), tmp_path / system, system=system).gaps) == 3
 
 
 def _crash_at_2(stage, *a):
     if stage == 2:
         raise RuntimeError
 
-
-@pytest.mark.parametrize("system,refused", [("C", True), ("A", False)])
-def test_B4_resume_refuses_B_C_snapshot_older_than_60_days(system, refused, tmp_path, monkeypatch):
-    from datetime import datetime, timedelta, timezone
-    with pytest.raises(RuntimeError):
-        run(StubArc(on_stage=_crash_at_2), tmp_path, system=system)
-    ck = json.loads((tmp_path / "run" / "checkpoint.json").read_text())
-    assert datetime.fromisoformat(ck["snapshot_created"]) <= datetime.now(timezone.utc)
-    later = datetime.now(timezone.utc) + timedelta(days=61)
-    monkeypatch.setattr(arc_runner, "_utcnow", lambda: later)
-    stub = StubArc()
-    if refused:
-        with pytest.raises(arc_runner.SnapshotTooOld, match="90 days"):
-            run(stub, tmp_path, system=system)
-        assert stub.calls == []
-    else:
-        assert len(run(stub, tmp_path, system=system).gaps) == 3
-    monkeypatch.setattr(arc_runner, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(days=59))
-    if refused:
-        assert len(run(StubArc(), tmp_path, system=system).gaps) == 3  # 59 days: resumes
 
 
 # ---- Task 22: ollama agent gets the pydantic gap-list check on stage 8

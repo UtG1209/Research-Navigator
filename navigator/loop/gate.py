@@ -57,7 +57,7 @@ SECONDARY = ("false_gap_rate", "specificity")
 METRICS = ("mean_match", *SECONDARY)
 RECALL = "real_screen_recall"
 REQUIRED_META = ("agent_model", "seeds_per_evaluation", "topics", "config_hash", "judge_prompt_sha256", "metrics",
-                 "c_yaml_sha256", "state_sha256", "lessons_manifest_sha256")  # the last three: the measured agent
+                 "c_yaml_sha256", "state_sha256")  # the last two: the measured agent
 
 MAIN_GAIN_TOO_SMALL = "main score did not rise beyond noise"
 FALSE_GAP_WORSE = "false-gap rate got worse beyond noise"

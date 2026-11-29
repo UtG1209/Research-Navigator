@@ -29,7 +29,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from navigator.isolation import snapshot as _snapshot
 from navigator.llm import BudgetExceeded
 from navigator.loop.allowlist import (ALLOWED_CONFIG_KEYS, C_CONFIG, DEFAULT_ALLOWLIST, ApplyFailed,
                                       DisallowedChange, EmptyDiff, NotSingleChange, OversizeDiff, _COPIES,
@@ -48,7 +47,7 @@ from navigator.loop.state import (OVERRIDES_REL, LoopAlreadyFrozen, ProtocolChan
                                   budget_scope, check_caps, check_protocol, load_eval, load_states, loop_dir,
                                   loop_lock, read_rounds, restore_spend, save_eval, save_spend, state_hash,
                                   write_frozen_round, write_state)
-from navigator.systems.arc_runner import EmptyLessonsStore, LeakRisk, SearchAborted
+from navigator.systems.arc_runner import LeakRisk, SearchAborted
 from navigator.systems.factory import ROOT
 from navigator.topics.loader import (TopicNotAllowed, allowed_topic_set, assert_split_frozen, assert_topics_frozen,
                                      load_key_papers, load_split)
@@ -101,16 +100,13 @@ def _preconditions(deps: LoopDeps, dry_run: bool, topics: list[str], out: Path, 
     assert_split_frozen()
     assert_topics_frozen()
     if dry_run:
-        log.warning("DRY RUN: key papers may be the unreviewed script proposal and an empty lessons store is "
-                    "allowed; this is not a real loop run")
+        log.warning("DRY RUN: key papers may be the unreviewed script proposal; this is not a real loop run")
     for t in load_split().dev:  # the dev key papers must be usable (reviewed in a live run)
         load_key_papers(t, allow_proposed=dry_run)
-    if not dry_run and not _snapshot.has_frozen_store():
-        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; C would not start from the frozen dev store")
     deps.check_inputs(topics)  # topic allowed and key papers available, before the baseline is paid for (I-1)
     deps.judge_frozen()
     noise = deps.noise(agent_state_meta(out, repo_root))  # NoiseProtocolMismatch unless measured for this protocol
-    # and on this agent state (initial C.yaml, start state, lessons manifest)
+    # and on this agent state (initial C.yaml, start state)
     _check_llm(deps.improver_llm(), deps.cfg)  # the agent model, never the judge's (WrongImproverLLM)
     return noise
 

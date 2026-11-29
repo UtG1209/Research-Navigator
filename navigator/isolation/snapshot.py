@@ -2,7 +2,6 @@
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -74,25 +73,15 @@ def snapshot_path(system: str, topic: str, seed: int, run_dir: Path) -> Path:
 
 
 def snapshot_for(system: Literal["A", "C"], topic: str, seed: int, run_dir: Path) -> Path:
+    """A and C both start lessons-off (empty evolution dir, D94); the frozen dev store is an optional tool."""
     reject_dropped(system)
     snap = snapshot_path(system, topic, seed, run_dir)
     if snap.exists() or snap.is_symlink():
         raise SnapshotExists(str(snap))  # never delete a finished run; the caller decides
-    files = store_files() if system != "A" else []  # LessonsStoreCorrupt before anything is created
     evo = snap / "evolution"
     evo.mkdir(parents=True)
     for sub in ("home", ".researchclaw_cache", "experiment_memory"):
         (snap / sub).mkdir()
-    if system != "A":
-        now = datetime.now(timezone.utc).isoformat()
-        for f in files:  # only the manifest's files, sha256 verified (never a stray *.jsonl)
-            lines = []
-            for ln in f.read_text().splitlines():
-                if ln.strip():
-                    rec = json.loads(ln)
-                    rec["timestamp"] = now  # ARC drops lessons older than ~90 days
-                    lines.append(json.dumps(rec))
-            (evo / f.name).write_text("\n".join(lines) + ("\n" if lines else ""))
     return snap
 
 

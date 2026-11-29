@@ -208,7 +208,7 @@ def test_run_phase1_default_behaviour_unchanged(tmp_path, _isolate):
     assert json.loads((tmp_path / "a" / "run" / "checkpoint.json").read_text())["system"] == "A"
     b = StubArc()
     arc_run(b, tmp_path / "b", system="C")
-    assert all(len(c["lessons"]) == 1 and "dev lesson" in c["lessons"][0] for c in b.calls)
+    assert len(b.calls) == 8 and all(c["lessons"] == [] for c in b.calls)  # C is lessons-off too (D94)
     assert not list(tmp_path.rglob("harvest*"))
 
 
@@ -336,22 +336,21 @@ def test_lesson_fields_match_vendor_lessonentry():
     assert tuple(n.target.id for n in cls.body if isinstance(n, ast.AnnAssign)) == ls.LESSON_FIELDS
 
 
-def test_dev_seed_makes_C_differ_from_A_but_A_stays_lessons_off(tmp_path, _isolate):
+def test_dev_seed_store_no_longer_reaches_C_both_stay_lessons_off(tmp_path, _isolate):
     rep = build(FakeDeps(), tmp_path, out=_isolate)
     assert rep.store == _isolate / "lessons.jsonl"
     a = _snapshot.snapshot_for("A", "area", 0, tmp_path / "ra")
     b = _snapshot.snapshot_for("C", "area", 0, tmp_path / "rb")
     assert list((a / "evolution").iterdir()) == []
-    assert [r["description"] for r in store_rows(b / "evolution")] == [r["description"] for r in store_rows(_isolate)]
-    assert not (b / "evolution" / "MANIFEST.json").exists()  # only the JSONL store reaches ARC
+    assert list((b / "evolution").iterdir()) == []  # D94: the store is an optional tool, C does not read it
     ca = _snapshot.build_arc_config("A", a)
     cc = _snapshot.build_arc_config("C", b)
-    assert cc.pop("navigator") == {"prompt_overrides_dir": "navigator/loop/overrides/"} and ca == cc  # lessons only
+    assert cc.pop("navigator") == {"prompt_overrides_dir": "navigator/loop/overrides/"} and ca == cc
     sa, sb = StubArc(), StubArc()
     arc_run(sa, tmp_path / "A", system="A")
     arc_run(sb, tmp_path / "C", system="C")
     assert all(c["lessons"] == [] for c in sa.calls)
-    assert all(len(c["lessons"]) == rep.n_lessons for c in sb.calls)
+    assert sb.calls and all(c["lessons"] == [] for c in sb.calls)
 
 
 def test_lock_prevents_concurrent_runs(tmp_path):

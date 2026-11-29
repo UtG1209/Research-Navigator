@@ -11,11 +11,11 @@ runs/loop/noise.json, the file the loop's gate loads (load_gate_noise). Estimato
   --estimator repeats: --repeats n >= 3 full gate-protocol evaluations (k seeds each), noise = sd of their dev means
 A dry run uses the dry topics and writes runs/loop/dry/noise.json, whose topics never match the gate's protocol.
 Preconditions fail closed before any spend, in this order: loop lock, noise file protocol (identical: resume and
-spend nothing; different: refused unless --overwrite), spend caps, split and topic locks, frozen judge, non-empty
-lessons store (live), unchanged agent, then the leak guards (they spend) last. A budget stop exits 3 and is
+spend nothing; different: refused unless --overwrite), spend caps, split and topic locks, frozen judge,
+unchanged agent, then the leak guards (they spend) last. A budget stop exits 3 and is
 resumable (finished evaluations are cached). A zero noise on any metric is refused (exit 2) and written only with
 --allow-zero; the gate still refuses such a file, so a written or resumed zero file exits 3. The file records the
-measured agent state (deps.agent_state_meta: initial C.yaml, start state, lessons MANIFEST.json sha256s); the loop
+measured agent state (deps.agent_state_meta: initial C.yaml, start state; C is lessons-off, D94); the loop
 refuses noise from another state. Exit 2: refused.
 """
 import argparse
@@ -27,8 +27,6 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from navigator.isolation import snapshot as _snapshot
-from navigator.isolation.snapshot import has_frozen_store
 from navigator.llm import OLLAMA_ERRORS, BudgetExceeded
 from navigator.loop.deps import EvalResult, agent_state_meta, noise_meta
 from navigator.loop.noise import (DEFAULT_SINGLE_SEEDS, MIN_REPEATS, REPEATS_SD, SINGLE_SEED, NoiseProtocolMismatch,
@@ -36,7 +34,6 @@ from navigator.loop.noise import (DEFAULT_SINGLE_SEEDS, MIN_REPEATS, REPEATS_SD,
 from navigator.loop.state import (StateMismatch, _override_files, budget_scope, check_caps, load_eval,
                                   loop_dir, loop_lock, protocol_hash, restore_spend, save_eval, save_spend,
                                   start_state, state_hash)
-from navigator.systems.arc_runner import EmptyLessonsStore
 from navigator.systems.factory import ROOT
 from navigator.topics.loader import TopicNotAllowed, assert_split_frozen, assert_topics_frozen, load_split
 
@@ -112,9 +109,6 @@ def _run(deps, out, runs_dir, dry_run, est, repeats, overwrite, allow_zero, repo
     assert_split_frozen()
     assert_topics_frozen()
     deps.judge_frozen()
-    if not dry_run and not has_frozen_store():
-        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} holds no frozen store (lessons.jsonl and MANIFEST.json); C "
-                                "would not start from it")
     ov, cp = _unchanged_state(runs_dir, repo_root)
     sha, ph = state_hash(ov, cp), protocol_hash(proto)
     work = out / "evals" / f"noise-{ph}"

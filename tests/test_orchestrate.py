@@ -24,7 +24,6 @@ from navigator.loop.regress import CaseOutcome
 from navigator.loop.state import LoopAlreadyFrozen, read_rounds
 from navigator.loop.trace import StageTrace, load_trace
 from navigator.scoring.freeze import JudgeNotFrozen
-from navigator.systems.arc_runner import EmptyLessonsStore
 from navigator.topics.loader import KeyPapersNotReviewed, SplitChanged, TopicsChanged, load_split, topic_area
 from navigator.types import Gap, StageScores
 
@@ -222,7 +221,6 @@ PRECONDITIONS = {
                                                      _raise(TopicsChanged("x"))), TopicsChanged),
     "key papers not reviewed": (lambda d, mp, tmp: mp.setattr(orchestrate, "load_key_papers",
                                                               _raise(KeyPapersNotReviewed("x"))), KeyPapersNotReviewed),
-    "lessons empty": (lambda d, mp, tmp: [p.unlink() for p in (tmp / "dev_seed").glob("*.json*")], EmptyLessonsStore),
     "noise protocol mismatch": (lambda d, mp, tmp: setattr(d, "noise_error", NoiseProtocolMismatch("x")),
                                 NoiseProtocolMismatch),
     "spend cap missing": (lambda d, mp, tmp: setattr(d, "spend", SpendTracker(Budgets(
@@ -244,6 +242,13 @@ def test_preconditions_fail_closed_each(name, tmp_path, repo, monkeypatch):
         go(d, repo, tmp_path, rounds=rounds)
     assert d.eval_calls == [] and d.transport.calls == []  # nothing spent
     assert not (tmp_path / "runs" / "rounds.jsonl").exists()
+
+
+def test_loop_runs_live_with_no_frozen_store(tmp_path, repo):  # D94: C is lessons-off like A
+    for p in (tmp_path / "dev_seed").glob("*.json*"):
+        p.unlink()
+    d = FakeDeps(tmp_path)
+    assert go(d, repo, tmp_path, ScriptedApprover(["veto"])).rounds_run == 1 and d.eval_calls
 
 
 def test_guards_run_last_among_preconditions(tmp_path, repo):

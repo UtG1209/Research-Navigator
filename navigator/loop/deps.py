@@ -104,14 +104,11 @@ class LoopDeps(Protocol):
 
 def agent_state_meta(loop_dir: Path, repo_root: Path) -> dict:
     """The agent state the noise was measured on (Task 21 A1): the INITIAL C.yaml and the state sha256 at loop start
-    (round-0 snapshot if written, else the real tree; state.start_state), and the lessons MANIFEST.json sha256
-    (None when there is no manifest). A kept change does not alter these: round-0 stays the start state."""
-    from navigator.isolation import snapshot
+    (round-0 snapshot if written, else the real tree; state.start_state). C runs lessons-off like A (D94), so no
+    lessons manifest is bound. A kept change does not alter these: round-0 stays the start state."""
     from navigator.loop.state import start_state, state_hash
     ov, cp = start_state(loop_dir, repo_root)
-    man = snapshot.DEV_SEED / "MANIFEST.json"
-    return {"c_yaml_sha256": hashlib.sha256(Path(cp).read_bytes()).hexdigest(), "state_sha256": state_hash(ov, cp),
-            "lessons_manifest_sha256": hashlib.sha256(man.read_bytes()).hexdigest() if man.exists() else None}
+    return {"c_yaml_sha256": hashlib.sha256(Path(cp).read_bytes()).hexdigest(), "state_sha256": state_hash(ov, cp)}
 
 
 def noise_meta(cfg: Config, dev_topics: list[str], base_config: Path, judge_prompt: Path,

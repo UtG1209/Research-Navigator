@@ -18,7 +18,6 @@ from navigator.loop.gate import load_gate_noise
 from navigator.loop.noise import DEFAULT_SINGLE_SEEDS, InvalidNoise, NoiseProtocolMismatch
 from navigator.loop.state import LoopLocked, SpendCapMissing, StateMismatch, loop_lock
 from navigator.scoring.freeze import JudgeNotFrozen
-from navigator.systems.arc_runner import EmptyLessonsStore
 from navigator.topics.loader import SplitChanged, TopicNotAllowed, TopicsChanged, load_split
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -181,8 +180,6 @@ PRECONDITIONS = {
     "topics changed": (lambda d, mp, tmp, repo: mp.setattr("navigator.noise_cli.assert_topics_frozen",
                                                            _raise(TopicsChanged("x"))), TopicsChanged),
     "judge not frozen": (lambda d, mp, tmp, repo: setattr(d, "judge_error", JudgeNotFrozen("x")), JudgeNotFrozen),
-    "lessons empty": (lambda d, mp, tmp, repo: [p.unlink() for p in (tmp / "dev_seed").glob("*.json*")],
-                      EmptyLessonsStore),
     "not the unchanged agent": (lambda d, mp, tmp, repo: (repo / "navigator/loop/overrides/x.md").write_text("y"),
                                 StateMismatch),
     "guards fail": (lambda d, mp, tmp, repo: setattr(d, "guard_error", RuntimeError("leak")), RuntimeError),
@@ -342,14 +339,14 @@ def test_A1_noise_meta_includes_agent_state_hashes(tmp_path, repo):
     proto = json.loads(res.path.read_text())["protocol"]
     assert proto["c_yaml_sha256"] == _sha(repo / "navigator/config/C.yaml")
     assert proto["state_sha256"] == state_hash(repo / "navigator/loop/overrides", repo / "navigator/config/C.yaml")
-    assert proto["lessons_manifest_sha256"] == _sha(tmp_path / "dev_seed" / "MANIFEST.json")
+    assert "lessons_manifest_sha256" not in proto  # D94: C is lessons-off, no manifest is bound
     from navigator.loop.gate import REQUIRED_META
-    assert {"c_yaml_sha256", "state_sha256", "lessons_manifest_sha256"} <= set(REQUIRED_META)
+    assert {"c_yaml_sha256", "state_sha256"} <= set(REQUIRED_META) and "lessons_manifest_sha256" not in REQUIRED_META
     with pytest.raises(ValueError):  # a meta without the agent state cannot be checked by the gate
         load_gate_noise(res.path, noise_meta(CFG, SPLIT.dev, BASE_YAML, _judge_prompt()))
 
 
-@pytest.mark.parametrize("change", ["c_yaml", "lessons_manifest"])
+@pytest.mark.parametrize("change", ["c_yaml"])
 def test_A1_gate_refuses_noise_measured_on_other_agent_state(change, tmp_path, repo):
     res = go(FakeDeps(), tmp_path, repo)
     real = RealDeps(CFG, tmp_path / "runs", dry_run=False, topics=SPLIT.dev, agent=None, judge_llm=None,
@@ -386,20 +383,10 @@ def test_A2_rerun_on_allow_zero_file_exits_3_not_success(tmp_path, repo, monkeyp
     assert rc == 3 and "gate REFUSES this file" in err
 
 
-def test_A5_driver_requires_lessons_manifest(tmp_path, repo):
-    (tmp_path / "dev_seed" / "MANIFEST.json").unlink()
-    d = FakeDeps()
-    from navigator.isolation.snapshot import LessonsStoreCorrupt
-    with pytest.raises(LessonsStoreCorrupt):  # lessons without a manifest cannot be verified (Task 21 B1)
-        go(d, tmp_path, repo)
-    assert d.eval_calls == [] and "guards" not in d.events
-
-
-def test_A5_driver_and_devbaseline_share_store_helper():
-    from navigator import noise_cli
-    from navigator.loop import orchestrate as baseline
-    for mod in (noise_cli, baseline):
-        assert "has_frozen_store" in inspect.getsource(mod)
+def test_A5_driver_runs_live_with_no_frozen_store(tmp_path, repo):  # D94: C is lessons-off like A
+    for f in (tmp_path / "dev_seed").glob("*.json*"):
+        f.unlink()
+    assert go(FakeDeps(), tmp_path, repo).path.exists()
 
 
 def test_A7_driver_resume_requires_same_seeds(tmp_path, repo):

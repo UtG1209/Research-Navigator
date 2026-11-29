@@ -24,7 +24,6 @@ from navigator.loop.state import (FrozenStateMismatch, LoopLocked, ProtocolChang
                                   write_state, load_states)
 from navigator.scoring import freeze
 from navigator.scoring.freeze import FrozenMismatch
-from navigator.systems.arc_runner import EmptyLessonsStore
 from navigator.topics import loader
 from navigator.topics.loader import SplitChanged, TopicsChanged, load_split, topic_area
 from navigator.types import Gap, Paper, Scores
@@ -331,9 +330,6 @@ PRECONDITIONS = {
     "frozen_round_missing": (lambda env, d, mp, tmp: (env / "frozen_round.json").unlink(), ex.MissingInput),
     "frozen_state_hash_mismatch": (lambda env, d, mp, tmp: (env / "states/round-0/C.yaml").write_text("x: 1\n"),
                                    FrozenStateMismatch),
-    "lessons_empty": (lambda env, d, mp, tmp: [(_snapshot.DEV_SEED / n).unlink() for n in ("lessons.jsonl",
-                                                                                         "MANIFEST.json")],
-                      EmptyLessonsStore),
     "cap_missing": (lambda env, d, mp, tmp: setattr(d, "spend", SpendTracker(Budgets(per_run_usd=1, per_round_usd=2,
                                                                                      total_usd=float("inf")))),
                     SpendCapMissing),
@@ -356,6 +352,12 @@ def _raise(e):
 def _write(p: Path, text: str) -> Path:
     p.write_text(text)
     return p
+
+
+def test_preconditions_pass_for_c_with_no_frozen_store(env):  # D94
+    for n in ("lessons.jsonl", "MANIFEST.json"):
+        (_snapshot.DEV_SEED / n).unlink(missing_ok=True)
+    assert ex._preconditions(FakeDeps(), env, ["A", "C", "S"]) is not None
 
 
 @pytest.mark.parametrize("case", sorted(PRECONDITIONS))
@@ -648,7 +650,7 @@ def test_a_is_lessons_off_and_stock(real, tmp_path):
     assert ex_a == {} and evo_a == {} and "overrides_dir" not in kwa
 
 
-def test_c_differs_from_a_only_by_frozen_state_files_and_lessons(real, tmp_path):
+def test_c_differs_from_a_only_by_frozen_state_files(real, tmp_path):
     deps, _, state = real
     kwb, b, evo_b, _ = _effective(deps, "A", state, tmp_path)
     kwc, c, evo_c, extra = _effective(deps, "C", state, tmp_path)
@@ -661,7 +663,7 @@ def test_c_differs_from_a_only_by_frozen_state_files_and_lessons(real, tmp_path)
     assert b["prompts.extra_prompts"] == {} and "prompts.extra_prompts" not in c
     assert c["prompts.extra_prompts.synthesis"] == "/work/prompts/extra/synthesis.md"
     assert c["research.quality_threshold"] == 4.5 and b["research.quality_threshold"] == 4.0
-    assert extra == {"synthesis.md": "Prefer specific gaps.\n"} and evo_b == {} and evo_c == {"lessons.jsonl": 1}  # C starts from the frozen dev store (kept path)
+    assert extra == {"synthesis.md": "Prefer specific gaps.\n"} and evo_b == {} and evo_c == {}  # D94: both lessons-off
 
 
 class FakePast:

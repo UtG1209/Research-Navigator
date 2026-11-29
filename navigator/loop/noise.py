@@ -12,8 +12,8 @@ with 3 about 50%. Files written before this fix lack noise_definition and are re
 With an ESTIMATED sd (the real case) the per-attempt false-keep rate is about 15% at n=3 and 12% at n=5 (reviewer
 simulation, Task 21 A3). Attempts that share a `before` evaluation are correlated: the chance of at least one false
 keep in 5 null attempts is about 24%, versus 34% if they were independent.
-The protocol also binds the measured agent (Task 21 A1): c_yaml_sha256, state_sha256 (start state) and
-lessons_manifest_sha256 (deps.agent_state_meta); the gate refuses noise measured on another agent state.
+The protocol also binds the measured agent (Task 21 A1): c_yaml_sha256 and state_sha256 (start state;
+deps.agent_state_meta); the gate refuses noise measured on another agent state.
 
 Two estimators write the same file format (`estimator` recorded in the file and its protocol):
 - measure ("repeats_sd"): run_eval(seed) is one FULL gate-protocol evaluation; noise = eval_sd(repeat dev means).

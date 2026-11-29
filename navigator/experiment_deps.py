@@ -3,9 +3,8 @@ unit-tested with fakes, and RealExperimentDeps, the real wiring (ARC runner, S, 
 
 Fairness (ruling 4): every system runs with the SAME agent (one LLM spec, one SpendTracker, one per-run cap), the
 same T and the same PastSearch-through-the-proxy search; S reads A's retrieved papers of the SAME topic and seed.
-System B was dropped (D92). C is A plus the loop: it starts from the frozen dev lessons store (its snapshot
-copies navigator/lessons/dev_seed) while A is lessons-off (ARC wrote zero lessons in stages 1-8, D83), and adds the
-frozen state's override files and C.yaml (phase1_kwargs). The agent receives topic_area(topic_id), never the
+System B was dropped (D92). C is A plus the loop: like A it runs lessons-off (ARC wrote zero lessons in stages 1-8, D83;
+D94), and it adds the frozen state's override files and C.yaml (phase1_kwargs). The agent receives topic_area(topic_id), never the
 id: the id only names host-side run dirs.
 """
 import hashlib

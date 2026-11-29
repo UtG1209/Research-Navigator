@@ -33,7 +33,6 @@ from typing import Callable
 import yaml
 
 from navigator.config.loader import Config, load_config
-from navigator.isolation import snapshot as _snapshot
 from navigator.isolation.container import LABEL, ExitInfo, _docker, kill_arc, run_in_container
 from navigator.isolation.snapshot import build_arc_config, snapshot_for
 from navigator.llm import BudgetExceeded
@@ -114,33 +113,9 @@ class GapParseError(ValueError):
     pass
 
 
-class SnapshotTooOld(RuntimeError):
-    """A C run would resume from a snapshot older than MAX_SNAPSHOT_AGE_DAYS: ARC drops lessons older than about
-    90 days (their timestamps are re-stamped only when the snapshot is created), so C would silently lose them."""
-
-
-MAX_SNAPSHOT_AGE_DAYS = 60  # well inside ARC's ~90-day lesson expiry (Task 21 B4)
-
-
 def _utcnow():
     from datetime import datetime, timezone
     return datetime.now(timezone.utc)
-
-
-def _check_snapshot_age(system: str, run_dir: Path, ck: dict) -> None:
-    if system != "C":
-        return
-    from datetime import datetime, timezone
-    created = ck.get("snapshot_created")
-    t = datetime.fromisoformat(created) if created else datetime.fromtimestamp(
-        (run_dir / "evolution_seed").stat().st_mtime, timezone.utc)  # checkpoints from before Task 21
-    age = (_utcnow() - t).days
-    if age > MAX_SNAPSHOT_AGE_DAYS:
-        raise SnapshotTooOld(f"{run_dir}: its snapshot was created {age} days ago (> {MAX_SNAPSHOT_AGE_DAYS}); ARC "
-                             "drops lessons older than about 90 days, so resuming would run without the dev lessons. "
-                             "Do not resume it: record this in decisions.md. Outside the test experiment, start the unit in a new "
-                             "run dir; inside it that is a forbidden re-roll: record a protocol deviation (runbook "
-                             "section 11).")
 
 
 def docker_launch(cmd, workdir, *, tag, proxy_log_dir, shim_port, timeout_s, run_label,
@@ -331,7 +306,7 @@ def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, override
 
 def _reset_lessons(snap: Path, run_dir: Path) -> None:
     # ARC appends lessons at the end of every launch; one launch per stage would otherwise feed a run's own
-    # lessons into its later stages (A must stay lessons-off, C must see only the frozen dev store).
+    # lessons into its later stages (A and C both stay lessons-off, D94; only HARVEST_VARIANT keeps them).
     shutil.rmtree(snap / "evolution")
     shutil.copytree(run_dir / "evolution_seed", snap / "evolution")
 
@@ -359,15 +334,6 @@ def _check_config_path(config_path: Path | None, states_dir: Path | None = None)
     ok = p == Path(os.path.realpath(ROOT / C_CONFIG)) or in_states or any(p == c / C_CONFIG for c in _COPIES)
     if not ok:
         raise ValueError(f"config_path {config_path} is not the real C.yaml, a loop state or an improver copy")
-
-
-def _check_lessons(system: str, allow_empty: bool) -> None:
-    """C: the store must match its MANIFEST.json (LessonsStoreCorrupt, always) and be non-empty (unless allowed)."""
-    if system in ("A", HARVEST_VARIANT):
-        return
-    if not _snapshot.store_files() and not allow_empty:
-        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons file; {system} would equal A "
-                                "(pass allow_empty_lessons=True only for a dry run)")
 
 
 def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config | None = None,
@@ -477,9 +443,6 @@ def _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll
     if done.exists():
         _open_checkpoint(system, topic, seed, run_dir, phase=phase)  # identity check before returning a result
         return model.model_validate_json(done.read_text())
-    _check_lessons(system, allow_empty_lessons)
-    if (run_dir / "checkpoint.json").exists():  # a resume: refuse a C snapshot whose lessons may have expired
-        _check_snapshot_age(system, run_dir, json.loads((run_dir / "checkpoint.json").read_text()))
     with _shim_session(cfg, agent, docker) as (shim, run_label):
         ck = _open_checkpoint(system, topic, seed, run_dir, overrides_dir, config_path, phase, cfg)
         snap, log = run_dir / ck["snapshot"], run_dir / "proxy" / "proxy.jsonl"
