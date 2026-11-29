@@ -32,7 +32,7 @@ def load_synergy(dir: Path) -> dict[str, list[Record]]:
                 if not rid or rid in seen:
                     raise ValueError(f"{p.name} line {i}: empty or duplicate record_id {rid!r}")
                 seen.add(rid)
-                rows.append(Record(p.stem, row["record_id"], row["title"], row["abstract"], lab == "1"))
+                rows.append(Record(p.stem, rid, row["title"], row["abstract"], lab == "1"))
         out[p.stem] = rows
     return out
 
