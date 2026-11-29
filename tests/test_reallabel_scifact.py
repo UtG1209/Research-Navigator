@@ -51,3 +51,30 @@ def test_empty_and_no_gold_support():
 def test_bad_verifier_output_raises():
     with pytest.raises(ValueError):
         claim_support_accuracy([Claim(1, "c", "a", "SUPPORT")], lambda c, a: "YES")
+
+
+GOOD = {"id": 1, "claim": "c", "abstract": "a", "label": "SUPPORT"}
+
+
+@pytest.mark.parametrize("patch", [
+    {"abstract": ["s1", "s2"]}, {"claim": 5}, {"id": "1"}, {"id": 1.0}, {"id": True},
+])
+def test_type_checks_with_line_context(tmp_path, patch):
+    p = tmp_path / "x.jsonl"
+    p.write_text(json.dumps(GOOD) + "\n" + json.dumps({**GOOD, **patch}) + "\n")
+    with pytest.raises(ValueError, match=r"x\.jsonl line 2"):
+        load_scifact(p)
+
+
+@pytest.mark.parametrize("line", ["{not json", "[1, 2]", "42"])
+def test_bad_json_and_non_object(tmp_path, line):
+    p = tmp_path / "x.jsonl"
+    p.write_text(json.dumps(GOOD) + "\n" + line + "\n")
+    with pytest.raises(ValueError, match=r"x\.jsonl line 2"):
+        load_scifact(p)
+
+
+def test_blank_lines_skipped(tmp_path):
+    p = tmp_path / "x.jsonl"
+    p.write_text("\n" + json.dumps(GOOD) + "\n  \n" + json.dumps({**GOOD, "id": 2}) + "\n\n")
+    assert [c.claim_id for c in load_scifact(p)] == [1, 2]
