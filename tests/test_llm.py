@@ -168,3 +168,32 @@ def test_llm_params_in_cache_key():
 def test_llm_finish_reason_from_transport():
     llm = LLM(SPEC, tracker=tr(), transport=lambda *a: ("x", 1, 1, "length"), sleep=lambda s: None)
     assert llm.complete("s", "u", tag="x").finish_reason == "length"
+
+
+def test_anthropic_transport_drops_temperature(monkeypatch):
+    import types
+
+    import anthropic
+
+    from navigator.llm import default_transport
+
+    seen = []
+
+    class FakeClient:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                seen.append(kw)
+                return types.SimpleNamespace(
+                    content=[types.SimpleNamespace(type="text", text="ok")],
+                    usage=types.SimpleNamespace(input_tokens=1, output_tokens=2), stop_reason="end_turn")
+
+    monkeypatch.setattr(anthropic, "Anthropic", FakeClient)
+    spec = ModelSpec(provider="anthropic", model="m", training_cutoff="2024-06-01",
+                     input_usd_per_mtok=1.0, output_usd_per_mtok=2.0)
+    out = default_transport(spec, "sys", "usr", None, {"temperature": 0, "max_tokens": 50, "stop": "END"})
+    assert out[0] == "ok"
+    assert len(seen) == 1
+    assert "temperature" not in seen[0]
+    assert seen[0]["max_tokens"] == 50 and seen[0]["system"] == "sys" and seen[0]["stop_sequences"] == ["END"]
+    assert seen[0]["messages"] == [{"role": "user", "content": "usr"}]

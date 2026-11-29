@@ -177,7 +177,8 @@ def default_transport(spec: ModelSpec, system: str, user: str, seed: int | None,
     import anthropic
 
     # response_format has no Anthropic equivalent and is dropped; callers rely on the prompt for JSON.
-    extra = {k: params[k] for k in ("temperature",) if k in params}
+    # SDK 2.x messages.create has no temperature, so judge determinism comes from the LLM cache, not sampling settings.
+    extra = {}
     if "stop" in params:
         extra["stop_sequences"] = [params["stop"]] if isinstance(params["stop"], str) else list(params["stop"])
     try:
