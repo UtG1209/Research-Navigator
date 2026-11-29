@@ -170,6 +170,8 @@ def load_noise(path: Path, expected_meta: dict) -> NoiseResult:
         raise NoiseProtocolMismatch(f"{path} was not computed as {NOISE_DEFINITION} (sd of one evaluation): "
                                     "measure the noise floor again")
     for k, v in _json_norm(expected_meta).items():
+        if k == "real_label_guard":
+            continue  # compared below with absent == off
         if k not in proto or proto[k] != v:
             raise NoiseProtocolMismatch(f"noise file protocol differs on {k!r}")
     if bool(proto.get("real_label_guard", False)) != bool(expected_meta.get("real_label_guard", False)):
