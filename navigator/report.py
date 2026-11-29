@@ -565,10 +565,10 @@ def _integrity_section(d: Data) -> list[str]:
 
 
 def _h3(d: Data) -> list[str]:
-    out = ["## H3 (exploratory, not confirmatory, no multiplicity correction): A vs S", "",
+    out = ["## H3 (exploratory, not confirmatory, no multiplicity correction): A vs S, C vs S", "",
            "No significance is claimed for exploratory comparisons; the p values are descriptive only.",
-           "", "B omitted: ARC writes no lessons in stages 1-8 (D83), so B equals A"]
-    for a, b in (("A", "S"),):
+           "", "B omitted: ARC wrote zero lessons in stages 1-8 on 5 dry topics (D83, measured), so B equals A"]
+    for a, b in (("A", "S"), ("C", "S")):
         c, _, why = _cmp(d, a, b)
         out += ["", f"### {a} minus {b} (mean_match)", "", *_block(d, a, b, c, why)]
     return out
@@ -640,7 +640,7 @@ def _ledger(d: Data) -> list[str]:
 
 
 REAL_CAVEAT = ("SYNERGY is mostly medical and not time-split: it measures screening quality, not leakage-free "
-               "discovery. Real-label results are report-only for SciFact and a guard (not the objective) for SYNERGY.")
+               "discovery. Real-label results are report-only for SciFact; SYNERGY recall is report-only unless the optional guard is on (off by default), and never the objective.")
 
 
 def _real_label(d: Data) -> list[str]:

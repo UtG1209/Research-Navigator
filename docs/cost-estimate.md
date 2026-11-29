@@ -26,10 +26,10 @@ Looked up 2026-11-21 from official docs. Token counts per run are my assumptions
 
 ## Assumptions (per run, stages 1-8 only)
 
-- ARC run (A, B, C): about 250K input and 40K output tokens, then x2 on output for reasoning = 80K. Basis: 8 stages with 15-25 chat calls, the stage 5 screening and stage 6 extraction reading around 40-100 abstracts per query set.
+- ARC run (A, C; B was dropped, D92): about 250K input and 40K output tokens, then x2 on output for reasoning = 80K. Basis: 8 stages with 15-25 chat calls, the stage 5 screening and stage 6 extraction reading around 40-100 abstracts per query set.
 - S run: 30K in, 3K out (6K with reasoning).
 - Judge per run: 10 gaps x one array call over 20 candidates (D7), about 8K in and 1K out each = 80K in, 10K out, plus thinking overhead, so 80K in / 20K out.
-- Run counts: 25 topics x 3 seeds = 75 per system per configuration. S, A, B run once (75 each). C runs once per round, up to 5 rounds (375), plus noise repeats on dev (3 x 10 topics x 3 seeds = 90, counted as C-type). Realistic total about 75 + 75 + 75 + 375 + 90 = 690 runs, of which 615 are ARC runs. Hard upper bound if every system re-ran every round: 4 x 25 x 3 x 5 = 1,500 runs (1,125 ARC).
+- Run counts: 25 topics x 3 seeds = 75 per system per configuration. S and A run once (75 each; B dropped, D92). C runs once per round, up to 5 rounds (375), plus noise repeats on dev (3 x 10 topics x 3 seeds = 90, counted as C-type). Realistic total about 75 + 75 + 375 + 90 = 615 runs, of which 540 are ARC runs. Hard upper bound if every system re-ran every round: 4 x 25 x 3 x 5 = 1,500 runs (1,125 ARC).
 - No allowance for retries, or for the integrity phase (stages 9-23), which is much larger and is not estimated here.
 
 ## Totals

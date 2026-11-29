@@ -449,9 +449,10 @@ def test_h3_labelled_exploratory(tree):
     head = next(x for x in r.splitlines() if x.startswith("## H3"))
     assert "(exploratory, not confirmatory, no multiplicity correction)" in head
     h3 = _section(r, head)
-    assert "C minus B" not in h3 and "A minus S" in h3 and "B omitted: ARC writes no lessons in stages 1-8 (D83), so B equals A" in h3 and "95% CI" in h3 and "effect size dz" in h3
+    assert "C minus B" not in h3 and "A minus S" in h3 and "B omitted: ARC wrote zero lessons in stages 1-8 on 5 dry topics (D83, measured), so B equals A" in h3 and "95% CI" in h3 and "effect size dz" in h3
     assert "holds" not in h3 and "significant" not in h3.replace("no significance is claimed", "")
     assert "No significance is claimed" in h3
+    assert head.endswith("A vs S, C vs S") and "### A minus S (mean_match)" in h3 and "### C minus S (mean_match)" in h3
 
 
 def test_robust_h1_side_by_side_with_failure_share(tree):
@@ -863,7 +864,7 @@ def test_nondefault_sources_unit_is_a_red_flag(tree):
 def test_legacy_experiment_with_b_still_loads_and_b_is_omitted(tree, monkeypatch):
     monkeypatch.setattr(__import__(__name__, fromlist=["x"]), "SYSTEMS", ["A", "S", "B", "C"])
     r = tree().report()
-    assert "B omitted: ARC writes no lessons in stages 1-8 (D83), so B equals A" in r
+    assert "B omitted: ARC wrote zero lessons in stages 1-8 on 5 dry topics (D83, measured), so B equals A" in r
     assert not any(x.startswith("| B |") for x in r.splitlines()) and "C minus B" not in r
 
 
@@ -893,6 +894,7 @@ def test_real_label_section_absent_present_malformed(tmp_path):
     txt = "\n".join(_real_label(D))
     assert "| A | Nagtegaal | 0.900 | n/a | 0.500 | 10 |" in txt and "| A | 0.700 | n/a | 20 |" in txt
     assert "SYNERGY is mostly medical and not time-split" in txt
+    assert "optional guard is on (off by default)" in txt
     for bad in ("{not json", "[1]", json.dumps({"A": {"synergy": 3}})):
         (tmp_path / "reallabel.json").write_text(bad)
         assert "unreadable" in "\n".join(_real_label(D))

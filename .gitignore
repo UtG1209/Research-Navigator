@@ -7,6 +7,8 @@ runs/loop/*
 !runs/loop/frozen_round.json
 !runs/loop/rounds.jsonl
 !runs/loop/vetoes.jsonl
+!runs/loop/ledger.jsonl
+!runs/loop/reallabel.json
 !runs/loop/protocol.json
 !runs/loop/noise.json
 !runs/loop/states/

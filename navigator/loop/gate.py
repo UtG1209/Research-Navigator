@@ -9,7 +9,8 @@ Optional fifth check (spec section 10c item 4), only with decide(real_label_guar
 screening recall, higher is better) must not fall by k * its own sd_eval or more; None or non-finite on either side
 fails closed. It is checked with the metric checks (before the human is asked), and the noise protocol must then list
 real_screen_recall and carry real_label_guard=true (load_gate_noise refuses a file measured with the other setting;
-a file or meta without the key counts as guard off). With the guard off the Decision is exactly the four-check one.
+a file or meta without the key counts as guard off). A zero noise sd for real_screen_recall (check_valid) fails
+closed by design: every round would be refused. With the guard off the Decision is exactly the four-check one.
 sd_eval is the sd of ONE full gate-protocol evaluation's dev mean (noise.py, noise_definition sd_eval_v2); the
 noise file keeps the field name se_by_metric for it. A metric that is None, NaN or infinite (not computed) on either
 side fails its check closed. A noise value that is missing, <= 0, NaN or infinite raises InvalidNoise. decide() does

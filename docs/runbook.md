@@ -98,7 +98,9 @@ Only if the team switches the agent to a local model (decisions.md D82, D85, D86
 
 Put `SEMANTIC_SCHOLAR_API_KEY` in `.env`. Without it, the Semantic Scholar source runs unauthenticated, at the lower free rate.
 
-## 4. The dev-seed lessons store (C) and the dev baseline (Task 19)
+## 4. The dev baseline (Task 19) and the optional dev-seed lessons store
+
+Since D94 C runs lessons-off like A: the lessons store is NOT required by the noise run, the loop or the experiment, and `build-lessons` is an optional tool (ARC wrote zero lessons in stages 1-8 on 5 dry topics, D83). Skip the lessons steps below unless you want the store for its own sake.
 
 Run these before labeling, in this order. None of them is run by the loop or the experiment. All three use the dev topics only and hold `runs/loop/loop.lock`, so they cannot run beside the loop or the experiment. `build-lessons` and `run-baseline` run in dry mode by default (dry topics, everything under `runs/loop/dry/`). A dry run still calls the LLMs, so it needs `--total-cap` too. Each command prints a cost and token estimate before it starts, and runs the leak guards (they make LLM and search calls) after its free checks and before the first run; a failed guard stops it before any run. A budget stop exits 3 and can be resumed: rerun with a raised cap.
 
@@ -217,7 +219,7 @@ uv run python -m navigator.noise_cli --live --confirm-live --total-cap 40 --per-
 - A rerun with the same protocol resumes and spends nothing; a file from another protocol is refused unless `--overwrite`. It refuses to run while the loop holds `runs/loop/loop.lock`.
 - A zero noise on any metric (that metric was identical in every repeat) is refused with exit 2 and is written only with `--allow-zero`; the gate refuses it anyway. Measure with more seeds or repeats instead.
 - The dry run writes `runs/loop/dry/noise.json` only; the gate never loads it.
-- The file records the agent state it measured: the sha256 of `navigator/config/C.yaml`, of the start state (round-0 snapshot if the loop already wrote it, else the real tree) and of `navigator/lessons/dev_seed/MANIFEST.json`. The loop refuses (NoiseProtocolMismatch) noise measured on another agent state: build the lessons store (step 4) BEFORE measuring the noise, and do not edit C.yaml between this step and the loop.
+- The file records the agent state it measured: the sha256 of `navigator/config/C.yaml`, of the start state (round-0 snapshot if the loop already wrote it, else the real tree) (no lessons manifest since D94). The loop refuses (NoiseProtocolMismatch) noise measured on another agent state: do not edit C.yaml between this step and the loop. Run dirs created before rev 3 (loop, noise, experiment) refuse to resume with ProtocolChanged or NoiseProtocolMismatch (the protocol hashes changed): start new run dirs after rev 3.
 - A rerun on a file written with `--allow-zero` exits 3: the gate refuses that file. Measure again with `--overwrite`.
 - Commit the noise file now, before the loop starts:
 

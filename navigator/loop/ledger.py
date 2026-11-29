@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, field_validator
 
-from navigator.loop.state import clean_direction  # noqa: F401  (re-export; neutral module so improver never imports this one)
+from navigator.loop.state import clean_direction  # noqa: F401  (re-export; the improver itself already imports loop.state and loop.noise, not this module)
 
 log = logging.getLogger(__name__)
 

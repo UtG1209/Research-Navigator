@@ -31,7 +31,7 @@ def resolve_resume(arg: str) -> Path | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cap", type=float, help="hard USD cap for this run (required)")
-    ap.add_argument("--system", default="A", choices=["A", "B", "C"])
+    ap.add_argument("--system", default="A", choices=["A", "C"])
     ap.add_argument("--topic", default="efficient fine-tuning of small language models")
     ap.add_argument("--resume", metavar="RUN_DIR", help="resume an existing run dir under runs/dry (cached searches are kept)")
     ap.add_argument("--sources", default=None, metavar="LIST",
