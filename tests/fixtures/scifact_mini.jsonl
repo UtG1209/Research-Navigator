@@ -1,0 +1,4 @@
+{"id": 1, "claim": "Drug X lowers blood pressure.", "abstract": "Drug X reduced systolic pressure by 10 mmHg.", "label": "SUPPORT"}
+{"id": 2, "claim": "Drug X raises blood pressure.", "abstract": "Drug X reduced systolic pressure by 10 mmHg.", "label": "CONTRADICT"}
+{"id": 3, "claim": "Drug X cures cancer.", "abstract": "Drug X reduced systolic pressure by 10 mmHg.", "label": "NOINFO"}
+{"id": 4, "claim": "Vitamin D prevents rickets.", "abstract": "Vitamin D supplementation eliminated rickets in the cohort.", "label": "SUPPORT"}
