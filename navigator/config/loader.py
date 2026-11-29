@@ -141,6 +141,7 @@ class LoopConfig(BaseModel):
     gate_k: float = 2.0
     max_new_cases_per_round: int = 5  # regression cases added per round, at most (decisions.md D49)
     max_suite_cases: int = 40  # regression suite size, at most
+    real_label_guard: bool = False  # gate adds a real-label screening recall check (spec 10c item 4)
 
     @model_validator(mode="after")
     def _weak(self) -> "LoopConfig":

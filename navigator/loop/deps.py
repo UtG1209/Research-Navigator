@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from navigator.config.loader import Config
 from navigator.llm import LLM, SpendTracker
-from navigator.loop.gate import METRICS, load_gate_noise
+from navigator.loop.gate import GUARD_METRICS, METRICS, RECALL, load_gate_noise
 from navigator.loop.noise import NOISE_DEFINITION, NoiseProtocolMismatch, NoiseResult
 from navigator.loop.regress import CaseOutcome, RegressionCase
 from navigator.loop.trace import StageTrace
@@ -48,7 +48,8 @@ class EvalResult(BaseModel):
     def means(self) -> dict[str, float | None]:
         """Per metric: mean over seeds within each topic, then over topics (None values skipped; no value: None)."""
         out = {}
-        for m in METRICS:
+        carry = RECALL in {k for r in self.runs for k in r.metrics}  # only when a runner supplied it
+        for m in (GUARD_METRICS if carry else METRICS):
             per_topic = {}
             for r in self.runs:
                 v = r.metrics.get(m)
@@ -120,7 +121,8 @@ def noise_meta(cfg: Config, dev_topics: list[str], base_config: Path, judge_prom
     return {"agent_model": cfg.agent.model, "seeds_per_evaluation": cfg.seeds, "topics": sorted(dev_topics),
             "config_hash": scientific_config_hash(Path(base_config).read_text()),
             "judge_prompt_sha256": hashlib.sha256(Path(judge_prompt).read_bytes()).hexdigest(),
-            "metrics": list(METRICS), "noise_definition": NOISE_DEFINITION, **(agent_state or {})}
+            "metrics": list(METRICS), "noise_definition": NOISE_DEFINITION, **(agent_state or {}),
+            **({"metrics": list(GUARD_METRICS), "real_label_guard": True} if cfg.loop.real_label_guard else {})}
 
 
 def _mean(vals: list[float | None]) -> float | None:

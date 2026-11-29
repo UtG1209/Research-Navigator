@@ -37,6 +37,7 @@ class Scores(BaseModel):
     mean_match_penalized: float | None = None
     false_gap_rate: float | None = None
     specificity: float | None = None
+    real_screen_recall: float | None = None  # real-label screening recall, higher is better; None: not computed
     excluded: bool = False
     excluded_reason: str | None = None
     n_no_candidates: int | None = None  # ok gaps with an empty shortlist (best None); None: not recorded (old files)

@@ -49,6 +49,7 @@ DEFINITION_TEXT = "sd of one full gate-protocol evaluation"
 REPEATS_SD, SINGLE_SEED = "repeats_sd", "single_seed_sd_over_sqrt_k"
 DEFAULT_SINGLE_SEEDS = [2000 + i for i in range(5)]  # disjoint from the loop's seeds range(seeds_per_evaluation)
 METRICS = ("mean_match", "false_gap_rate", "specificity")
+GUARD_METRICS = (*METRICS, "real_screen_recall")  # protocol metrics when real_label_guard is on
 
 
 class InsufficientRepeats(ValueError):
@@ -134,16 +135,18 @@ def _result(values: dict[str, list[float]], seeds: list[int], noise_fn: Callable
 
 
 def _collect(outs: list, declared: list) -> dict[str, list[float]]:
-    if list(declared) not in (["mean_match"], list(METRICS)):
-        raise ValueError(f"protocol metrics must be ['mean_match'] or {list(METRICS)}, got {declared}")
+    if list(declared) not in (["mean_match"], list(METRICS), list(GUARD_METRICS)):
+        raise ValueError(f"protocol metrics must be ['mean_match'], {list(METRICS)} or {list(GUARD_METRICS)}, "
+                         f"got {declared}")
     if all(isinstance(o, dict) for o in outs):
-        if list(declared) != list(METRICS):
+        if list(declared) == ["mean_match"]:
             raise ValueError(f"dict results need meta['metrics'] == {list(METRICS)} in the protocol")
-        if any(set(o) != set(METRICS) for o in outs):
-            raise ValueError(f"run_eval dict must have exactly the keys {METRICS}")
-        if any(isinstance(o[m], bool) or not isinstance(o[m], (int, float)) for o in outs for m in METRICS):
+        keys = tuple(declared)
+        if any(set(o) != set(keys) for o in outs):
+            raise ValueError(f"run_eval dict must have exactly the keys {keys}")
+        if any(isinstance(o[m], bool) or not isinstance(o[m], (int, float)) for o in outs for m in keys):
             raise TypeError("run_eval metric values must be numbers (None means the metric was not computed)")
-        return {m: [float(o[m]) for o in outs] for m in METRICS}
+        return {m: [float(o[m]) for o in outs] for m in keys}
     if any(isinstance(o, dict) for o in outs):
         raise ValueError("run_eval returned a float for some repeats and a dict for others")
     if list(declared) != ["mean_match"]:
@@ -169,6 +172,8 @@ def load_noise(path: Path, expected_meta: dict) -> NoiseResult:
     for k, v in _json_norm(expected_meta).items():
         if k not in proto or proto[k] != v:
             raise NoiseProtocolMismatch(f"noise file protocol differs on {k!r}")
+    if bool(proto.get("real_label_guard", False)) != bool(expected_meta.get("real_label_guard", False)):
+        raise NoiseProtocolMismatch("noise file protocol differs on 'real_label_guard'")  # absent == off
     return res
 
 

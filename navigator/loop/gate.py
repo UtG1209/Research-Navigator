@@ -1,10 +1,15 @@
 """Keep/drop gate (spec section 7 rev 2, decisions.md D47). Pure decision logic plus the decision log.
 
-A change is kept only if ALL FOUR hold:
+A change is kept only if ALL FOUR hold (a fifth check is added when real_label_guard is on, see below):
 1. gain = after.mean_match - before.mean_match is STRICTLY greater than k * sd_eval(mean_match);
 2. false_gap_rate does not rise, and specificity does not fall, by more than k * that metric's own sd_eval;
 3. the regression suite passed and ran every case on disk (an empty suite fails unless allow_empty_suite);
 4. a human approved. A veto always wins. The human is asked only once checks 1-3 pass (needs_human).
+Optional fifth check (spec section 10c item 4), only with decide(real_label_guard=True): real_screen_recall (real-label
+screening recall, higher is better) must not fall by k * its own sd_eval or more; None or non-finite on either side
+fails closed. It is checked with the metric checks (before the human is asked), and the noise protocol must then list
+real_screen_recall and carry real_label_guard=true (load_gate_noise refuses a file measured with the other setting;
+a file or meta without the key counts as guard off). With the guard off the Decision is exactly the four-check one.
 sd_eval is the sd of ONE full gate-protocol evaluation's dev mean (noise.py, noise_definition sd_eval_v2); the
 noise file keeps the field name se_by_metric for it. A metric that is None, NaN or infinite (not computed) on either
 side fails its check closed. A noise value that is missing, <= 0, NaN or infinite raises InvalidNoise. decide() does
@@ -50,11 +55,14 @@ K_FLOOR = 2.0
 EPS = 1e-9  # tie tolerance at every margin, applied in the fail-closed direction
 SECONDARY = ("false_gap_rate", "specificity")
 METRICS = ("mean_match", *SECONDARY)
+RECALL = "real_screen_recall"
+GUARD_METRICS = (*METRICS, RECALL)
 REQUIRED_META = ("agent_model", "seeds_per_evaluation", "topics", "config_hash", "judge_prompt_sha256", "metrics",
                  "c_yaml_sha256", "state_sha256", "lessons_manifest_sha256")  # the last three: the measured agent
 
 MAIN_GAIN_TOO_SMALL = "main score did not rise beyond noise"
 FALSE_GAP_WORSE = "false-gap rate got worse beyond noise"
+REAL_RECALL_WORSE = "real-label screening recall got worse beyond noise"
 SPECIFICITY_WORSE = "specificity got worse beyond noise"
 SUITE_FAILED = "regression tests failed"
 SUITE_INCOMPLETE = "regression suite did not run every case"
@@ -63,11 +71,11 @@ NO_CASES_YET = "no regression cases yet"
 AWAITING_HUMAN = "awaiting human decision"
 VETOED = "human vetoed"
 KEPT = "all checks passed and human approved"
-_NOT_COMPUTED = {m: f"metric not computed: {m.replace('_', ' ')}" for m in METRICS}
+_NOT_COMPUTED = {m: f"metric not computed: {m.replace('_', ' ')}" for m in GUARD_METRICS}
 VOCABULARY = frozenset({MAIN_GAIN_TOO_SMALL, FALSE_GAP_WORSE, SPECIFICITY_WORSE, SUITE_FAILED, SUITE_INCOMPLETE,
-                        SUITE_EMPTY, NO_CASES_YET, AWAITING_HUMAN, VETOED, KEPT, *_NOT_COMPUTED.values()})
-_WORSE = {"false_gap_rate": FALSE_GAP_WORSE, "specificity": SPECIFICITY_WORSE}
-_SIGN = {"false_gap_rate": 1.0, "specificity": -1.0}  # +1: a rise is worse; -1: a fall is worse
+                        SUITE_EMPTY, NO_CASES_YET, REAL_RECALL_WORSE, AWAITING_HUMAN, VETOED, KEPT, *_NOT_COMPUTED.values()})
+_WORSE = {"false_gap_rate": FALSE_GAP_WORSE, "specificity": SPECIFICITY_WORSE, RECALL: REAL_RECALL_WORSE}
+_SIGN = {"false_gap_rate": 1.0, "specificity": -1.0, RECALL: -1.0}  # +1: a rise is worse; -1: a fall is worse
 
 
 def not_computed(metric: str) -> str:
@@ -89,18 +97,20 @@ def load_gate_noise(path: Path, expected_meta: dict) -> NoiseResult:
     missing = [k for k in REQUIRED_META if k not in expected_meta]
     if missing:
         raise ValueError(f"expected_meta lacks {missing}: the gate cannot verify the noise protocol")
-    if list(expected_meta["metrics"]) != list(METRICS):
-        raise ValueError(f"the gate needs noise for {list(METRICS)}, not {expected_meta['metrics']}")
+    need = GUARD_METRICS if expected_meta.get("real_label_guard", False) else METRICS
+    if list(expected_meta["metrics"]) != list(need):
+        raise ValueError(f"the gate needs noise for {list(need)}, not {expected_meta['metrics']}")
     res = load_noise(Path(path), expected_meta)
-    res.check_valid(METRICS)
+    res.check_valid(need)
     return res
 
 
 def decide(before: Scores, after: Scores, noise: NoiseResult, suite: SuiteResult,
            human: Literal["approve", "veto"] | None, *, k: float = 2.0, expected_cases: int,
-           allow_empty_suite: bool = False) -> Decision:
+           allow_empty_suite: bool = False, real_label_guard: bool = False) -> Decision:
     """expected_cases: number of case files the caller found in the suite dir. allow_empty_suite: round 1 only.
-    decide() does not check the noise protocol: read noise with load_gate_noise first."""
+    decide() does not check the noise protocol: read noise with load_gate_noise first.
+    real_label_guard: add the real_screen_recall check (needs its noise)."""
     if type(expected_cases) is not int or expected_cases < 0:
         raise ValueError("expected_cases must be a non-negative int")
     if not (isinstance(before, Scores) and isinstance(after, Scores)):
@@ -108,7 +118,8 @@ def decide(before: Scores, after: Scores, noise: NoiseResult, suite: SuiteResult
     if human not in ("approve", "veto", None):
         raise ValueError("human must be 'approve', 'veto' or None")
     check_k(k)
-    noise.check_valid(METRICS)
+    metrics = (*SECONDARY, RECALL) if real_label_guard else SECONDARY
+    noise.check_valid(GUARD_METRICS if real_label_guard else METRICS)
     se = noise.se_by_metric
     checks, reasons, details = {}, [], {"k": k, "se_by_metric": dict(se)}
 
@@ -124,7 +135,7 @@ def decide(before: Scores, after: Scores, noise: NoiseResult, suite: SuiteResult
             reasons.append(MAIN_GAIN_TOO_SMALL)
     details.update(gain=gain, margin=margin)
 
-    for m in SECONDARY:
+    for m in metrics:
         b, a = _finite(getattr(before, m)), _finite(getattr(after, m))
         if b is None or a is None:
             checks[m] = False
@@ -210,7 +221,8 @@ def count_vetoes(path: Path) -> int:
 
 
 _CHECK_LABELS = {"main_gain": "main score rose beyond noise", "false_gap_rate": "false-gap rate not worse",
-                 "specificity": "specificity not worse", "regression": "regression tests passed"}
+                 "specificity": "specificity not worse",
+                 RECALL: "real-label screening recall not worse", "regression": "regression tests passed"}
 
 
 def human_summary(diff: str, rationale: str, checks: dict[str, bool]) -> str:

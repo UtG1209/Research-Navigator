@@ -126,6 +126,8 @@ def _protocol(deps: LoopDeps, out: Path, repo_root: Path, topics: list[str], see
              "seeds_per_evaluation": len(seeds), "topics": list(topics), "metrics": list(METRICS),
              "gate_k": cfg.loop.gate_k, "max_new_cases_per_round": cfg.loop.max_new_cases_per_round,
              "max_suite_cases": cfg.loop.max_suite_cases, "rounds_cap": MAX_ROUNDS}
+    if cfg.loop.real_label_guard:  # only when on, so existing protocol.json files stay valid
+        proto["real_label_guard"] = True
     return check_protocol(out / "protocol.json", proto)
 
 
@@ -301,7 +303,8 @@ def _round(n, deps, out, ph, repo_root, topics, seeds, noise, prior, approver, d
             return _done(out, n, "dropped", [REPLAY_UNAVAILABLE], **common)
         _, after = _evaluate(deps, out, ph, cov, ccp, topics, seeds)
         verify_unchanged_outside_allowlist(copy, manifest)
-        kw = dict(k=deps.cfg.loop.gate_k, expected_cases=n_cases, allow_empty_suite=n == 1)
+        kw = dict(k=deps.cfg.loop.gate_k, expected_cases=n_cases, allow_empty_suite=n == 1,
+                  real_label_guard=deps.cfg.loop.real_label_guard)
         decision = decide(before.scores(), after.scores(), noise, suite, None, **kw)
         human = None
         if decision.needs_human:  # only once checks 1-3 passed; a human approve never overrides a failed check
