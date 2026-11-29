@@ -76,3 +76,36 @@ def test_eval_screening_zero_includes_none():
     calls = []
     assert eval_screening(recs(0, 5), lambda rs: calls.append(rs) or set(), 8, 1) is None
     assert len(calls) == 0
+
+
+def test_load_rejects_duplicate_or_empty_id(tmp_path):
+    h = "record_id,title,abstract,label_included\n"
+    (tmp_path / "a.csv").write_text(h + "x,t,a,1\nx,t,a,0\n")
+    with pytest.raises(ValueError, match="duplicate"):
+        load_synergy(tmp_path)
+    (tmp_path / "a.csv").write_text(h + ",t,a,1\n")
+    with pytest.raises(ValueError, match="empty"):
+        load_synergy(tmp_path)
+
+
+def test_load_bom(tmp_path):
+    (tmp_path / "a.csv").write_bytes(
+        b"\xef\xbb\xbfrecord_id,title,abstract,label_included\nx,t,a,1\n"
+    )
+    assert load_synergy(tmp_path)["a"][0].record_id == "x"
+
+
+def test_metrics_empty_records():
+    m = screen_metrics([], set())
+    assert m == (None, None, None, 0, 0)
+
+
+def test_sample_edge_cases():
+    assert len(sample_review(recs(3, 3), 100, 0)) == 6
+    assert len(sample_review(recs(5, 0), 8, 0)) == 4
+    assert len(sample_review(recs(5, 5), 1, 0)) <= 1
+
+
+def test_foreign_ids_do_not_inflate():
+    m = screen_metrics(load_rows(), {"r1", "zz1", "zz2"})
+    assert m.recall == pytest.approx(1 / 3) and m.precision == 1.0

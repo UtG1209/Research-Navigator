@@ -4,9 +4,9 @@ from navigator.reallabel.synergy import Record, sample_review
 
 
 class ScreenMetrics(NamedTuple):
-    recall: float
-    precision: float
-    work_saved: float
+    recall: float | None
+    precision: float | None
+    work_saved: float | None
     n: int
     n_include: int
 
@@ -15,6 +15,8 @@ def screen_metrics(records: list[Record], included_ids: set[str]) -> ScreenMetri
     """work_saved is work saved over sampling at the achieved recall:
     WSS = (TN + FN)/N - (1 - recall), where TN + FN is every record the screener excluded."""
     n = len(records)
+    if n == 0:
+        return ScreenMetrics(None, None, None, 0, 0)
     picked = [r for r in records if r.record_id in included_ids]
     n_inc = sum(r.include for r in records)
     tp = sum(r.include for r in picked)

@@ -18,16 +18,20 @@ class Record(NamedTuple):
 def load_synergy(dir: Path) -> dict[str, list[Record]]:
     out: dict[str, list[Record]] = {}
     for p in sorted(Path(dir).glob("*.csv")):
-        with p.open(newline="", encoding="utf-8") as f:
+        with p.open(newline="", encoding="utf-8-sig") as f:
             rd = csv.DictReader(f)
             missing = [c for c in COLUMNS if c not in (rd.fieldnames or [])]
             if missing:
                 raise ValueError(f"{p.name}: missing columns {missing}")
-            rows = []
+            rows, seen = [], set()
             for i, row in enumerate(rd, start=2):
                 lab = (row["label_included"] or "").strip()
                 if lab not in ("0", "1"):
                     raise ValueError(f"{p.name} line {i}: label_included must be 0 or 1, got {lab!r}")
+                rid = (row["record_id"] or "").strip()
+                if not rid or rid in seen:
+                    raise ValueError(f"{p.name} line {i}: empty or duplicate record_id {rid!r}")
+                seen.add(rid)
                 rows.append(Record(p.stem, row["record_id"], row["title"], row["abstract"], lab == "1"))
         out[p.stem] = rows
     return out
