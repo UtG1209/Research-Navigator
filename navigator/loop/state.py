@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from navigator.loop.allowlist import C_CONFIG, DEFAULT_ALLOWLIST, safe_path
-from navigator.loop.noise import METRICS
+from navigator.loop.noise import GUARD_METRICS
 from navigator.topics.loader import load_split
 
 log = logging.getLogger(__name__)
@@ -132,8 +132,8 @@ def select_frozen_round(states: list[dict]) -> int:
     for s in states:
         if not set(s["topics"]) <= dev:
             raise ValueError(f"round {s['round']} carries non-dev topics; the frozen round uses dev data only")
-        if not set(s["dev_metrics"]) <= set(METRICS):
-            raise ValueError(f"round {s['round']} carries an unknown metric: {sorted(set(s['dev_metrics']) - set(METRICS))}")
+        if not set(s["dev_metrics"]) <= set(GUARD_METRICS):
+            raise ValueError(f"round {s['round']} carries an unknown metric: {sorted(set(s['dev_metrics']) - set(GUARD_METRICS))}")
     scored = [s for s in states if _dev_mean(s) is not None]
     if not scored:
         raise ValueError("no state has a dev mean_match: nothing to freeze")

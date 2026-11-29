@@ -126,7 +126,7 @@ def _protocol(deps: LoopDeps, out: Path, repo_root: Path, topics: list[str], see
              "seeds_per_evaluation": len(seeds), "topics": list(topics), "metrics": list(METRICS),
              "gate_k": cfg.loop.gate_k, "max_new_cases_per_round": cfg.loop.max_new_cases_per_round,
              "max_suite_cases": cfg.loop.max_suite_cases, "rounds_cap": MAX_ROUNDS}
-    if cfg.loop.real_label_guard:  # only when on, so existing protocol.json files stay valid
+    if cfg.loop.real_label_guard:  # (noise_meta lists 4 metrics then; this key is what separates the protocols) only when on, so existing protocol.json files stay valid
         proto["real_label_guard"] = True
     return check_protocol(out / "protocol.json", proto)
 

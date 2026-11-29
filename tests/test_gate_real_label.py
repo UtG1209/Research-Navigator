@@ -75,7 +75,7 @@ OLD = [  # (kwargs, keep, reasons, checks, needs_human, gain, margin, details)
 @pytest.mark.parametrize("row", OLD, ids=range(len(OLD)))
 def test_guard_off_identical_to_old_behaviour(row, guard):
     kw, keep, reasons, checks, needs, gain, margin, details = row
-    kw.setdefault("nz", nz3())
+    kw = {"nz": nz3(), **kw}
     d = run(guard=guard, rec=(0.9, 0.0), **kw)  # a recall collapse is invisible with the guard off
     assert (d.keep, d.reasons, d.checks, d.needs_human, d.gain, d.margin) == (keep, reasons, checks, needs, gain,
                                                                               margin)

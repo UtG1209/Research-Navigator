@@ -1146,3 +1146,54 @@ def test_search_aborted_stops_loop_resumably_and_is_not_a_leak_event(tmp_path, r
     assert res.stop_reason == "search_aborted" and res.frozen is None
     assert not (tmp_path / "runs/leak_events.jsonl").exists()
     assert not done_rows(tmp_path)
+
+
+# ---------------- real-label recall guard wiring (rev 3 task 5) ----------------
+
+REC_BASE = {**BASE, "real_screen_recall": 0.9}
+REC_FALL = {**BETTER, "real_screen_recall": 0.0}  # only the recall gets worse; the main gain is large
+
+
+class RecallDeps(FakeDeps):
+    def __init__(self, tmp_path, guard):
+        super().__init__(tmp_path, metrics={None: REC_BASE, "Prefer specific gaps.\n": REC_FALL})
+        self.cfg = CFG.model_copy(update={"loop": CFG.loop.model_copy(update={"real_label_guard": guard})})
+        self.guard = guard
+
+    def noise(self, agent_state):
+        n = super().noise(agent_state)
+        if self.guard:
+            n.se_by_metric["real_screen_recall"] = 0.1
+        return n
+
+
+def test_real_label_guard_reaches_decide_and_protocol(tmp_path, repo):
+    on = RecallDeps(tmp_path / "on", True)
+    go(on, repo, tmp_path / "on")
+    row = done_rows(tmp_path / "on")[0]
+    assert row["outcome"] == "dropped" and "real-label screening recall got worse beyond noise" in row["reasons"]
+    assert json.loads((tmp_path / "on/runs/protocol.json").read_text())["real_label_guard"] is True
+    off = RecallDeps(tmp_path / "off", False)
+    go(off, repo, tmp_path / "off", approver=ScriptedApprover(["approve"]))
+    row = done_rows(tmp_path / "off")[0]
+    assert row["outcome"] == "kept" and "real-label screening recall got worse beyond noise" not in row["reasons"]
+    assert "real_label_guard" not in json.loads((tmp_path / "off/runs/protocol.json").read_text())
+
+
+def test_noise_meta_follows_guard_and_missing_recall_means_none(tmp_path):
+    from navigator.loop.deps import noise_meta
+    f = tmp_path / "f"
+    f.write_text("x")
+    off = noise_meta(CFG, ["ML01"], ROOT / "navigator/config/base.yaml", f)
+    cfg_on = CFG.model_copy(update={"loop": CFG.loop.model_copy(update={"real_label_guard": True})})
+    on = noise_meta(cfg_on, ["ML01"], ROOT / "navigator/config/base.yaml", f)
+    assert "real_label_guard" not in off and off["metrics"] == ["mean_match", "false_gap_rate", "specificity"]
+    assert on["real_label_guard"] is True and on["metrics"][-1] == "real_screen_recall" and len(on["metrics"]) == 4
+    mk = lambda t, rec: RunEval(topic=t, seed=0, run_dir="r", n_gaps=1, gaps=[], false_gap_flags=[], specific_flags=[],
+                                metrics={**BASE, **({"real_screen_recall": rec} if rec is not None else {})})
+    assert EvalResult(state_hash="h", topics=["a", "b"], seeds=[0], runs=[mk("a", 0.5), mk("b", 0.7)]
+                      ).means()["real_screen_recall"] == pytest.approx(0.6)
+    part = EvalResult(state_hash="h", topics=["a", "b"], seeds=[0], runs=[mk("a", 0.5), mk("b", None)]).means()
+    assert part["real_screen_recall"] is None and part["mean_match"] == BASE["mean_match"]
+    none = EvalResult(state_hash="h", topics=["a"], seeds=[0], runs=[mk("a", None)]).means()
+    assert "real_screen_recall" not in none

@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Protocol, TextIO
 
-from navigator.loop.noise import InvalidNoise, NoiseResult, load_noise
+from navigator.loop.noise import GUARD_METRICS, InvalidNoise, NoiseResult, load_noise
 from navigator.loop.regress import SuiteResult
 from navigator.types import Decision, Scores
 
@@ -56,7 +56,6 @@ EPS = 1e-9  # tie tolerance at every margin, applied in the fail-closed directio
 SECONDARY = ("false_gap_rate", "specificity")
 METRICS = ("mean_match", *SECONDARY)
 RECALL = "real_screen_recall"
-GUARD_METRICS = (*METRICS, RECALL)
 REQUIRED_META = ("agent_model", "seeds_per_evaluation", "topics", "config_hash", "judge_prompt_sha256", "metrics",
                  "c_yaml_sha256", "state_sha256", "lessons_manifest_sha256")  # the last three: the measured agent
 

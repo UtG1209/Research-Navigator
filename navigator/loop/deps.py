@@ -57,6 +57,8 @@ class EvalResult(BaseModel):
                     per_topic.setdefault(r.topic, []).append(v)
             tm = [statistics.fmean(v) for v in per_topic.values()]
             out[m] = statistics.fmean(tm) if tm else None
+            if m == RECALL and sum(map(len, per_topic.values())) < len(self.runs):
+                out[m] = None  # a missing recall for any (topic, seed) fails the guard closed
         return out
 
     def scores(self) -> Scores:
