@@ -397,7 +397,7 @@ def test_A5_driver_requires_lessons_manifest(tmp_path, repo):
 
 def test_A5_driver_and_devbaseline_share_store_helper():
     from navigator import noise_cli
-    from navigator.devbaseline import baseline
+    from navigator.loop import orchestrate as baseline
     for mod in (noise_cli, baseline):
         assert "has_frozen_store" in inspect.getsource(mod)
 

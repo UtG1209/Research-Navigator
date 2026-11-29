@@ -105,7 +105,7 @@ def _preconditions(deps: LoopDeps, dry_run: bool, topics: list[str], out: Path, 
     for t in load_split().dev:  # the dev key papers must be usable (reviewed in a live run)
         load_key_papers(t, allow_proposed=dry_run)
     if not dry_run and not _snapshot.has_frozen_store():
-        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; C would not build on B")
+        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; C would not start from the frozen dev store")
     deps.check_inputs(topics)  # topic allowed and key papers available, before the baseline is paid for (I-1)
     deps.judge_frozen()
     noise = deps.noise(agent_state_meta(out, repo_root))  # NoiseProtocolMismatch unless measured for this protocol

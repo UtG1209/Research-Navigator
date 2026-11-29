@@ -114,7 +114,7 @@ def _run(deps, out, runs_dir, dry_run, est, repeats, overwrite, allow_zero, repo
     deps.judge_frozen()
     if not dry_run and not has_frozen_store():
         raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} holds no frozen store (lessons.jsonl and MANIFEST.json); C "
-                                "would not build on B")
+                                "would not start from it")
     ov, cp = _unchanged_state(runs_dir, repo_root)
     sha, ph = state_hash(ov, cp), protocol_hash(proto)
     work = out / "evals" / f"noise-{ph}"

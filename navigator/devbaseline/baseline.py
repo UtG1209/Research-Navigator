@@ -1,4 +1,4 @@
-"""Dev baseline of S, A and B and the labeling inputs built from it (Task 19, decisions.md D62). Run by the user
+"""Dev baseline of S and A and the labeling inputs built from it (Task 19, decisions.md D62). Run by the user
 before hand labeling (python -m navigator.devbaseline run-baseline / export-labeling-inputs), never by the loop or
 the experiment. Dev topics only (dry topics only in a dry run); the test split is never read.
 
@@ -33,13 +33,13 @@ from navigator.loop.state import (atomic_write_text, budget_scope, check_caps, c
                                   loop_dir, loop_lock, restore_spend, save_spend, write_once)
 from navigator.scoring import freeze, future_pool, metrics
 from navigator.scoring.judge import PROMPT_PATH, PROMPT_VERSION
-from navigator.systems.arc_runner import EmptyLessonsStore
+from navigator.systems.factory import reject_dropped
 from navigator.topics.loader import TopicNotAllowed, allowed_topic_set, topic_area
 from navigator.types import Gap, Paper
 
 log = logging.getLogger(__name__)
 K = metrics.K
-SYSTEMS = ("A", "S", "B")  # run order per (topic, seed): A first, S reads A's retrieved papers; never C
+SYSTEMS = ("A", "S")  # run order per (topic, seed): A first, S reads A's retrieved papers; never C
 JUDGE_MODE = "array"
 # LOUD: the only non-test code allowed to score with an unfrozen judge (tests/test_devbaseline.py checks it)
 UNFROZEN_JUDGE_EXCEPTION = ("dev baseline for the hand-labeling inputs (decisions.md D62): the ONLY non-test caller "
@@ -91,6 +91,8 @@ def _topics(dev_topics: list[str], dry_run: bool) -> list[str]:
 
 
 def _order(systems) -> list[str]:
+    for s in systems or ():
+        reject_dropped(s)
     if not systems or len(set(systems)) != len(systems) or not set(systems) <= set(SYSTEMS):
         raise ValueError(f"systems must be distinct members of {SYSTEMS} (never C), got {systems!r}")
     if "A" not in systems:
@@ -98,7 +100,7 @@ def _order(systems) -> list[str]:
     return [s for s in SYSTEMS if s in systems]
 
 
-def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=("A", "B", "S"), runs_dir: Path,
+def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=("A", "S"), runs_dir: Path,
                      dry_run: bool = False, new_baseline: bool = False, archive_unfinished: bool = False,
                      break_lock: bool = False) -> BaselineReport:
     """deps: cfg, spend, judge_llm, embedder, future, past, protocol(), guards(), run_system(system, topic, area,
@@ -110,9 +112,6 @@ def run_dev_baseline(deps, *, dev_topics: list[str], seeds: list[int], systems=(
     if not seeds or len(set(seeds)) != len(seeds) or not all(type(k) is int and k >= 0 for k in seeds):
         raise ValueError(f"seeds must be distinct non-negative ints, got {seeds!r}")
     seeds = list(seeds)
-    if "B" in order and not dry_run and not _snapshot.has_frozen_store():
-        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} holds no frozen store (lessons.jsonl and MANIFEST.json): run "
-                                "build-lessons first; B would equal A")
     base = loop_dir(Path(runs_dir), dry_run)
     out = base / "dev_baseline"
     with loop_lock(base, break_lock):
@@ -232,10 +231,11 @@ def export_labeling_inputs(runs_dir: Path, out_path: Path) -> Path:
     done = json.loads((out / "DONE.json").read_text())
     if done.get("dry_run") is not False:
         raise LabelingInputError("a dry-run baseline is never exported for labeling")
-    systems, topics, seeds = done["systems"], done["topics"], done["seeds"]
-    on_disk = {p.name for p in (out / "gaps").iterdir()} | {p.name for p in (out / "scores").iterdir()}
+    topics, seeds = done["topics"], done["seeds"]
+    systems = [s for s in done["systems"] if s != "B"]  # a baseline run before B was dropped (D92) still exports
+    on_disk = {p.name for d in ("gaps", "scores") for p in (out / d).iterdir()} - {"B"}
     if bad := sorted((set(systems) | on_disk) - set(SYSTEMS)):
-        raise LabelingInputError(f"labeling pairs come from S, A and B only; refused systems: {bad}")
+        raise LabelingInputError(f"labeling pairs come from S and A only; refused systems: {bad}")
     dev = allowed_topic_set(False)
     disk_topics = {p.name for d in ("gaps", "scores") for s in (out / d).iterdir() for p in s.iterdir()}
     if bad := sorted((set(topics) | disk_topics) - dev):

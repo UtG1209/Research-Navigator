@@ -22,9 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CFG = load_config(ROOT / "navigator/config/base.yaml")
 SPLIT = load_split()
 TOPICS = list(SPLIT.test)
-SYSTEMS = ["A", "S", "B", "C"]
+SYSTEMS = ["A", "S", "C"]
 SEEDS = [0, 1, 2]
-BASE = {"A": 4.0, "S": 3.0, "B": 4.2, "C": 4.5}
+BASE = {"A": 4.0, "S": 3.0, "B": 4.2, "C": 4.5}  # B only in the legacy-file test
 SECRET = "SECRET-GAP-TEXT-do-not-print"
 GOOD_VALIDATION = {"n_pairs": 100, "n_positives": 14, "human_human_kappa": 0.55, "human_human_kappa_quadratic": 0.72,
                    "judge_human_spearman": 0.61, "judge_human_kappa_quadratic": 0.58, "ok_to_freeze": True}
@@ -449,7 +449,7 @@ def test_h3_labelled_exploratory(tree):
     head = next(x for x in r.splitlines() if x.startswith("## H3"))
     assert "(exploratory, not confirmatory, no multiplicity correction)" in head
     h3 = _section(r, head)
-    assert "C minus B" in h3 and "A minus S" in h3 and "95% CI" in h3 and "effect size dz" in h3
+    assert "C minus B" not in h3 and "A minus S" in h3 and "B omitted: ARC writes no lessons in stages 1-8 (D83), so B equals A" in h3 and "95% CI" in h3 and "effect size dz" in h3
     assert "holds" not in h3 and "significant" not in h3.replace("no significance is claimed", "")
     assert "No significance is claimed" in h3
 
@@ -470,7 +470,7 @@ def test_robust_h1_side_by_side_with_failure_share(tree):
 def test_null_baselines_present_for_every_system(tree):
     r = tree().report()
     sy = _section(r, "## Systems")
-    for s, mean in (("A", 4.46), ("S", 3.46), ("B", 4.66), ("C", 4.96)):
+    for s, mean in (("A", 4.46), ("S", 3.46), ("C", 4.96)):
         row = _row(sy, s)
         assert row[3] == f"{mean - 2.0:.3f}" and row[4] == f"{mean - 1.5:.3f}", row
     assert _row(sy, "null: other topic")[1] == "2.000" and _row(sy, "null: restate topic")[1] == "1.500"
@@ -478,21 +478,21 @@ def test_null_baselines_present_for_every_system(tree):
 
 
 def test_systems_table_values_from_files(tree):
-    sy = _section(tree(failed=lambda s, ti, k: 1 if s == "B" and k == 0 else 0).report(), "## Systems")
+    sy = _section(tree(failed=lambda s, ti, k: 1 if s == "S" and k == 0 else 0).report(), "## Systems")
     a = _row(sy, "A")
     # A: topic means 4.01 + 0.1 ti -> mean 4.46, sd 0.1 * sd(0..9); hit = mean/10; 10 topics x 3 seeds x 10 gaps
     assert a == ["A", "4.460", "0.303", "2.460", "2.960", "0.446", "0.000", "0.900", "0.000", "300", "0",
                  "9.00", "3300"], a
-    b = _row(sy, "B")
+    b = _row(sy, "S")
     assert b[8] == "0.033" and b[10] == "10", b  # one failed gap in seed 0 of every topic: share 0.1 / 3
     assert "total spend (spend.json): 12.50 USD" in sy and "null baselines: 0.10 USD" in sy
 
 
 def test_excluded_topics_listed_per_system_reason(tree):
-    t = tree(excluded=(TOPICS[2],), no_seed={("B", TOPICS[5]), ("C", TOPICS[6], 1)})
+    t = tree(excluded=(TOPICS[2],), no_seed={("S", TOPICS[5]), ("C", TOPICS[6], 1)})
     r = t.report()
     for x in (f"{TOPICS[2]}: all systems: future pool has 12 papers (< 20)",
-              f"{TOPICS[5]}: B: seeds 0, 1, 2 have no scored gap", f"{TOPICS[6]}: C: seed 1 has no scored gap"):
+              f"{TOPICS[5]}: S: seeds 0, 1, 2 have no scored gap", f"{TOPICS[6]}: C: seed 1 has no scored gap"):
         assert x in _section(r, "## H1") and x in _section(r, "## Systems"), x
     head = next(x for x in r.splitlines() if x.startswith("## H1"))
     assert "analysis set: 7 of 10 test topics" in head
@@ -593,7 +593,7 @@ def test_every_number_traced_to_files(tree):
     r2 = tree(mm=lambda s, ti, k: default_mm(s, ti, k) * 1.1, cost=0.5, null_other=2.5, null_restate=1.25,
               spend_total=20.0, gate_k=2.5).report()
     s1, s2 = _section(r1, "## Systems"), _section(r2, "## Systems")
-    for label in ("A", "S", "B", "C", "null: other topic", "null: restate topic"):
+    for label in ("A", "S", "C", "null: other topic", "null: restate topic"):
         assert _row(s1, label) != _row(s2, label), label
     assert _row(s2, "A")[1] == f"{4.46 * 1.1:.3f}" and _row(s2, "A")[11] == "16.50"
     assert "20.00 USD" in s2 and "gate k = 2.5" in r2
@@ -858,3 +858,10 @@ def test_nondefault_sources_unit_is_a_red_flag(tree):
     f = t.out / "gaps/A" / TOPICS[0] / "seed0.json"
     f.write_text(json.dumps({**json.loads(f.read_text()), "nondefault_sources": True, "search_sources": ["arxiv"]}))
     assert any("NON-DEFAULT SEARCH SOURCES" in x and f"A/{TOPICS[0]}/seed0" in x for x in t.load().red_flags)
+
+
+def test_legacy_experiment_with_b_still_loads_and_b_is_omitted(tree, monkeypatch):
+    monkeypatch.setattr(__import__(__name__, fromlist=["x"]), "SYSTEMS", ["A", "S", "B", "C"])
+    r = tree().report()
+    assert "B omitted: ARC writes no lessons in stages 1-8 (D83), so B equals A" in r
+    assert not any(x.startswith("| B |") for x in r.splitlines()) and "C minus B" not in r

@@ -170,7 +170,7 @@ def _keywords(name, value=None):
 # ---------------- the A_harvest variant (arc_runner) ----------------
 
 def test_harvest_variant_only_for_A_and_only_with_flag(tmp_path):
-    for system in ("B", "C"):
+    for system in ("C",):
         stub = StubArc()
         with pytest.raises(ValueError, match="harvest"):
             arc_run(stub, tmp_path / system, system=system, harvest_lessons_into=tmp_path / "h")
@@ -207,7 +207,7 @@ def test_run_phase1_default_behaviour_unchanged(tmp_path, _isolate):
     assert all(c["lessons"] == [] for c in a.calls) and len(a.calls) == 8
     assert json.loads((tmp_path / "a" / "run" / "checkpoint.json").read_text())["system"] == "A"
     b = StubArc()
-    arc_run(b, tmp_path / "b", system="B")
+    arc_run(b, tmp_path / "b", system="C")
     assert all(len(c["lessons"]) == 1 and "dev lesson" in c["lessons"][0] for c in b.calls)
     assert not list(tmp_path.rglob("harvest*"))
 
@@ -336,19 +336,20 @@ def test_lesson_fields_match_vendor_lessonentry():
     assert tuple(n.target.id for n in cls.body if isinstance(n, ast.AnnAssign)) == ls.LESSON_FIELDS
 
 
-def test_dev_seed_makes_B_differ_from_A_but_A_stays_lessons_off(tmp_path, _isolate):
+def test_dev_seed_makes_C_differ_from_A_but_A_stays_lessons_off(tmp_path, _isolate):
     rep = build(FakeDeps(), tmp_path, out=_isolate)
     assert rep.store == _isolate / "lessons.jsonl"
     a = _snapshot.snapshot_for("A", "area", 0, tmp_path / "ra")
-    b = _snapshot.snapshot_for("B", "area", 0, tmp_path / "rb")
+    b = _snapshot.snapshot_for("C", "area", 0, tmp_path / "rb")
     assert list((a / "evolution").iterdir()) == []
     assert [r["description"] for r in store_rows(b / "evolution")] == [r["description"] for r in store_rows(_isolate)]
     assert not (b / "evolution" / "MANIFEST.json").exists()  # only the JSONL store reaches ARC
     ca = _snapshot.build_arc_config("A", a)
-    assert ca == _snapshot.build_arc_config("B", b)  # B differs from A by its lessons only
+    cc = _snapshot.build_arc_config("C", b)
+    assert cc.pop("navigator") == {"prompt_overrides_dir": "navigator/loop/overrides/"} and ca == cc  # lessons only
     sa, sb = StubArc(), StubArc()
     arc_run(sa, tmp_path / "A", system="A")
-    arc_run(sb, tmp_path / "B", system="B")
+    arc_run(sb, tmp_path / "C", system="C")
     assert all(c["lessons"] == [] for c in sa.calls)
     assert all(len(c["lessons"]) == rep.n_lessons for c in sb.calls)
 
@@ -396,22 +397,22 @@ def test_baseline_runs_a_before_s_same_seed(tmp_path, frozen_store):
     deps = FakeDeps()
     rep = baseline(deps, tmp_path)
     calls = runs_of(deps)
-    assert len(calls) == 3 * 2 * 2 and rep.done is not None
+    assert len(calls) == 2 * 2 * 2 and rep.done is not None
     for t in DEV[:2]:
         for k in (0, 1):
             assert calls.index(("A", t, k)) < calls.index(("S", t, k))
     with pytest.raises(ValueError, match="A"):
-        baseline(FakeDeps(), tmp_path / "x", systems=("S", "B"))
+        baseline(FakeDeps(), tmp_path / "x", systems=("S",))
     with pytest.raises(ValueError, match="C"):
         baseline(FakeDeps(), tmp_path / "y", systems=("A", "C"))
 
 
-def test_baseline_B_needs_the_frozen_store(tmp_path):
+def test_baseline_needs_no_frozen_store_and_refuses_b(tmp_path):
+    assert baseline(FakeDeps(), tmp_path / "a").done is not None  # A and S need no store
     deps = FakeDeps()
-    with pytest.raises(EmptyLessonsStore):
-        baseline(deps, tmp_path)
+    with pytest.raises(ValueError, match="system B was dropped"):
+        baseline(deps, tmp_path / "b", systems=("A", "B", "S"))
     assert deps.calls == []
-    assert baseline(FakeDeps(), tmp_path / "a", systems=("A", "S")).done is not None  # A and S need no store
 
 
 def test_baseline_uses_shared_pool_helper(tmp_path, frozen_store, monkeypatch):
@@ -437,32 +438,32 @@ def test_baseline_judge_unfrozen_only_here(tmp_path, frozen_store, monkeypatch):
     monkeypatch.setattr(freeze, "FROZEN_PATH", tmp_path / "no_frozen.json")  # the judge is not frozen yet
     deps = FakeDeps()
     rep = baseline(deps, tmp_path)
-    n_gaps = 3 * 2 * 2 * 2
+    n_gaps = 2 * 2 * 2 * 2
     assert deps.judge_t.calls == n_gaps  # one array call per gap over its top-20 shortlist
     assert rep.done["judge_prompt_sha256"] == PROMPT_SHA and rep.done["judge_prompt_version"]
-    rec = json.loads((tmp_path / "runs" / "dev_baseline" / "scores" / "B" / DEV[0] / "seed0.json").read_text())
+    rec = json.loads((tmp_path / "runs" / "dev_baseline" / "scores" / "A" / DEV[0] / "seed0.json").read_text())
     assert rec["prompt_sha256"] == PROMPT_SHA and len(rec["scores"]) == 2
     assert all(len(s) == bl.K for s in rec["scores"])
 
 
 def test_baseline_resumable_no_respend(tmp_path, frozen_store):
-    deps = FakeDeps(crash_on=5)
+    deps = FakeDeps(crash_on=4)
     with pytest.raises(RuntimeError, match="crash"):
         baseline(deps, tmp_path)
     first = runs_of(deps)
-    assert len(first) == 5
+    assert len(first) == 4
     deps2 = FakeDeps()
     rep = baseline(deps2, tmp_path)
     assert rep.done is not None
-    assert sorted(first + runs_of(deps2)) == sorted((s, t, k) for s in "ABS" for t in DEV[:2] for k in (0, 1))
+    assert sorted(first + runs_of(deps2)) == sorted((s, t, k) for s in "AS" for t in DEV[:2] for k in (0, 1))
     judged = deps2.judge_t.calls
     with pytest.raises(bl.BaselineAlreadyDone):
         baseline(FakeDeps(), tmp_path)
-    assert judged == 24
+    assert judged == 16
 
 
 def test_baseline_budget_stop_resumable(tmp_path, frozen_store):
-    deps = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=1, total_usd=1), unit_cost=0.4)
+    deps = FakeDeps(budgets=Budgets(per_run_usd=1, per_round_usd=1, total_usd=1), unit_cost=0.5)
     rep = baseline(deps, tmp_path)
     out = tmp_path / "runs" / "dev_baseline"
     assert rep.stop_reason == "budget" and rep.stop_scope in ("total", "per_round") and rep.done is None
@@ -523,13 +524,13 @@ def _exported(tmp_path, **kw):
 
 def test_export_labeling_inputs_shape_matches_make_pairs(tmp_path, frozen_store):
     p, data = _exported(tmp_path)
-    assert set(data["outputs"]) == {"S", "A", "B"} == set(data["judge_scores"])
+    assert set(data["outputs"]) == {"S", "A"} == set(data["judge_scores"])
     for s in data["outputs"]:
         for t in DEV[:2]:
             assert len(data["outputs"][s][t]) == 4 == len(data["judge_scores"][s][t])  # 2 gaps x 2 seeds
     outputs, pools, scores = mp.load_labeling_inputs(p)
     pairs = mp.make_pairs(outputs, pools, scores, n=40, seed=0, salt="s", embedder=Emb())
-    assert len(pairs) == 40 and {x.system for x in pairs} == {"S", "A", "B"}
+    assert len(pairs) == 40 and {x.system for x in pairs} == {"S", "A"}
     assert {x.topic for x in pairs} <= set(DEV[:2])
 
 
@@ -641,7 +642,7 @@ def test_cost_estimate_printed_before_live_run(tmp_path, cli_deps, frozen_store,
     runs = tmp_path / "runs"
     assert cli.main(["run-baseline", "--live", "--confirm-live", "--total-cap", "50", "--runs-dir", str(runs)]) == 0
     assert seen and "estimate" in seen[0].lower() and "USD" in seen[0] and "tokens" in seen[0]
-    assert "60 ARC runs" in seen[0] and "30 S runs" in seen[0]  # 10 dev topics x 3 seeds, A and B; S
+    assert "30 ARC runs" in seen[0] and "30 S runs" in seen[0]  # 10 dev topics x 3 seeds, A; S
     assert {c[2] for c in cli_deps[0].calls if c[0] == "run"} == set(DEV)
     out = tmp_path / "inputs.json"
     assert cli.main(["export-labeling-inputs", "--runs-dir", str(runs), "--out", str(out)]) == 0
@@ -925,15 +926,14 @@ def test_cli_dry_systems_and_max_topics_restrict(tmp_path, cli_deps, capsys):
     out = capsys.readouterr().out
     assert "system topic seed" in out and "plumbing only" in out and f"A {DRY[0]} seed0" in out
     assert cli.main(["run-baseline", "--total-cap", "5", "--systems", "A,S,B", "--max-topics", "2",
-                     "--runs-dir", str(tmp_path / "runs2")]) == 0
-    assert "B" in {c[1] for c in cli_deps[-1].calls if c[0] == "run"}
+                     "--runs-dir", str(tmp_path / "runs2")]) == 2  # B was dropped (D92)
 
 
 def test_cli_dry_restriction_changes_protocol_in_same_dir(tmp_path, cli_deps, capsys):
     runs = ["--runs-dir", str(tmp_path / "runs"), "--total-cap", "5"]
     (tmp_path / "runs" / "dry" / "dev_baseline").mkdir(parents=True)
     assert cli.main(["run-baseline", *runs, "--systems", "A,S", "--max-topics", "1", "--archive-unfinished"]) == 0
-    assert cli.main(["run-baseline", *runs, "--systems", "A,B,S", "--max-topics", "1", "--new-baseline"]) == 0
+    assert cli.main(["run-baseline", *runs, "--systems", "A", "--max-topics", "1", "--new-baseline"]) == 0
     # the DONE one was archived by --new-baseline; without it a changed restriction on an UNFINISHED dir is refused
     out = tmp_path / "runs" / "dry" / "dev_baseline"
     (out / "DONE.json").unlink()
@@ -1002,3 +1002,15 @@ def test_preflight_missing_key_and_embedder_refuse_before_any_unit(tmp_path, mon
             calls.append(texts)
     monkeypatch.setattr(cli, "_make_embedder", E)
     assert cli.main(["run-baseline", *runs]) == 0 and len(calls) == 1
+
+
+def test_export_skips_b_of_a_baseline_run_before_it_was_dropped(tmp_path, frozen_store):
+    import shutil
+    baseline(FakeDeps(), tmp_path)
+    out = tmp_path / "runs" / "dev_baseline"
+    for d in ("gaps", "scores"):
+        shutil.copytree(out / d / "A", out / d / "B")
+    done = json.loads((out / "DONE.json").read_text())
+    (out / "DONE.json").write_text(json.dumps({**done, "systems": [*done["systems"], "B"]}))
+    data = json.loads(bl.export_labeling_inputs(tmp_path / "runs", tmp_path / "li.json").read_text())
+    assert set(data["outputs"]) == {"S", "A"}

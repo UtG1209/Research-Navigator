@@ -3,8 +3,8 @@ unit-tested with fakes, and RealExperimentDeps, the real wiring (ARC runner, S, 
 
 Fairness (ruling 4): every system runs with the SAME agent (one LLM spec, one SpendTracker, one per-run cap), the
 same T and the same PastSearch-through-the-proxy search; S reads A's retrieved papers of the SAME topic and seed.
-B differs from A only by lessons (the snapshot copies navigator/lessons/dev_seed for B and C); C differs from B only
-by the frozen state's override files and C.yaml (phase1_kwargs). The agent receives topic_area(topic_id), never the
+System B was dropped (D92). C differs from A by the frozen dev lessons (its snapshot copies
+navigator/lessons/dev_seed), the frozen state's override files and C.yaml (phase1_kwargs). The agent receives topic_area(topic_id), never the
 id: the id only names host-side run dirs.
 """
 import hashlib
@@ -112,7 +112,7 @@ class RealExperimentDeps:
             lessons.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
         return {"base_yaml_scientific_sha256": scientific_config_hash((ROOT / "navigator/config/base.yaml").read_text()),
                 "a_yaml_sha256": _sha(ROOT / "navigator/config/A.yaml"),
-                "b_yaml_sha256": _sha(ROOT / "navigator/config/B.yaml"),
+                "c_yaml_sha256": _sha(ROOT / "navigator/config/C.yaml"),
                 "judge_prompt_sha256": _sha(PROMPT_PATH), "judge_py_sha256": _sha(JUDGE_PY),
                 "s_prompt_sha256": _sha(ROOT / "navigator/systems/prompts/single_prompt.txt"),
                 "arc_base_prompts_sha256": _sha(BASE_PROMPTS), "lessons_sha256": lessons.hexdigest(),
@@ -135,8 +135,7 @@ class RealExperimentDeps:
         return self.out / "arc" / system / topic_id / f"seed{seed}"
 
     def phase1_kwargs(self, system: str, state: FrozenState) -> dict:
-        """run_phase1 keyword arguments. A and B: identical (B's lessons come from its snapshot). C: B's plus the
-        frozen state's override files and C.yaml, read as data from the loop's states dir."""
+        """run_phase1 keyword arguments. A: stock. C: A's plus its snapshot lessons and the frozen state's override files and C.yaml, read as data from the loop's states dir."""
         kw = {"cfg": self.cfg, "agent": self.agent, "allow_empty_lessons": False}
         if system == "C":
             kw.update(overrides_dir=state.overrides_dir, config_path=state.config_path,
@@ -153,7 +152,9 @@ class RealExperimentDeps:
     def run_system(self, system: str, topic_id: str, area: str, seed: int, state: FrozenState) -> SystemOutput:
         if system == "S":
             return self._run_s(topic_id, area, seed)
-        if system not in ("A", "B", "C"):
+        from navigator.systems.factory import reject_dropped
+        reject_dropped(system)
+        if system not in ("A", "C"):
             raise ValueError(f"unknown system {system!r}")
         from navigator.loop.trace import load_trace
         rd = self.arc_dir(system, topic_id, seed)

@@ -119,7 +119,7 @@ def env(tmp_path, monkeypatch):
     ov.mkdir()
     (ov / "synthesis.md").write_text("Prefer specific gaps.\n")
     cp = tmp_path / "C.yaml"
-    # the frozen C.yaml differs from B.yaml in one allowlisted value, so the C-vs-B diff test has something to find
+    # the frozen C.yaml differs from A.yaml in one allowlisted value, so the C-vs-A diff test has something to find
     cp.write_text((ROOT / "navigator/config/C.yaml").read_text().replace("quality_threshold: 4.0",
                                                                          "quality_threshold: 4.5"))
     write_state(runs, 0, ov, cp, {"mean_match": 5.0}, SPLIT.dev)
@@ -374,14 +374,14 @@ def test_preconditions_fail_closed_each(env, monkeypatch, tmp_path, case):
 
 def test_refuses_systems_without_a_and_wrong_seeds(env):
     with pytest.raises(ValueError):
-        run(FakeDeps(), env, systems=("S", "B"))
+        run(FakeDeps(), env, systems=("S",))
     with pytest.raises(ValueError):
         run(FakeDeps(), env, seeds=2)
 
 
 # ---------------- the runner (core, FakeDeps) ----------------
 
-N_UNITS = 4 * 10 * 3  # systems x test topics x seeds
+N_UNITS = 3 * 10 * 3  # systems x test topics x seeds
 
 
 def _units(calls):
@@ -468,10 +468,10 @@ def test_nulls_scored_per_topic(env):
         other = topics[(i + 1) % len(topics)]
         assert rec["other_topic_source"] == {"topic": other, "system": "A", "seed": 0}
         assert rec["other_topic"]["mean_match"] == 5.0 and rec["restate_topic"]["n_gaps"] == 1
-    # every topic: 12 system units plus the two null lists, all scored against the topic's own pool
+    # every topic: 9 system units plus the two null lists, all scored against the topic's own pool
     per_topic = [c for c in deps.calls if c[0] == "score" and c[1] == topics[0]]
     assert rec["other_topic"]["n_gaps"] == 3
-    assert len(per_topic) == 4 * 3 + 2 and per_topic[-1] == ("score", topics[0], 1)
+    assert len(per_topic) == 3 * 3 + 2 and per_topic[-1] == ("score", topics[0], 1)
 
 
 def test_null_other_topic_skips_a_topic_whose_a_seed0_had_no_gaps(env):
@@ -599,9 +599,9 @@ def test_real_s_reads_a_retrieved_same_seed_and_refuses_before_a(real):
 def test_real_agent_receives_area_only(real):
     deps, fr, state = real
     t = SPLIT.test[0]
-    for s in ("A", "S", "B", "C"):
+    for s in ("A", "S", "C"):
         deps.run_system(s, t, topic_area(t), 0, state)
-    assert [c[1] for c in fr.phase1] == [topic_area(t)] * 3 and fr.s[0][0] == topic_area(t)
+    assert [c[1] for c in fr.phase1] == [topic_area(t)] * 2 and fr.s[0][0] == topic_area(t)
     for c in fr.phase1:
         assert t not in json.dumps({k: str(v) for k, v in c[4].items() if k not in ("config_path", "states_dir",
                                                                                      "overrides_dir")})
@@ -611,7 +611,7 @@ def test_real_agent_receives_area_only(real):
 def test_systems_use_same_agent_model_and_budget(real):
     deps, fr, state = real
     t = SPLIT.test[0]
-    for s in ("A", "S", "B", "C"):
+    for s in ("A", "S", "C"):
         deps.run_system(s, t, topic_area(t), 0, state)
     agents = {id(c[4]["agent"]) for c in fr.phase1}
     cfgs = [c[4]["cfg"] for c in fr.phase1] + [fr.s[0][3]]
@@ -642,28 +642,26 @@ def _effective(deps, system, state, tmp):
     return kw, cfg, evo, extra
 
 
-def test_b_differs_from_a_only_by_lessons(real, tmp_path):
+def test_a_is_lessons_off_and_stock(real, tmp_path):
     deps, _, state = real
     kwa, a, evo_a, ex_a = _effective(deps, "A", state, tmp_path)
-    kwb, b, evo_b, ex_b = _effective(deps, "B", state, tmp_path)
-    assert kwa == kwb and a == b and ex_a == ex_b == {}
-    assert evo_a == {} and evo_b == {"lessons.jsonl": 1}
+    assert ex_a == {} and evo_a == {} and "overrides_dir" not in kwa
 
 
-def test_c_differs_from_b_only_by_frozen_state_files(real, tmp_path):
+def test_c_differs_from_a_only_by_frozen_state_files_and_lessons(real, tmp_path):
     deps, _, state = real
-    kwb, b, evo_b, _ = _effective(deps, "B", state, tmp_path)
+    kwb, b, evo_b, _ = _effective(deps, "A", state, tmp_path)
     kwc, c, evo_c, extra = _effective(deps, "C", state, tmp_path)
     assert {k for k in kwb.keys() | kwc.keys() if kwb.get(k) != kwc.get(k)} == {"overrides_dir", "config_path",
                                                                                 "states_dir"}
     assert kwc["overrides_dir"] == state.overrides_dir and kwc["config_path"] == state.config_path
-    # B has no extra prompts (a leaf {}); C has exactly the frozen state's override file
+    # A has no extra prompts (a leaf {}); C has exactly the frozen state's override file
     assert {k for k in b.keys() | c.keys() if b.get(k) != c.get(k)} == {
         "research.quality_threshold", "prompts.extra_prompts", "prompts.extra_prompts.synthesis"}
     assert b["prompts.extra_prompts"] == {} and "prompts.extra_prompts" not in c
     assert c["prompts.extra_prompts.synthesis"] == "/work/prompts/extra/synthesis.md"
     assert c["research.quality_threshold"] == 4.5 and b["research.quality_threshold"] == 4.0
-    assert extra == {"synthesis.md": "Prefer specific gaps.\n"} and evo_c == evo_b
+    assert extra == {"synthesis.md": "Prefer specific gaps.\n"} and evo_b == {} and evo_c == {"lessons.jsonl": 1}  # C starts from the frozen dev store (kept path)
 
 
 class FakePast:
@@ -758,7 +756,7 @@ def test_specificity_skips_excluded_pools(real, monkeypatch):
 def test_real_tokens_from_arc_trace(real):
     deps, _, state = real
     t = SPLIT.test[0]
-    assert deps.run_system("B", t, topic_area(t), 0, state).tokens == 12
+    assert deps.run_system("A", t, topic_area(t), 0, state).tokens == 12
 
 
 def test_scoring_uses_frozen_threshold_and_mode(real, monkeypatch):
@@ -798,7 +796,7 @@ def test_scoring_refuses_without_frozen_judge(real):
 def test_real_protocol_hashes_the_inputs(real):
     deps, _, _ = real
     p1 = deps.protocol()
-    for k in ("base_yaml_scientific_sha256", "a_yaml_sha256", "b_yaml_sha256", "judge_prompt_sha256",
+    for k in ("base_yaml_scientific_sha256", "a_yaml_sha256", "c_yaml_sha256", "judge_prompt_sha256",
               "judge_py_sha256", "s_prompt_sha256", "arc_base_prompts_sha256", "lessons_sha256"):
         assert len(p1[k]) == 64, k
     assert p1["arc_image_id"] == "sha256:fake-image"
@@ -1209,5 +1207,5 @@ def test_I2_rebuilt_image_changes_protocol(real):
 
 def test_M3_order_message_does_not_claim_pools_use_A():
     with pytest.raises(ValueError) as e:
-        ex._order(("B", "C"), CFG.seeds, CFG)
+        ex._order(("S", "C"), CFG.seeds, CFG)
     assert "system-independent" in str(e.value) and "pools use A" not in str(e.value)

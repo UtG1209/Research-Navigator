@@ -1,4 +1,4 @@
-"""The frozen dev_seed lessons store for B and C (Task 19, decisions.md D61). Run by the user, never by the loop or
+"""The frozen dev_seed lessons store for C (Task 19, decisions.md D61). Run by the user, never by the loop or
 the experiment (python -m navigator.devbaseline build-lessons).
 
 How lessons arise (verified in vendor researchclaw/pipeline/runner.py and evolution.py): after its stage loop (also
@@ -16,7 +16,7 @@ Layout of <loop dir>/dev_seed_harvest/ (loop dir = runs_dir, or runs_dir/dry in 
 The store (out_dir, default navigator/lessons/dev_seed/; in a dry run always <runs_dir>/dry/lessons/dev_seed/):
   lessons.jsonl   ARC's EvolutionStore format, one LessonEntry.to_dict() per line (json.dumps, ensure_ascii=False);
                   written once, read-only (chmod a-w, the directory too). snapshot_for copies ONLY the file
-                  MANIFEST.json names, after checking its sha256 (LessonsStoreCorrupt), into B and C snapshots.
+                  MANIFEST.json names, after checking its sha256 (LessonsStoreCorrupt), into C snapshots.
   MANIFEST.json   counts, source topics, seeds, store sha256, ARC commit, config hash, provenance per store line,
                   infra_flagged (lessons that look like container/timeout/network failures, for human review)
                   (not .jsonl: it never reaches ARC).

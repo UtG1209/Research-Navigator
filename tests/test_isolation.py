@@ -65,9 +65,9 @@ def test_snapshot_refuses_existing_dir(tmp_path, seed_dir):
 
 def test_snapshot_B_copies_dev_seed_not_other_runs(tmp_path, seed_dir):
     runs = tmp_path / "runs"
-    a = snapshot_for("B", "t", 0, runs)
+    a = snapshot_for("C", "t", 0, runs)
     (a / "evolution" / "lessons.jsonl").write_text("polluted-by-run-0\n")  # a run writes lessons
-    b = snapshot_for("B", "t", 1, runs)
+    b = snapshot_for("C", "t", 1, runs)
     text = (b / "evolution" / "lessons.jsonl").read_text()
     assert "polluted" not in text and '"text": "x"' in text
     assert "2020-01-01" not in text  # re-stamped so ARC's 90-day decay does not drop it
@@ -88,7 +88,7 @@ def test_two_snapshots_do_not_share_files(tmp_path, seed_dir):
 
 def test_dev_seed_is_not_modified(tmp_path, seed_dir):
     before = (seed_dir / "lessons.jsonl").read_text()
-    snapshot_for("B", "t", 0, tmp_path / "runs")
+    snapshot_for("C", "t", 0, tmp_path / "runs")
     assert (seed_dir / "lessons.jsonl").read_text() == before
 
 
@@ -347,7 +347,7 @@ def test_proxy_logs_failed_search_with_source_and_status(tmp_path, monkeypatch):
 def test_B1_snapshot_refuses_store_that_mismatches_manifest(tmp_path, seed_dir):
     from navigator.isolation.snapshot import LessonsStoreCorrupt
     (seed_dir / "lessons.jsonl").write_text('{"text": "tampered"}\n')
-    for system in ("B", "C"):
+    for system in ("C",):
         with pytest.raises(LessonsStoreCorrupt):
             snapshot_for(system, "t", 0, tmp_path / "runs")
     assert not (tmp_path / "runs").exists() or not list((tmp_path / "runs").iterdir())  # nothing half-created
@@ -364,19 +364,19 @@ def test_B1_snapshot_refuses_unverifiable_store(case, tmp_path, seed_dir):
     else:
         (seed_dir / "MANIFEST.json").write_text("{}")
     with pytest.raises(LessonsStoreCorrupt):
-        snapshot_for("B", "t", 0, tmp_path / "runs")
+        snapshot_for("C", "t", 0, tmp_path / "runs")
 
 
 def test_B2_snapshot_copies_only_manifest_files(tmp_path, seed_dir):
     (seed_dir / "stray.jsonl").write_text('{"text": "not in the manifest"}\n')
-    p = snapshot_for("B", "t", 0, tmp_path / "runs")
+    p = snapshot_for("C", "t", 0, tmp_path / "runs")
     assert sorted(f.name for f in (p / "evolution").iterdir()) == ["lessons.jsonl"]
     assert "not in the manifest" not in (p / "evolution" / "lessons.jsonl").read_text()
 
 
 def test_B4_snapshot_restamps_2020_lesson_so_it_is_visible(tmp_path, seed_dir):
     from datetime import datetime, timedelta, timezone
-    p = snapshot_for("B", "t", 0, tmp_path / "runs")
+    p = snapshot_for("C", "t", 0, tmp_path / "runs")
     rec = json.loads((p / "evolution" / "lessons.jsonl").read_text())
     ts = datetime.fromisoformat(rec["timestamp"])
     assert rec["text"] == "x" and datetime.now(timezone.utc) - ts < timedelta(minutes=5)  # inside ARC's 90 days

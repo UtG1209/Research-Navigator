@@ -242,7 +242,7 @@ def test_resume_refuses_other_identity(tmp_path):
     with pytest.raises(RuntimeError):
         run(StubArc(on_stage=crash), tmp_path)
     with pytest.raises(ValueError, match="checkpoint"):
-        run(StubArc(), tmp_path, system="B")
+        run(StubArc(), tmp_path, system="C")
 
 
 def test_stage_traces_written(tmp_path):
@@ -454,15 +454,15 @@ def _lessons_test(tmp_path, system):
     return stub
 
 
-def test_A_lessons_off_B_on(tmp_path):
+def test_A_lessons_off_C_on(tmp_path):
     a = _lessons_test(tmp_path / "a", "A")
     assert all(c["lessons"] == [] for c in a.calls)  # ARC's own end-of-launch lessons are reset each stage
-    b = _lessons_test(tmp_path / "b", "B")
+    b = _lessons_test(tmp_path / "b", "C")
     for c in b.calls:
         assert len(c["lessons"]) == 1 and "dev lesson" in c["lessons"][0]
 
 
-@pytest.mark.parametrize("system", ["A", "B", "C"])
+@pytest.mark.parametrize("system", ["A", "C"])
 def test_launch_command_uses_output_work(tmp_path, system):
     stub = _lessons_test(tmp_path, system)
     for c in stub.calls:
@@ -477,9 +477,9 @@ def _snap_cfg(tmp_path):
     return snap, yaml.safe_load((snap / "arc_config.yaml").read_text())
 
 
-def test_C_applies_overrides_A_and_B_do_not(tmp_path):
+def test_C_applies_overrides_A_does_not(tmp_path):
     (arc_runner.OVERRIDES_DIR / "synthesis.md").write_text("Prefer specific gaps.")
-    for system in ("A", "B", "C"):
+    for system in ("A", "C"):
         run(StubArc(), tmp_path / system, system=system)
         snap, c = _snap_cfg(tmp_path / system)
         assert c["prompts"]["custom_file"] == "/work/prompts/base.yaml"
@@ -505,11 +505,9 @@ def test_base_override_targets_stage8_synthesis_and_asks_for_ranked_json():
     assert "{perspectives}" in user and "10" in user and "rank" in user and "JSON" in user
 
 
-def test_B_and_C_yaml_exist_and_C_lists_override_dir():
-    b = yaml.safe_load((ROOT / "navigator/config/B.yaml").read_text())
+def test_C_yaml_exists_and_C_lists_override_dir():
     c = yaml.safe_load((ROOT / "navigator/config/C.yaml").read_text())
     a = yaml.safe_load((ROOT / "navigator/config/A.yaml").read_text())
-    assert b == a
     assert c.pop("navigator") == {"prompt_overrides_dir": "navigator/loop/overrides/"} and c == a
     assert (ROOT / "navigator/loop/overrides/README.md").exists()
 
@@ -805,7 +803,7 @@ def test_B_and_C_refuse_empty_dev_seed(tmp_path, monkeypatch):
     empty.mkdir()
     (empty / "README.md").write_text("doc")
     monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", empty)
-    for system in ("B", "C"):
+    for system in ("C",):
         stub = StubArc()
         with pytest.raises(arc_runner.EmptyLessonsStore):
             run(stub, tmp_path / system, system=system)
@@ -816,7 +814,7 @@ def test_allow_empty_lessons_flag_permits_dry_run(tmp_path, monkeypatch):
     empty = tmp_path / "empty_seed"
     empty.mkdir()
     monkeypatch.setattr("navigator.isolation.snapshot.DEV_SEED", empty)
-    r = run(StubArc(), tmp_path, system="B", allow_empty_lessons=True)
+    r = run(StubArc(), tmp_path, system="C", allow_empty_lessons=True)
     assert len(r.gaps) == 3
 
 
@@ -830,7 +828,7 @@ def test_A_unaffected_by_empty_dev_seed(tmp_path, monkeypatch):
 def test_finished_run_dir_refuses_other_identity(tmp_path):
     run(StubArc(), tmp_path, system="A")
     with pytest.raises(ValueError, match="checkpoint"):
-        run(StubArc(), tmp_path, system="B")
+        run(StubArc(), tmp_path, system="C")
 
 
 # ---- Task 16b: overrides_dir, config_path and replay_stage ----
@@ -1004,7 +1002,7 @@ class FullStub(StubArc):
         return ExitInfo(0, False, "", "")
 
 
-def run_full_(stub, tmp_path, system="B", agent=None, **kw):
+def run_full_(stub, tmp_path, system="C", agent=None, **kw):
     agent = agent or make_agent()[0]
     return arc_runner.run_full(system, "graph neural nets", 0, tmp_path / "full", cfg=cfg(), agent=agent,
                                launch=stub, kill=stub.kill, poll_s=0.01, docker=FakeDocker(), **kw)
@@ -1166,7 +1164,7 @@ def test_run_full_failed_stage_not_relaunched_on_resume(tmp_path):
 def test_B1_run_phase1_refuses_store_that_mismatches_manifest(tmp_path, seed_dir):
     from navigator.isolation.snapshot import LessonsStoreCorrupt
     (seed_dir / "lessons.jsonl").write_text('{"text": "edited after the freeze"}\n')
-    for system in ("B", "C"):
+    for system in ("C",):
         stub = StubArc()
         with pytest.raises(LessonsStoreCorrupt):
             run(stub, tmp_path / system, system=system)
@@ -1179,7 +1177,7 @@ def _crash_at_2(stage, *a):
         raise RuntimeError
 
 
-@pytest.mark.parametrize("system,refused", [("B", True), ("C", True), ("A", False)])
+@pytest.mark.parametrize("system,refused", [("C", True), ("A", False)])
 def test_B4_resume_refuses_B_C_snapshot_older_than_60_days(system, refused, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
     with pytest.raises(RuntimeError):

@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "build-lessons":
             p.add_argument("--seeds", type=int, default=1, help="seeds per dev topic (default 1)")
         else:
-            p.add_argument("--systems", help="DRY ONLY: comma list of A,S,B to run (default all three; A is required)")
+            p.add_argument("--systems", help="DRY ONLY: comma list of A,S to run (default both; A is required)")
             p.add_argument("--max-topics", type=int, help="DRY ONLY: run only the first N dry topics (default all)")
             p.add_argument("--seeds", help="DRY ONLY: a count N (seeds 0..N-1; 1 = seed 0) or a comma list of seeds "
                            "(default: base.yaml seeds)")
@@ -230,7 +230,7 @@ def _run(a) -> int:
     else:
         ns = systems or SYSTEMS
         ks = len(seeds) if seeds else cfg.seeds
-        n_arc = len({"A", "B"} & set(ns)) * len(topics) * ks
+        n_arc = len({"A"} & set(ns)) * len(topics) * ks
         print(estimate(cfg, n_arc, ("S" in ns) * len(topics) * ks, len(ns) * len(topics) * ks))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     deps = _make_deps(cfg, a.runs_dir, dry)

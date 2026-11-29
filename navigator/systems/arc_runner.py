@@ -43,7 +43,7 @@ from navigator.loop.regress import INPUT_STAGE, CaseOutcome, RegressionCase
 from navigator.loop.trace import Tracer, load_trace
 from navigator.schemas import parse_gap_list
 from navigator.topics.loader import topic_area
-from navigator.systems.factory import ROOT, Agent, get_agent
+from navigator.systems.factory import ROOT, Agent, get_agent, reject_dropped
 from navigator.types import FullRunResult, Gap, Paper, Phase1Result
 
 STAGE_NAMES = {1: "TOPIC_INIT", 2: "PROBLEM_DECOMPOSE", 3: "SEARCH_STRATEGY", 4: "LITERATURE_COLLECT",
@@ -103,7 +103,7 @@ class ShimPortInUse(RuntimeError):
 
 
 class EmptyLessonsStore(RuntimeError):
-    """B or C asked to run while navigator/lessons/dev_seed/ holds no lessons, so B would equal A."""
+    """C asked to run while navigator/lessons/dev_seed/ holds no lessons, so C would start from nothing."""
 
 
 class ConfigModelMismatch(ValueError):
@@ -115,8 +115,8 @@ class GapParseError(ValueError):
 
 
 class SnapshotTooOld(RuntimeError):
-    """A B/C run would resume from a snapshot older than MAX_SNAPSHOT_AGE_DAYS: ARC drops lessons older than about
-    90 days (their timestamps are re-stamped only when the snapshot is created), so B/C would silently lose them."""
+    """A C run would resume from a snapshot older than MAX_SNAPSHOT_AGE_DAYS: ARC drops lessons older than about
+    90 days (their timestamps are re-stamped only when the snapshot is created), so C would silently lose them."""
 
 
 MAX_SNAPSHOT_AGE_DAYS = 60  # well inside ARC's ~90-day lesson expiry (Task 21 B4)
@@ -128,7 +128,7 @@ def _utcnow():
 
 
 def _check_snapshot_age(system: str, run_dir: Path, ck: dict) -> None:
-    if system not in ("B", "C"):
+    if system != "C":
         return
     from datetime import datetime, timezone
     created = ck.get("snapshot_created")
@@ -331,7 +331,7 @@ def _open_checkpoint(system: str, topic: str, seed: int, run_dir: Path, override
 
 def _reset_lessons(snap: Path, run_dir: Path) -> None:
     # ARC appends lessons at the end of every launch; one launch per stage would otherwise feed a run's own
-    # lessons into its later stages (A must stay lessons-off, B/C must see only the frozen dev store).
+    # lessons into its later stages (A must stay lessons-off, C must see only the frozen dev store).
     shutil.rmtree(snap / "evolution")
     shutil.copytree(run_dir / "evolution_seed", snap / "evolution")
 
@@ -362,7 +362,7 @@ def _check_config_path(config_path: Path | None, states_dir: Path | None = None)
 
 
 def _check_lessons(system: str, allow_empty: bool) -> None:
-    """B/C: the store must match its MANIFEST.json (LessonsStoreCorrupt, always) and be non-empty (unless allowed)."""
+    """C: the store must match its MANIFEST.json (LessonsStoreCorrupt, always) and be non-empty (unless allowed)."""
     if system in ("A", HARVEST_VARIANT):
         return
     if not _snapshot.store_files() and not allow_empty:
@@ -384,6 +384,7 @@ def run_phase1(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config
     run's evolution/lessons.jsonl into that dir after the run, whatever its outcome. Refused for any other system.
     search_sources (scripts/dry_run.py only, D-T26): narrows the proxy's sources; the result then carries
     search_sources and nondefault_sources=True. None (every other caller) = the default pair, unmarked."""
+    reject_dropped(system)
     if harvest_lessons_into is not None and search_sources is not None:
         raise ValueError("search_sources cannot be combined with harvest_lessons_into")
     if harvest_lessons_into is None and system != HARVEST_VARIANT:
@@ -477,7 +478,7 @@ def _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll
         _open_checkpoint(system, topic, seed, run_dir, phase=phase)  # identity check before returning a result
         return model.model_validate_json(done.read_text())
     _check_lessons(system, allow_empty_lessons)
-    if (run_dir / "checkpoint.json").exists():  # a resume: refuse a B/C snapshot whose lessons may have expired
+    if (run_dir / "checkpoint.json").exists():  # a resume: refuse a C snapshot whose lessons may have expired
         _check_snapshot_age(system, run_dir, json.loads((run_dir / "checkpoint.json").read_text()))
     with _shim_session(cfg, agent, docker) as (shim, run_label):
         ck = _open_checkpoint(system, topic, seed, run_dir, overrides_dir, config_path, phase, cfg)
@@ -746,8 +747,9 @@ def run_full(system: str, topic: str, seed: int, run_dir: Path, *, cfg: Config |
     stages are "not_run", and the run is finished, never retried. A budget stop raises BudgetExceeded with the
     checkpoint saved (resumable); so does a long rate-limit (RateLimited). C's overrides apply to stages 1-8 only.
     paper_tex is stage-22/paper.tex, or None when stage 22 did not complete (its integrity rate is None)."""
-    if system not in ("A", "B", "C"):
-        raise ValueError(f"run_full runs A, B or C, not {system!r}")
+    reject_dropped(system)
+    if system not in ("A", "C"):
+        raise ValueError(f"run_full runs A or C, not {system!r}")
     return _run_arc(system, topic, seed, run_dir, cfg, agent, launch, kill, sleep, poll_s, stage_timeout_s,
                     max_pauses, docker, allow_empty_lessons, overrides_dir, config_path, states_dir,
                     FULL_STAGE_NAMES, "full", FullRunResult, _finish_full)

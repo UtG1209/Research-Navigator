@@ -98,7 +98,7 @@ Only if the team switches the agent to a local model (decisions.md D82, D85, D86
 
 Put `SEMANTIC_SCHOLAR_API_KEY` in `.env`. Without it, the Semantic Scholar source runs unauthenticated, at the lower free rate.
 
-## 4. The dev-seed lessons store (B and C) and the dev baseline (Task 19)
+## 4. The dev-seed lessons store (C) and the dev baseline (Task 19)
 
 Run these before labeling, in this order. None of them is run by the loop or the experiment. All three use the dev topics only and hold `runs/loop/loop.lock`, so they cannot run beside the loop or the experiment. `build-lessons` and `run-baseline` run in dry mode by default (dry topics, everything under `runs/loop/dry/`). A dry run still calls the LLMs, so it needs `--total-cap` too. Each command prints a cost and token estimate before it starts, and runs the leak guards (they make LLM and search calls) after its free checks and before the first run; a failed guard stops it before any run. A budget stop exits 3 and can be resumed: rerun with a raised cap.
 
@@ -116,11 +116,11 @@ Run these before labeling, in this order. None of them is run by the loop or the
    git add navigator/lessons/dev_seed && git commit -m "chore: frozen dev_seed lessons store"
    ```
 
-   Read the printed summary. For stages 1-8 ARC's lessons are failure and decision notes, so B may stay close to A. **UNVERIFIED LIVE**: nobody knows yet how many lessons this yields.
+   Read the printed summary. For stages 1-8 ARC's lessons are failure and decision notes, so C's starting store may carry little beyond A (system B was dropped for this reason, D92). **UNVERIFIED LIVE**: nobody knows yet how many lessons this yields.
 
    - The build refuses (LessonLeak, nothing written) a lesson that names the area of any topic outside the dev topics (areas from `navigator/topics/topics.json`).
    - Lessons that look like infrastructure failures (container, timeout, network) are kept and listed in `MANIFEST.json` under `infra_flagged`. Both team members review that list and record what to do in decisions.md before the dev baseline.
-   - The directory is made read-only (a-w). B and C copy only the file `MANIFEST.json` names, after checking its sha256; any mismatch, a missing manifest or a stray edit stops them with LessonsStoreCorrupt.
+   - The directory is made read-only (a-w). C copies only the file `MANIFEST.json` names, after checking its sha256; any mismatch, a missing manifest or a stray edit stops them with LessonsStoreCorrupt.
    - Crash recovery: the manifest is written first as `MANIFEST.pending.json`, then the store, then the manifest is renamed. If a crash leaves `MANIFEST.pending.json` next to `lessons.jsonl`, every reader refuses the store. Recover with (it finalizes only if the store's sha256 matches the pending record):
 
      ```
@@ -133,8 +133,8 @@ Run these before labeling, in this order. None of them is run by the loop or the
      1. Both team members read the named lesson's text and the topic it matched.
      2. Record in decisions.md which lessons to exclude and why (by their exact description). This is an exclusion list, decided before the rebuild.
      3. Rebuild the store with that exclusion applied. No code for this exists yet: implement it as a reviewed change that reads the recorded list, then rerun build-lessons. The leak check matches full area strings only, so a paraphrase passes; human review of the store, including infra_flagged, stays the real control.
-   - Lesson expiry: ARC drops lessons older than about 90 days. Lessons are re-stamped only when a run's snapshot is created, so a B or C run resumed long after its start would lose them. A B or C unit whose snapshot is older than 60 days is refused on resume (SnapshotTooOld): record it in decisions.md and start that unit in a new run dir.
-3. Dev baseline: S, A and B on the 10 dev topics, 3 seeds each (60 ARC runs plus 30 S runs), the future pools, and per-candidate judge scores with the current, not yet frozen, judge prompt. Output goes to `runs/loop/dev_baseline/`. A finished baseline is rerun only with `--new-baseline`, which archives the old directory. An unfinished one is resumed by rerunning the same command; `--new-baseline` refuses it, and only `--archive-unfinished` archives it and starts over. Nothing is deleted.
+   - Lesson expiry: ARC drops lessons older than about 90 days. Lessons are re-stamped only when a run's snapshot is created, so a C run resumed long after its start would lose them. A C unit whose snapshot is older than 60 days is refused on resume (SnapshotTooOld): record it in decisions.md and start that unit in a new run dir.
+3. Dev baseline: S and A on the 10 dev topics, 3 seeds each (30 ARC runs plus 30 S runs), the future pools, and per-candidate judge scores with the current, not yet frozen, judge prompt. Output goes to `runs/loop/dev_baseline/`. A finished baseline is rerun only with `--new-baseline`, which archives the old directory. An unfinished one is resumed by rerunning the same command; `--new-baseline` refuses it, and only `--archive-unfinished` archives it and starts over. Nothing is deleted.
 
    ```
    uv run python -m navigator.devbaseline run-baseline --live --confirm-live --total-cap 40
@@ -289,7 +289,7 @@ uv run python -m navigator.experiment_cli --confirm-live --total-cap 60 --per-ro
   uv run python -m navigator.experiment_cli --repair-attempts-log
   ```
 - A budget stop leaves it resumable. Rerun the same command with a raised cap, from the same commit.
-- If a B or C unit stops with SnapshotTooOld (its snapshot is older than 60 days; ARC would drop its lessons), that is a PROTOCOL DEVIATION. Starting the unit again in a new run dir is a re-roll, which the attempts log forbids (UnitFileMissing). Do not work around it. Record the deviation in decisions.md (unit, dates, cause) and show it in the report's limitations; the team decides whether the experiment result stands.
+- If a C unit stops with SnapshotTooOld (its snapshot is older than 60 days; ARC would drop its lessons), that is a PROTOCOL DEVIATION. Starting the unit again in a new run dir is a re-roll, which the attempts log forbids (UnitFileMissing). Do not work around it. Record the deviation in decisions.md (unit, dates, cause) and show it in the report's limitations; the team decides whether the experiment result stands.
 - Never delete files under `runs/loop/test_eval/` to get a new number.
 
 **UNVERIFIED LIVE**.

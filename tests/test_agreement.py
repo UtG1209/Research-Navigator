@@ -187,7 +187,7 @@ def test_partial_pair_failure_lists_missing_ids():
 
 # --- pairs ---
 
-SYSTEMS = ("S", "A", "B")
+SYSTEMS = ("S", "A")
 
 
 def fixture_inputs(topics=("t1", "t2"), systems=SYSTEMS, n_gaps=4, n_papers=30):
@@ -220,7 +220,7 @@ def test_pairs_stratified_across_systems_and_bins():
     assert len(pairs) == 48 and len({p.pair_id for p in pairs}) == 48
     cells = Counter((p.system, _bin(p.judge_score)) for p in pairs)
     assert set(cells) == {(s, b) for s in SYSTEMS for b in range(4)}
-    assert set(cells.values()) == {4}  # 48 / 12 strata, all available
+    assert set(cells.values()) == {6}  # 48 / 8 strata, all available
 
 
 def test_pairs_shortfall_redistributed():

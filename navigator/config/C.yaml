@@ -1,4 +1,4 @@
-# Condition C: B plus our loop. ARC config identical to B; the runner (navigator/systems/arc_runner.py)
+# Condition C: A plus our loop. ARC config identical to A; the runner (navigator/systems/arc_runner.py)
 # applies prompt overrides from the directory below for C only. The navigator key is stripped before ARC sees it.
 navigator:
   prompt_overrides_dir: navigator/loop/overrides/

@@ -22,7 +22,7 @@ No model is trained or fine-tuned. The agent changes only its own prompts and se
 
 ## Architecture in one paragraph
 
-ARC is a pinned submodule at `vendor/AutoResearchClaw`, run in a container. Our package `navigator/` wraps it: a date-filtered cached search layer, tracing, scoring (matcher, judge, stats), leak guards, stage evals, a regression suite, an improver and a keep/drop gate. Systems compared: S (single LLM prompt), A (stock ARC), B (ARC with its own cross-run lessons), C (B plus our loop). Phase 1 runs ARC stages 1-8 (gap-finding). Phase 2 runs stages 1-23 with an integrity check.
+ARC is a pinned submodule at `vendor/AutoResearchClaw`, run in a container. Our package `navigator/` wraps it: a date-filtered cached search layer, tracing, scoring (matcher, judge, stats), leak guards, stage evals, a regression suite, an improver and a keep/drop gate. Systems compared: S (single LLM prompt), A (stock ARC), C (A plus our loop; B, ARC with its own lessons, was dropped because it equals A in phase 1, D92). Phase 1 runs ARC stages 1-8 (gap-finding). Phase 2 runs stages 1-23 with an integrity check.
 
 ## Models and providers
 
@@ -36,7 +36,7 @@ ARC is a pinned submodule at `vendor/AutoResearchClaw`, run in a container. Our 
 2. `FuturePool`, the judge, the matcher, test-topic scores and `runs/overfit.jsonl` are never reachable from agent or improver code.
 3. The improver may edit only the allowlist: ARC prompt overrides and C's config values for stages 1-8. It sees stage-level failures and trace text only, never judge scores or rationale.
 4. These are read-only to the improver: `navigator/scoring/`, `guards/`, `loop/`, `topics/`, `integrity/`, the judge prompt, `threshold.json`, `runs/overfit.jsonl`.
-5. ARC lessons and caches are isolated per (system, topic, seed). B and C start from the frozen dev-only lessons store; A has lessons off.
+5. ARC lessons and caches are isolated per (system, topic, seed). C starts from the frozen dev-only lessons store; A has lessons off.
 6. The hit threshold, judge prompt and judge mode are frozen after hand-labeling (Task 12) and never changed.
 7. Noise repeats must bypass the LLM cache and vary the seed.
 8. C is evaluated at one round chosen by dev score alone, frozen before any test run.

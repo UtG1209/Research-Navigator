@@ -4,7 +4,7 @@ Inputs: system_outputs[system][topic] = list of gaps; pools[topic] = future pool
 {paper_id: judge score} dict per gap (JudgeResult.scores, same order as the gaps).
 - Dev topics only. If navigator/topics/split.json exists, every topic must be in its "dev" list (test or dry-run
   topics raise ValueError). If it does not exist yet, dev_topics must be passed and every topic must be in it.
-- Systems S, A and B only. C raises ValueError: C is tuned on dev judge scores, so its pairs would bias the threshold.
+- Systems S and A only. C raises ValueError: C is tuned on dev judge scores, so its pairs would bias the threshold.
 - Candidates: for each gap, the matcher's top-20 shortlist of the pool (what the judge actually sees) that has a
   judge score, at most 2 per gap per score bin (seeded choice), so a few gaps cannot fill the sparse high bins.
   Strata = (system, judge score bin); bins 1-3, 4-6, 7-8, 9-10. Each stratum is shuffled with random.Random(seed),
@@ -28,7 +28,7 @@ from navigator.scoring.matcher import top_k_similar
 from navigator.types import Gap, Paper
 
 SPLIT_PATH = Path(__file__).parents[1] / "topics" / "split.json"
-SYSTEMS = ("S", "A", "B")
+SYSTEMS = ("S", "A")
 BINS = ((1, 3), (4, 6), (7, 8), (9, 10))
 K = 20
 
@@ -154,7 +154,7 @@ def make_pairs(system_outputs: dict[str, dict[str, list[Gap]]], pools: dict[str,
                embedder=None, per_gap_bin: int = 2) -> list[Pair]:
     _guard("make_pairs")
     if bad := sorted(set(system_outputs) - set(SYSTEMS)):
-        raise ValueError(f"pairs come from systems S, A and B only; refused: {bad}")
+        raise ValueError(f"pairs come from systems S and A only; refused: {bad}")
     _check_topics({t for s in system_outputs.values() for t in s}, dev_topics, split_path)
     rng = random.Random(seed)
     strata: dict[tuple[str, int], list[Pair]] = {}

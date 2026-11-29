@@ -1,6 +1,6 @@
 """The held-out test-topic experiment (Task 17a, spec sections 6-8 rev 2, hard rules 2, 6, 8, 9). It runs ONCE.
 
-Systems A, S, B and C (C at the FROZEN round's state, read only) run phase 1 (stages 1-8) on the 10 test topics,
+Systems A, S and C (C at the FROZEN round's state, read only) run phase 1 (stages 1-8) on the 10 test topics,
 cfg.seeds seeds each; the post-T future pools are built; everything is scored with the FROZEN judge, threshold and
 mode; null baselines are scored per topic with the same pipeline. Only this module (test_topics) and the report read
 the test split; loop code never imports this module and this module never imports the orchestrator or the improver.
@@ -48,14 +48,14 @@ from navigator.scoring import freeze
 from navigator.scoring.metrics import MIN_POOL
 from navigator.scoring.null_baselines import null_gaps
 from navigator.systems.arc_runner import EmptyLessonsStore
-from navigator.systems.factory import ROOT
+from navigator.systems.factory import ROOT, reject_dropped
 from navigator.topics import loader
 from navigator.topics.loader import assert_split_frozen, assert_topics_frozen, load_split, topic_area
 from navigator.types import Gap, Paper, Scores
 
 __all__ = ["run_test_experiment", "test_topics", "TestEvalAlreadyRun", "MissingInput", "ExperimentResult"]
 log = logging.getLogger(__name__)
-SYSTEMS = ("A", "S", "B", "C")  # run order per (topic, seed): A first, S reads A's retrieved papers
+SYSTEMS = ("A", "S", "C")  # run order per (topic, seed): A first, S reads A's retrieved papers
 _SPEC_EXCLUDE = {"tpm", "tpd", "rpm"}  # rate limits: operational (D53)
 
 
@@ -187,6 +187,8 @@ def _refuse_done(out: Path) -> None:
 
 
 def _order(systems, seeds: int, cfg) -> list[str]:
+    for s in systems or ():
+        reject_dropped(s)
     if not systems or len(set(systems)) != len(systems) or not set(systems) <= set(SYSTEMS):
         raise ValueError(f"systems must be distinct members of {SYSTEMS}, got {systems!r}")
     if "A" not in systems:
@@ -229,14 +231,14 @@ def _preconditions(deps: ExperimentDeps, runs_dir: Path, order: list[str]) -> Fr
     assert_topics_frozen()
     deps.judge_frozen()
     state = load_frozen_state(runs_dir)  # verifies the snapshot hash and recomputes the dev-only selection
-    if {"B", "C"} & set(order) and not _snapshot.has_frozen_store():
-        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; B would equal A and C would not build on B")
+    if "C" in order and not _snapshot.has_frozen_store():
+        raise EmptyLessonsStore(f"{_snapshot.DEV_SEED} has no lessons; C would not start from the frozen dev store")
     check_caps(deps.spend.budgets)
     return state
 
 
 def run_test_experiment(deps: ExperimentDeps, *, runs_dir: Path, seeds: int = 3,
-                        systems: tuple[str, ...] = ("A", "B", "C", "S"), break_lock: bool = False) -> ExperimentResult:
+                        systems: tuple[str, ...] = ("A", "C", "S"), break_lock: bool = False) -> ExperimentResult:
     runs_dir = Path(runs_dir)
     out = runs_dir / "test_eval"
     order = _order(systems, seeds, deps.cfg)

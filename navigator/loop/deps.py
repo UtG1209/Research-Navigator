@@ -82,7 +82,7 @@ class LoopDeps(Protocol):
 
     def check_inputs(self, topics: list[str]) -> None: ...  # cheap: topics allowed, key papers available
 
-    def protocol(self) -> dict: ...  # sha256 of base/A/B yaml, judge prompt and frozen.json (protocol.json)
+    def protocol(self) -> dict: ...  # sha256 of base/A yaml, judge prompt and frozen.json (protocol.json)
 
     def judge_frozen(self) -> None: ...  # raise unless the judge contract matches frozen.json
 
@@ -170,7 +170,7 @@ class RealDeps:
         from navigator.scoring.judge import PROMPT_PATH
         from navigator.systems.factory import ROOT
         files = {"base_yaml": ROOT / "navigator/config/base.yaml", "a_yaml": ROOT / "navigator/config/A.yaml",
-                 "b_yaml": ROOT / "navigator/config/B.yaml", "judge_prompt": PROMPT_PATH, "frozen_json": FROZEN_PATH}
+                 "judge_prompt": PROMPT_PATH, "frozen_json": FROZEN_PATH}
         from navigator.config.loader import scientific_config_hash
         out = {f"{k}_sha256": hashlib.sha256(Path(v).read_bytes()).hexdigest() for k, v in files.items()
                if k != "base_yaml"}

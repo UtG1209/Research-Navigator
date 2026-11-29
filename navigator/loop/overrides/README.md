@@ -1,7 +1,7 @@
 # Prompt overrides for condition C
 
 Improver-editable guidance for ARC stages 1-8 (hard rule 3). Applied by `navigator/systems/arc_runner.py`
-for condition C only; A and B never see these files.
+for condition C only; A never sees these files.
 
 - One file per stage: `<stage_key>.md`, where `<stage_key>` is one of `topic_init`, `problem_decompose`,
   `search_strategy`, `literature_screen`, `knowledge_extract`, `synthesis`. (`hypothesis_gen` and

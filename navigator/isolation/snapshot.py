@@ -8,6 +8,8 @@ from typing import Literal
 
 import yaml
 
+from navigator.systems.factory import reject_dropped
+
 DEV_SEED = Path(__file__).resolve().parent.parent / "lessons" / "dev_seed"
 
 # ARC's other fetchers on the stage 1-8 path (docs/arc-hooks.md section 6). Seminal-paper injection and the
@@ -71,7 +73,8 @@ def snapshot_path(system: str, topic: str, seed: int, run_dir: Path) -> Path:
     return Path(run_dir) / f"{system}__{slug}-{h}__seed{seed}"
 
 
-def snapshot_for(system: Literal["A", "B", "C"], topic: str, seed: int, run_dir: Path) -> Path:
+def snapshot_for(system: Literal["A", "C"], topic: str, seed: int, run_dir: Path) -> Path:
+    reject_dropped(system)
     snap = snapshot_path(system, topic, seed, run_dir)
     if snap.exists() or snap.is_symlink():
         raise SnapshotExists(str(snap))  # never delete a finished run; the caller decides
@@ -105,7 +108,7 @@ def arc_llm_overrides(cfg) -> dict:
 
 
 def build_arc_config(system: str, snapshot_dir: Path, config_path: Path | None = None, cfg=None) -> dict:
-    """Condition config (config_path if given, else B/C yaml if present, else A) plus the isolation overrides;
+    """Condition config (config_path if given, else C yaml if present, else A) plus the isolation overrides;
     written to <snap>/arc_config.yaml. config_path is read as YAML data only (the loop passes a copy's C.yaml).
     cfg (the run's Config) sets the agent model and, on ollama, ARC's LLM timeout (arc_llm_overrides); without it
     the condition YAML's primary_model stays, and the runner's launch check refuses a mismatch."""

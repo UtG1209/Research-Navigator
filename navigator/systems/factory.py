@@ -16,6 +16,13 @@ from navigator.ratelimit import RateLimiter
 ROOT = Path(__file__).resolve().parent.parent.parent
 
 
+def reject_dropped(system: str) -> None:
+    """System B was dropped (decisions.md D92): ARC writes no lessons in stages 1-8 (D83), so B equals A."""
+    if system == "B":
+        raise ValueError("system B was dropped (D92): ARC writes no lessons in stages 1-8 (D83), so B equals A; "
+                         "valid systems are S, A and C")
+
+
 @dataclass
 class Agent:
     llm: LLM

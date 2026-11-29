@@ -137,6 +137,7 @@ def _check_experiment(out: Path) -> tuple[dict, dict]:
     for k in ("systems", "topics", "seeds", "frozen_state_sha256"):
         if k not in done:
             raise ReportBlocked(f"DONE.json has no {k!r}")
+    done["systems"] = [s for s in done["systems"] if s != "B"]  # an experiment run before B was dropped (D92)
     return proto, done
 
 
@@ -560,9 +561,10 @@ def _integrity_section(d: Data) -> list[str]:
 
 
 def _h3(d: Data) -> list[str]:
-    out = ["## H3 (exploratory, not confirmatory, no multiplicity correction): C vs B, A vs S", "",
-           "No significance is claimed for exploratory comparisons; the p values are descriptive only."]
-    for a, b in (("C", "B"), ("A", "S")):
+    out = ["## H3 (exploratory, not confirmatory, no multiplicity correction): A vs S", "",
+           "No significance is claimed for exploratory comparisons; the p values are descriptive only.",
+           "", "B omitted: ARC writes no lessons in stages 1-8 (D83), so B equals A"]
+    for a, b in (("A", "S"),):
         c, _, why = _cmp(d, a, b)
         out += ["", f"### {a} minus {b} (mean_match)", "", *_block(d, a, b, c, why)]
     return out
