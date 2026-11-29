@@ -151,3 +151,16 @@ Agent LLM is on Groq (open-source, old training cutoff) and the judge is Claude 
 3. Budget (USD) per run, per round and total, for the spend caps.
 4. Semantic Scholar API key available?
 5. Is Shaurya already working on parts of this (search layer, runner)? The module split above follows the proposal's ownership but we are building everything here.
+
+## 10c. Revision 3 (2026-11-29, decisions D90, D91, D92)
+
+Framing: the core is the self-improvement loop. Each round the improver makes one readable nudge in a named direction, and every nudge is logged. Real labeled data adds a second, judge-independent evaluation track. Option 2 of the three considered (report-only; guard metric in the gate; real labels as the objective) is the working choice, an assistant call until the team confirms: SYNERGY screening recall is a "must not get worse" check in the gate, SciFact is report-only. Real labels as the main objective was rejected because it would change H1.
+
+1. **Systems: S, A, C.** B is dropped. In phase 1 ARC writes no lessons (D83, zero lessons in stages 1-8 on 5 dry topics), so B equals A. The write-up says so. H3 becomes A vs S and C vs S, exploratory.
+2. **Direction ledger.** The improver proposal gains a `direction` field (a short plain-language label, at most 80 characters, angle brackets stripped). After every gate decision, `navigator/loop/ledger.py` appends one row to `runs/loop/direction_ledger.jsonl`: round, direction, changed path, diff sha256, kept or dropped, fixed-vocabulary reasons, dev gain. The ledger is scoring-side: the improver never reads it, only the existing fixed-vocabulary rejection reasons. The report prints it as a table (which directions helped).
+3. **Real-label adapters** in `navigator/reallabel/`, loading local files only (a separate fetch script, run by a human, downloads them; tests use fixtures):
+   - SYNERGY (CC0, include/exclude labels per record): a fixed-seed sample per review; the stage-5 screen's include set is scored for recall, precision and work saved over sampling. Sampling is capped because a stage-5 prompt is about 25K tokens and about 13 minutes on the local model.
+   - SciFact (claim, cited abstract, support/refute/none): a claim-support accuracy metric for a verifier callable, standing in for ARC stage 6 claim extraction. Report-only.
+   - Caveat, stated in the report: SYNERGY is mostly medical and not time-split, so it measures screening quality, not leakage-free discovery.
+4. **Gate extension.** `Scores` gains `real_screen_recall: float | None`. When config `loop.real_label_guard` is true, `decide` adds a fifth check: recall may not fall by more than k times its own noise; a missing value fails closed. Default false, because the ARC-stage-5 runner for SYNERGY needs Docker and is built later. Noise protocol metadata includes the flag, so toggling it invalidates old noise files.
+5. **Out of scope now:** the Docker runner that feeds SYNERGY records through ARC stage 5 (needs a live run), downloading the datasets, and any change to H1.
