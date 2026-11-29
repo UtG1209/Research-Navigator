@@ -5,7 +5,7 @@ import pytest
 from navigator.loop.gate import ScriptedApprover
 from navigator.loop.ledger import LedgerRow, append_row, clean_direction, read_rows
 from tests.test_orchestrate import BASE, FakeDeps, SLIGHT, go
-from tests.test_orchestrate import repo  # noqa: F401
+from tests.test_orchestrate import ready, repo  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 
