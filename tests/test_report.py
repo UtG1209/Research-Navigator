@@ -877,4 +877,4 @@ def test_loop_section_prints_ledger_table(tmp_path):
     assert _ledger(D) == []
     append_row(tmp_path / "ledger.jsonl", LedgerRow(round=2, direction="a|b", path="p", diff_sha256="x", kept=True,
                                                     reasons=[], gain=0.25))
-    assert "| 2 | a/b | yes | 0.250 |" in "\n".join(_ledger(D)) or "| 2 | a/b | yes |" in "\n".join(_ledger(D))
+    assert "| 2 | a/b | yes | 0.250 |" in _ledger(D)

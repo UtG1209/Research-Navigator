@@ -48,3 +48,22 @@ def test_orchestrate_ledger_dropped_and_vetoed(tmp_path, repo):
 def test_improver_and_evals_never_reference_ledger():
     for m in ("improver", "evals"):
         assert "ledger" not in (ROOT / f"navigator/loop/{m}.py").read_text().lower()
+
+
+def test_read_rows_torn_last_line_skipped_but_middle_raises(tmp_path, caplog):
+    p = tmp_path / "l.jsonl"
+    r = LedgerRow(round=1, direction="d", path="a", diff_sha256="x", kept=True, reasons=[], gain=None)
+    append_row(p, r)
+    with p.open("a") as f:
+        f.write('{"round": 2, "dir')
+    assert read_rows(p) == [r] and "unparseable" in caplog.text
+    with p.open("a") as f:
+        f.write("\n")
+    append_row(p, r)
+    with pytest.raises(ValueError):
+        read_rows(p)
+
+
+def test_ledger_row_cleans_direction_on_load():
+    r = LedgerRow(round=1, direction="<x>\n y", path="a", diff_sha256="x", kept=True, reasons=[], gain=None)
+    assert r.direction == "x y"
