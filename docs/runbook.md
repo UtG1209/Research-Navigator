@@ -304,6 +304,13 @@ git commit -m "chore: test experiment records"
 
 These commits touch only `runs/`, so the report treats the moved HEAD as a note, not a red flag. Gap texts (`gaps/`, `nulls/`) and ARC working dirs stay git-ignored on purpose.
 
+## 12a. Real-label track (optional, report-only)
+
+- A human downloads the SYNERGY CSVs and a SciFact set converted to JSONL; the adapters in `navigator/reallabel/` read them.
+- The Docker runner that feeds these records through ARC stage 5 is NOT built yet, so the pipeline cannot produce real-label numbers. Until it exists, `loop.real_label_guard` stays `false`.
+- Results go in `runs/loop/reallabel.json` (format in the `navigator/report.py` docstring). Absent file: the report prints "real-label track not run".
+- SYNERGY is mostly medical and not time-split: it measures screening quality, not leakage-free discovery. SciFact is report-only; SYNERGY is a guard, not the objective.
+
 ## 13. The report
 
 ```

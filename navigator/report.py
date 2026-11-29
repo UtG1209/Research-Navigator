@@ -8,6 +8,9 @@ no LLM, no network, no scoring. Together with experiment.py it is the only modul
 load() fails closed (ReportBlocked) when the results cannot be trusted at all; softer problems (attempts log not
 clean, git state, judge validity, missing guard record) become red flags that the report prints loudly. Every number
 is computed on ONE analysis set: the test topics where all systems and both null baselines have valid results.
+Optional real-label results come from <runs>/reallabel.json (written by a human or a later runner), top-level keys
+are system ids (A, C, S): {"A": {"synergy": {"<review>": {"recall", "precision", "work_saved": float|null, "n": int}},
+"scifact": {"accuracy", "support_recall": float|null, "n": int}}}. Absent file: "real-label track not run".
 Paths are printed repo-relative (or as <outside-repo>/<name>), never absolute.
 """
 import hashlib
@@ -636,6 +639,27 @@ def _ledger(d: Data) -> list[str]:
               for r in rows], ""]
 
 
+REAL_CAVEAT = ("SYNERGY is mostly medical and not time-split: it measures screening quality, not leakage-free "
+               "discovery. Real-label results are report-only for SciFact and a guard (not the objective) for SYNERGY.")
+
+
+def _real_label(d: Data) -> list[str]:
+    f = d.runs_dir / "reallabel.json"
+    if not f.exists():
+        return ["real-label track not run"]
+    try:
+        data = json.loads(f.read_text())
+        syn = [f"| {s} | {rev} | {_f(m.get('recall'))} | {_f(m.get('precision'))} | {_f(m.get('work_saved'))} | "
+               f"{m.get('n')} |" for s, v in data.items() for rev, m in v.get("synergy", {}).items()]
+        sci = [f"| {s} | {_f(m.get('accuracy'))} | {_f(m.get('support_recall'))} | {m.get('n')} |"
+               for s, v in data.items() if (m := v.get("scifact"))]
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        return [f"real-label file unreadable ({type(e).__name__}); section skipped.", "", REAL_CAVEAT]
+    return ["SYNERGY screening (per system and review):", "", "| system | review | recall | precision | work saved | n |",
+            "|---|---|---|---|---|---|", *syn, "", "SciFact claim verification:", "",
+            "| system | accuracy | support recall | n |", "|---|---|---|---|", *sci, "", REAL_CAVEAT]
+
+
 def _loop(d: Data) -> list[str]:
     done = [r for r in d.loop_rows if r.get("step") == "done"]
     dropped = [r for r in done if r.get("outcome") == "dropped"]
@@ -756,7 +780,7 @@ def build_report(runs_dir: Path, *, repo_root: Path) -> str:
     head = ["# Research Navigator: phase-1 results (test topics)", "",
             f"Generated only from files under {_show(d.runs_dir, d.repo_root)}; red flags: {len(d.red_flags)} (listed under Experiment "
             "integrity).", ""]
-    parts = [_h1(d), _integrity_section(d), _h3(d), _systems(d), _loop(d), _judge(d), _limitations(d),
+    parts = [_h1(d), _integrity_section(d), _h3(d), _systems(d), _loop(d), ["## Real-label track", "", *_real_label(d)], _judge(d), _limitations(d),
              ["## H2: phase 2, not run", "", "H2: phase 2, not run (integrity failure rate, A vs C; Task 18)."],
              _repro(d)]
     return "\n".join(head + [x for p in parts for x in (*p, "")])

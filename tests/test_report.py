@@ -878,3 +878,21 @@ def test_loop_section_prints_ledger_table(tmp_path):
     append_row(tmp_path / "ledger.jsonl", LedgerRow(round=2, direction="a|b", path="p", diff_sha256="x", kept=True,
                                                     reasons=[], gain=0.25))
     assert "| 2 | a/b | yes | 0.250 |" in _ledger(D)
+
+
+def test_real_label_section_absent_present_malformed(tmp_path):
+    from navigator.report import _real_label
+
+    class D:
+        runs_dir = tmp_path
+
+    assert _real_label(D) == ["real-label track not run"]
+    (tmp_path / "reallabel.json").write_text(json.dumps({
+        "A": {"synergy": {"Nagtegaal": {"recall": 0.9, "precision": None, "work_saved": 0.5, "n": 10}},
+              "scifact": {"accuracy": 0.7, "support_recall": None, "n": 20}}}))
+    txt = "\n".join(_real_label(D))
+    assert "| A | Nagtegaal | 0.900 | n/a | 0.500 | 10 |" in txt and "| A | 0.700 | n/a | 20 |" in txt
+    assert "SYNERGY is mostly medical and not time-split" in txt
+    for bad in ("{not json", "[1]", json.dumps({"A": {"synergy": 3}})):
+        (tmp_path / "reallabel.json").write_text(bad)
+        assert "unreadable" in "\n".join(_real_label(D))

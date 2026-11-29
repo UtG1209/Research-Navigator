@@ -26,8 +26,8 @@ ARC is a pinned submodule at `vendor/AutoResearchClaw`, run in a container. Our 
 
 ## Models and providers
 
-- Agent LLM: Groq, open-source model with an old training cutoff (default `llama-3.3-70b-versatile`, to be verified).
-- Judge LLM: Anthropic Claude (default `claude-haiku-5-5`, to be verified). Must stay a different provider from the agent.
+- Agent LLM: local `qwen3:8b` through Ollama (see `navigator/config/base.yaml`; the committed base.yaml may still say Groq until the local edit lands). Open-source model with an old training cutoff.
+- Judge LLM: Claude Haiku via the Anthropic key (default `claude-haiku-5-5`, to be verified). Must stay a different provider from the agent.
 - Config lives in `navigator/config/base.yaml`. The loader rejects same-provider setups, a model cutoff less than 3 months before T, and a scoring date less than 12 months after T.
 
 ## Hard rules that protect the science
@@ -47,7 +47,8 @@ ARC is a pinned submodule at `vendor/AutoResearchClaw`, run in a container. Our 
 
 ```
 vendor/AutoResearchClaw/   pinned ARC submodule
-navigator/                 our package (config, search, systems, scoring, guards, labeling, loop, integrity, isolation)
+navigator/                 our package (config, search, systems, scoring, guards, labeling, loop incl. the direction ledger, integrity, isolation)
+navigator/reallabel/       real-label track: SYNERGY and SciFact adapters, screening metrics
 tests/                     pytest, mirrors navigator/
 docs/superpowers/          specs and plans
 docs/arc-hooks.md          verified ARC patch points (Task 1)
@@ -67,7 +68,7 @@ Filled in as tasks land. Planned:
 - Test-topic experiment (once, after the loop is frozen): `uv run python -m navigator.experiment_cli --confirm-live --total-cap <usd>`
 - Results report (reads files only, after the experiment's DONE.json): `uv run python -m navigator.report_cli` (writes `runs/loop/report.md`; exit 2 if blocked). Real-run order: `docs/runbook.md`
 
-Secrets (`GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`) live in `.env`, which is git-ignored. Never commit them.
+Secrets (`GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`, `OPENALEX_API_KEY`) live in `.env`, which is git-ignored. Never commit them.
 
 ## Conventions
 
