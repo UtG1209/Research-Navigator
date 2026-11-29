@@ -1,0 +1,7 @@
+record_id,title,abstract,label_included
+r1,Title one,"Abstract, with comma",1
+r2,Title two,Abstract two,1
+r3,Title three,Abstract three,1
+r4,Title four,Abstract four,0
+r5,Title five,Abstract five,0
+r6,Title six,Abstract six,0
