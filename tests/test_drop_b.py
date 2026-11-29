@@ -50,8 +50,9 @@ def test_experiment_deps_rejects_b():
         ExperimentDeps.run_system(object(), "B", "t", "area", 0, None)
 
 
-def test_cli_rejects_b_systems():
-    assert blcli.main(["run-baseline", "--dry-run", "--systems", "A,B,S", "--total-cap", "5"]) == 2
+def test_cli_rejects_b_systems_with_d92_text(capsys):
+    assert blcli.main(["run-baseline", "--systems", "A,B,S", "--total-cap", "5"]) == 2
+    assert "system B was dropped (D92)" in capsys.readouterr().err
 
 
 def test_protocol_has_no_b_yaml():

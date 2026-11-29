@@ -32,7 +32,7 @@ from navigator.loop.trace import context_summary
 from navigator.labeling.make_pairs import PromptMismatch, StaleLabelingInputs
 from navigator.loop.state import LoopLocked, ProtocolChanged, ProtocolFileCorrupt, SpendCapMissing, loop_dir
 from navigator.systems.arc_runner import EmptyLessonsStore, ShimPortInUse
-from navigator.systems.factory import ROOT
+from navigator.systems.factory import ROOT, reject_dropped
 from navigator.topics.loader import TopicNotAllowed
 
 class PreflightError(RuntimeError):
@@ -206,6 +206,12 @@ def _run(a) -> int:
                 return 2
         if a.systems is not None:
             systems = tuple(x.strip() for x in a.systems.split(","))
+            if "B" in systems:
+                try:
+                    reject_dropped("B")
+                except ValueError as e:
+                    print(f"refusing: {e}", file=sys.stderr)
+                    return 2
             if not systems or len(set(systems)) != len(systems) or not set(systems) <= set(SYSTEMS) or "A" not in systems:
                 print(f"refusing: --systems must be distinct members of {SYSTEMS} (never C) and include A, "
                       f"got {a.systems!r}", file=sys.stderr)
