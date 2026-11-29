@@ -22,11 +22,13 @@ from navigator.loop.allowlist import (
     safe_path,
 )
 from navigator.loop.evals import _COST, _FORBIDDEN, _ID, ImproverView, ViewLeak, _check_strict, check_ids
+from navigator.loop.state import clean_direction
 from navigator.systems.factory import ROOT, get_agent
 
 PROMPT_PATH = Path(__file__).with_name("improver_prompt.txt")
 MAX_SURFACE_CHARS = 20_000
 MAX_RATIONALE_CHARS = 1000
+_DIRECTION = re.compile(r"^[ \t]*direction[ \t]*:[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)
 _FENCE = re.compile(r"```([\w-]*)[ \t]*\n(.*?)```", re.DOTALL)
 
 
@@ -68,6 +70,7 @@ def _check_llm(llm: LLM, cfg: Config) -> None:
 class Proposal:
     diff: str
     rationale: str
+    direction: str = "unspecified"
 
 
 def improver_llm(cfg: Config | None = None) -> LLM:
@@ -172,6 +175,9 @@ def propose_change(view: ImproverView, llm: LLM, *, round_index: int, prior_reje
     if len(fences) != 1 or fences[0].group(1).lower() not in ("diff", "patch"):
         raise ProposalParseError(f"expected exactly one ```diff block, found {len(fences)} fenced block(s)")
     m = fences[0]
-    rationale = (text[:m.start()] + text[m.end():]).strip()[:MAX_RATIONALE_CHARS]
+    rationale = (text[:m.start()] + text[m.end():])
+    d = _DIRECTION.search(rationale)
+    direction = clean_direction(d.group(1)) if d else "unspecified"
+    rationale = _DIRECTION.sub("", rationale, count=1).strip()[:MAX_RATIONALE_CHARS]
     _check_rationale(rationale)
-    return Proposal(diff=m.group(2).rstrip("\n") + "\n", rationale=rationale)  # blank lines before the fence
+    return Proposal(diff=m.group(2).rstrip("\n") + "\n", rationale=rationale, direction=direction)  # blank lines before the fence

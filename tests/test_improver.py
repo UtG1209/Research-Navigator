@@ -301,3 +301,11 @@ def test_check_view_id_line_with_judge_word_refused(repo):
         with pytest.raises(ViewLeak):
             propose_change(ImproverView(v + forged), llm, round_index=1, repo_root=repo, cfg=CFG)
     assert t.calls == []
+
+
+def test_proposal_direction_cleaned_and_defaulted(repo):
+    llm, _ = fake_llm("direction: <x>name  methods\n" + REPLY)
+    prop = propose_change(view(), llm, round_index=1, repo_root=repo)
+    assert prop.direction == "x name methods" and "direction" not in prop.rationale.lower()
+    llm, _ = fake_llm(REPLY)
+    assert propose_change(view(), llm, round_index=1, repo_root=repo).direction == "unspecified"

@@ -41,6 +41,7 @@ from navigator.loop.gate import (METRICS, VOCABULARY, HumanApprover, count_vetoe
                                  improver_safe_reasons, log_decision)
 from navigator.loop.improver import Proposal, ProposalParseError, _check_llm, propose_change
 from navigator.loop.noise import NoiseResult
+from navigator.loop.ledger import LedgerRow, append_row, read_rows
 from navigator.loop.regress import CaseOutcome, RegressionCase, add_failures, case_id, run_regression
 from navigator.loop.state import (OVERRIDES_REL, LoopAlreadyFrozen, ProtocolChanged,
                                   SpendCapMissing, StateMismatch, append_round, apply_state, atomic_write_text,
@@ -216,7 +217,8 @@ def _proposal(out: Path, n: int, view, deps, prior, repo_root) -> Proposal:
     deps.spend.new_run()  # the improver call is not charged to the last run's per-run bucket (M-5)
     prop = propose_change(view, deps.improver_llm(), round_index=n, prior_rejected=prior, repo_root=repo_root,
                           cfg=deps.cfg)
-    atomic_write_text(p, json.dumps({"diff": prop.diff, "rationale": prop.rationale}))
+    atomic_write_text(p, json.dumps({"diff": prop.diff, "rationale": prop.rationale,
+                                    "direction": prop.direction}))
     return prop
 
 
@@ -307,6 +309,12 @@ def _round(n, deps, out, ph, repo_root, topics, seeds, noise, prior, approver, d
             decision = decide(before.scores(), after.scores(), noise, suite, human, **kw)
         verify_unchanged_outside_allowlist(copy, manifest)
         log_decision(out / "vetoes.jsonl", n, decision, human, prop.diff)
+        sha = hashlib.sha256(prop.diff.encode()).hexdigest()
+        if not any((r.round, r.diff_sha256) == (n, sha) for r in read_rows(out / "ledger.jsonl")):  # resume-safe
+            append_row(out / "ledger.jsonl", LedgerRow(  # dev gain only
+                round=n, direction=prop.direction, diff_sha256=sha, kept=decision.keep, gain=decision.gain,
+                path=", ".join(sorted(str(Path(c).relative_to(copy)) if Path(c).is_relative_to(copy) else str(c)
+                                      for c in changed)), reasons=improver_safe_reasons(decision)))
         outcome = "kept" if decision.keep else "vetoed" if human == "veto" else "dropped"
         details = {"gain": decision.gain, "margin": decision.margin, "checks": decision.checks,
                    "before": before.means(), "after": after.means(), "se": dict(noise.se_by_metric),

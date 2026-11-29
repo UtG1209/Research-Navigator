@@ -7,6 +7,7 @@ Layout of the loop dir (runs_dir, or runs_dir/dry for a dry run; a dry run never
   frozen_round.json        written once: the round chosen by dev mean_match alone, before any test run
 A state is the content of the override files (README.md excluded) and C.yaml; its sha256 names it.
 """
+import re
 import contextlib
 import hashlib
 import json
@@ -406,3 +407,13 @@ def loop_lock(dir_: Path, break_lock: bool = False):
                 path.unlink()
         except (OSError, ValueError):
             pass
+
+
+MAX_DIRECTION = 80
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def clean_direction(text: str) -> str:
+    """Strip angle brackets (to spaces) and control chars, collapse whitespace, cap at 80 chars."""
+    t = _CTRL.sub(" ", text.replace("<", " ").replace(">", " "))
+    return " ".join(t.split())[:MAX_DIRECTION].strip() or "unspecified"

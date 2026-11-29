@@ -28,4 +28,4 @@ with "a/" and "b/" path prefixes, for example:
 
 For a new file use "--- /dev/null" and "@@ -0,0 +1,N @@". Plain text only. Keep the diff small.
 Before the diff, explain in a few sentences which problem in the report the change addresses and why it should
-help. Give exactly one diff block and nothing after it.
+help. Start with one line "direction: <label>" naming the kind of change in at most 8 words. Give exactly one diff block and nothing after it.

@@ -865,3 +865,16 @@ def test_legacy_experiment_with_b_still_loads_and_b_is_omitted(tree, monkeypatch
     r = tree().report()
     assert "B omitted: ARC writes no lessons in stages 1-8 (D83), so B equals A" in r
     assert not any(x.startswith("| B |") for x in r.splitlines()) and "C minus B" not in r
+
+
+def test_loop_section_prints_ledger_table(tmp_path):
+    from navigator.loop.ledger import LedgerRow, append_row
+    from navigator.report import _ledger
+
+    class D:
+        runs_dir = tmp_path
+
+    assert _ledger(D) == []
+    append_row(tmp_path / "ledger.jsonl", LedgerRow(round=2, direction="a|b", path="p", diff_sha256="x", kept=True,
+                                                    reasons=[], gain=0.25))
+    assert "| 2 | a/b | yes | 0.250 |" in "\n".join(_ledger(D)) or "| 2 | a/b | yes |" in "\n".join(_ledger(D))

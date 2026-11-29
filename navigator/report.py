@@ -23,6 +23,7 @@ from pathlib import Path
 from navigator.config.loader import JudgeValidationConfig
 from navigator.labeling import agreement
 from navigator.loop import gate
+from navigator.loop.ledger import read_rows
 from navigator.loop.state import atomic_write_text, load_frozen_state, load_states, protocol_hash
 from navigator.scoring import freeze
 from navigator.scoring.judge import PROMPT_PATH
@@ -625,6 +626,16 @@ _REGRESSION_REASONS = {gate.SUITE_FAILED, gate.SUITE_INCOMPLETE, gate.SUITE_EMPT
                        "regression replay unavailable"}  # orchestrate.REPLAY_UNAVAILABLE (orchestrate not imported)
 
 
+def _ledger(d: Data) -> list[str]:
+    rows = read_rows(d.runs_dir / "ledger.jsonl")
+    if not rows:
+        return []
+    return ["Directions tried (dev gain only, from ledger.jsonl):", "", "| round | direction | kept | gain |",
+            "|---|---|---|---|",
+            *[f"| {r.round} | {r.direction.replace('|', '/')} | {'yes' if r.kept else 'no'} | {_f(r.gain)} |"
+              for r in rows], ""]
+
+
 def _loop(d: Data) -> list[str]:
     done = [r for r in d.loop_rows if r.get("step") == "done"]
     dropped = [r for r in done if r.get("outcome") == "dropped"]
@@ -643,6 +654,7 @@ def _loop(d: Data) -> list[str]:
            *[f"  - round {r['round']} vetoed (diff {r.get('diff_sha256', '')[:12]})" for r in vetoes],
            f"- budget stops: {sum(r.get('step') == 'stopped' for r in d.loop_rows)}",
            "- a round dropped for both a metric and a regression reason counts in both lines", "",
+           *_ledger(d),
            "Dev trajectory (dev mean_match of each accepted state, from states/):", "",
            "| accepted state (round) | dev mean_match |", "|---|---|",
            *[f"| {s['round']} | {_f(s['dev_metrics'].get('mean_match'))} |" for s in d.states], "",
