@@ -82,6 +82,13 @@ def _labels(path) -> list[Label]:
     return [Label(**json.loads(ln)) for ln in Path(path).read_text().splitlines() if ln.strip()]
 
 
+def _json_safe(o):
+    """NaN (undefined kappa or Spearman) -> None so the report is valid JSON."""
+    if isinstance(o, dict):
+        return {k: _json_safe(v) for k, v in o.items()}
+    return None if isinstance(o, float) and o != o else o
+
+
 def pilot_report(blind_path, key_path, labels_a_path, labels_b_path) -> dict:
     """Pure: reads four files, writes none. Judge scores are the array-mode scores in the key."""
     from navigator.config.loader import load_config
@@ -101,11 +108,11 @@ def pilot_report(blind_path, key_path, labels_a_path, labels_b_path) -> dict:
                                provider=cfg.judge.provider)
     except ValueError as e:  # all or no positives: no fit possible
         thr = {"threshold": None, "error": str(e)}
-    return {"provisional": True, "not_for_freeze": True, "n_pairs": len(ids),
+    return _json_safe({"provisional": True, "not_for_freeze": True, "n_pairs": len(ids),
             "kappa_quadratic": rep["human_human_kappa_quadratic"],
             "judge_vs_mean_annotator_spearman": rep["judge_human_spearman"],
             "n_positives": rep["n_positives"], "human_positive_min": rules.human_positive_min,
-            "provisional_threshold": thr}
+            "provisional_threshold": thr})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -122,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
         r.add_argument(arg, required=True)
     a = ap.parse_args(argv)
     if a.cmd == "pilot-report":
-        print(json.dumps(pilot_report(a.blind, a.key, a.labels_a, a.labels_b), indent=2))
+        print(json.dumps(pilot_report(a.blind, a.key, a.labels_a, a.labels_b), indent=2, allow_nan=False))
         return 0
     from navigator.labeling import cli
     if a.out_dir.resolve().name != "pilot":

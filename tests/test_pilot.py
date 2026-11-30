@@ -134,3 +134,57 @@ def test_pilot_report_values_and_no_writes(tmp_path):
     assert 0.9 < r["kappa_quadratic"] <= 1 and r["judge_vs_mean_annotator_spearman"] > 0.9
     assert r["provisional_threshold"]["threshold"] in range(1, 11)
     assert sorted(p.name for p in d.iterdir()) == before and not (ROOT / "labeling/frozen.json").exists()
+
+
+# --- review fixes ---
+
+def test_copied_out_pilot_key_with_renamed_labeler_is_refused(tmp_path, capsys):
+    runs = _baseline(tmp_path)
+    out = tmp_path / "pilot"
+    assert pilot.main(["pilot-pairs", "--runs-dir", str(runs), "--out-dir", str(out), "--n", "6"]) == 0
+    assert json.loads((out / "pairs_key.json").read_text())["pilot"] is True
+    blind_ids = [p["pair_id"] for p in json.loads((out / "pairs_blind.json").read_text())]
+    d = tmp_path / "copied"
+    d.mkdir()
+    for n in ("pairs_blind.json", "pairs_key.json"):
+        (d / n).write_text((out / n).read_text())
+    for who in ("ann1", "ann2"):
+        (d / f"labels_{who}.jsonl").write_text("".join(
+            json.dumps({"pair_id": i, "labeler": who, "score": 5}) + "\n" for i in blind_ids))
+    for cmd in ("validate", "freeze"):
+        assert cli.main([cmd, *_args(d, "ann1", "ann2"), *(["--mode", "array"] if cmd == "freeze" else [])]) == 2
+        assert "pilot" in capsys.readouterr().err
+
+
+def test_non_pilot_key_and_ancestor_pilot_dir_not_refused(tmp_path):
+    d = _pair_files(tmp_path / "pilot" / "work", "ann1", "ann2") if (tmp_path / "pilot" / "work").mkdir(parents=True) is None else None
+    assert cli.refuse_pilot([d / "pairs_key.json", d / "pairs_blind.json"], [d / "labels_ann1.jsonl"]) is None
+
+
+@pytest.mark.parametrize("name", ["Model-x", " model-x", "model_x", "MODEL_x"])
+def test_model_name_variants_refused(tmp_path, name):
+    f = tmp_path / "labels_ann1.jsonl"
+    f.write_text(json.dumps({"pair_id": "p0", "labeler": name, "score": 5}) + "\n")
+    assert cli.refuse_pilot([], [f])
+
+
+@pytest.mark.parametrize("a,b", [([8] * 12, [9] * 12), ([2] * 12, [3] * 12)])
+def test_report_all_positive_or_negative_is_valid_json(tmp_path, a, b):
+    d = _pair_files(tmp_path, "model-a", "model-b", sub="pilot")
+    for who, sc in (("model-a", a), ("model-b", b)):
+        (d / f"labels_{who}.jsonl").write_text("".join(
+            json.dumps({"pair_id": f"p{i}", "labeler": who, "score": s}) + "\n" for i, s in enumerate(sc)))
+    r = pilot.pilot_report(d / "pairs_blind.json", d / "pairs_key.json", d / "labels_model-a.jsonl",
+                           d / "labels_model-b.jsonl")
+    json.dumps(r, allow_nan=False)
+    assert r["provisional_threshold"]["threshold"] is None and r["judge_vs_mean_annotator_spearman"] is None
+
+
+def test_export_refuses_non_dev_topic(tmp_path):
+    runs = _baseline(tmp_path)
+    test_t = json.loads((ROOT / "navigator/topics/split.json").read_text())["test"][0]
+    g = runs / "dev_baseline" / "gaps" / "A"
+    (g / test_t).mkdir()
+    (g / test_t / "seed0.json").write_text(json.dumps({"gaps": []}))
+    with pytest.raises(pilot.PilotInputError, match="dev topics only"):
+        pilot.export_pilot_inputs(runs, tmp_path / "i.json")

@@ -201,14 +201,14 @@ def _create(path: Path, obj) -> None:
 
 
 def write_pair_files(pairs: list[Pair], salt: str, out_dir: Path | str, prompt_sha256: str | None = None,
-                     contract: dict | None = None) -> tuple[Path, Path]:
+                     contract: dict | None = None, pilot: bool = False) -> tuple[Path, Path]:
     """contract: judge_py_sha256, judge_provider, judge_model of the scores (from the export); None for the
     three-file form, which freeze then refuses."""
     out_dir = Path(out_dir)
     blind, key = out_dir / "pairs_blind.json", out_dir / "pairs_key.json"
     if blind.exists() or key.exists():
         raise FileExistsError(f"{blind} or {key} already exists")
-    _create(key, {"salt": salt, "prompt_sha256": prompt_sha256,
+    _create(key, {"salt": salt, **({"pilot": True} if pilot else {}), "prompt_sha256": prompt_sha256,
                   **{k: (contract or {}).get(k) for k in CONTRACT_FIELDS}, "pairs": {p.pair_id: {k: getattr(p, k) for k in KEY_FIELDS} for p in pairs}})
     _create(blind, [{k: getattr(p, k) for k in BLIND_FIELDS} for p in pairs])
     return blind, key

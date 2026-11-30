@@ -97,17 +97,35 @@ def pair_mode_scores(blind_path: Path | str, key_path: Path | str, llm) -> dict[
     return out
 
 
+def _in_pilot_dir(p: Path) -> bool:
+    """A `pilot` directory part, judged relative to the repo root when the file is inside it (so an ancestor of the
+    checkout named pilot does not count); outside the repo only the immediate parent counts."""
+    p = Path(p).resolve()
+    try:
+        parts = p.relative_to(ROOT).parts[:-1]
+    except ValueError:
+        parts = p.parts[-2:-1]
+    return any(x.casefold() == "pilot" for x in parts)
+
+
 def refuse_pilot(paths: list, label_paths: list) -> str | None:
-    """Why the real validate/freeze must not read these files (D95), else None: any path under a `pilot` directory,
-    or any labeler name (file name or inside the file) starting with `model-`."""
+    """Why the real validate/freeze must not read these files (D95), else None: a path under a `pilot` directory,
+    a pairs key or blind file marked "pilot": true (survives copying out of pilot/), or any labeler name (file name
+    or inside the file) starting with `model-` or `model_` after strip and casefold."""
     for p in filter(None, paths):
-        if any(part.casefold() == "pilot" for part in Path(p).resolve().parts):
+        if _in_pilot_dir(p):
             return f"{p} is under a pilot directory; pilot files are never frozen"
+        try:
+            d = json.loads(Path(p).read_text()) if Path(p).suffix == ".json" else None
+        except (OSError, ValueError):
+            d = None
+        if isinstance(d, dict) and d.get("pilot"):
+            return f"{p} is marked pilot: pilot pairs are never validated or frozen"
     for p in label_paths:
         names = {Path(p).name.removeprefix("labels_").removesuffix(".jsonl")}
         if Path(p).exists():
             names |= {x.labeler for x in read_labels(p)}
-        if bad := sorted(n for n in names if n.strip().casefold().startswith("model-")):
+        if bad := sorted(n for n in names if n.strip().casefold().startswith(("model-", "model_"))):
             return f"{p} holds labels from {bad}: model-annotated labels are never validated or frozen"
     return None
 
@@ -200,13 +218,13 @@ def main(argv: list[str] | None = None) -> int:
     from navigator.config.loader import Budgets, load_config
     if a.cmd == "make-pairs":
         load = lambda p: json.loads(Path(p).read_text())  # noqa: E731
-        prompt_sha = contract = None  # the three-file form cannot prove its judge: freeze refuses its pairs
+        prompt_sha = contract = pilot = None  # the three-file form cannot prove its judge: freeze refuses its pairs
         if a.inputs:
             cfg = load_config(ROOT / "navigator/config/base.yaml")  # the current judge provider and model
             try:
                 inputs = load(a.inputs)
                 assert_inputs_match_contract(inputs, PROMPT_PATH, cfg.judge.provider, cfg.judge.model)
-                prompt_sha = inputs["prompt_sha256"]
+                prompt_sha, pilot = inputs["prompt_sha256"], bool(inputs.get("pilot"))
                 contract = {k: inputs[k] for k in freeze.CONTRACT_FIELDS}
             except StaleLabelingInputs as e:
                 print(f"refusing: {e}", file=sys.stderr)
@@ -221,7 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         salt = secrets.token_hex(16)
         pairs = make_pairs(outputs, pools, judge_scores, n=a.n, seed=a.seed, salt=salt,
                            dev_topics=a.dev_topics.split(",") if a.dev_topics else None)
-        blind, key = write_pair_files(pairs, salt, a.out_dir, prompt_sha256=prompt_sha, contract=contract)
+        blind, key = write_pair_files(pairs, salt, a.out_dir, prompt_sha256=prompt_sha, contract=contract,
+                                  pilot=bool(pilot))
         print(f"wrote {len(pairs)} pairs: {blind} (give to labelers) and {key} (do not give to labelers)")
         return 0
     if a.cmd == "label":
