@@ -38,6 +38,13 @@ Kept up to date by the assistant. Facts only; every number below was read from a
 - Unfinished: 17 ARC runs, then the S runs and the judge scoring. Results will be added here when `dev_baseline/DONE.json` exists.
 - Resume note: after a kill, `loop.lock` is stale; `--break-lock` is needed once.
 
+### 2.4 Pilot labels (2026-11-30, D95): model-annotated, NOT the real hand labels
+- 100 pairs built from the partial dev baseline (system A, dev topics, stratified by judge score) with `navigator.labeling.pilot`; two blind annotators (Opus and Sonnet, each saw only gap and paper text); files in `labeling/pilot/`. The real freeze refuses them by design.
+- Annotator means: Opus 4.47, Sonnet 4.57; the Claude Haiku judge mean on the same pairs: 5.33 (the judge is about 0.8 points more lenient). Exact agreement between the annotators 63 of 100, within one point 95 of 100.
+- Pilot report (provisional, not for freeze): quadratic kappa between the annotators 0.947, judge vs mean annotator Spearman 0.862, positives (mean annotator >= 7) 19, provisional hit threshold 8 (balanced accuracy 0.84).
+- Reading: the judge ranks pairs much like independent annotators do, and its scores are lenient, so the hit threshold will sit at the upper end. The kappa is inflated because both annotators are Claude models given the same rubric; expect a lower human-human kappa. This preview does not replace the 100 human labels.
+- Side finding: building the pairs took about 9 minutes because the matcher reloads SPECTER for each gap (243 loads); a speed fix, not a correctness issue (parked).
+
 ## 3. Errors found by running it for real
 
 See `error.md`, E-L1 to E-L10: image build (hatchling), ARC with no model attached, invented stage-4 candidates, search quorum, OpenAlex budget, Semantic Scholar throttling, memory-pressure timeout, Docker name lookup flake, relative runs dir, Anthropic temperature argument.
