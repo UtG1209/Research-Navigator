@@ -22,6 +22,20 @@ TEXT_FORMAT = "{title} [SEP] {abstract}"
 DEFAULT_CACHE = Path(os.environ.get("NAVIGATOR_EMBED_CACHE", "runs/embed_cache.sqlite"))
 
 
+BATCH_SIZE = 8  # a 500-paper pool in one encode call exhausted MPS memory on a 16 GB Mac
+
+
+def _is_oom(e: Exception) -> bool:
+    msg = str(e).lower()
+    return type(e).__name__ == "OutOfMemoryError" or (isinstance(e, RuntimeError) and ("out of memory" in msg or "insufficient memory" in msg))
+
+
+def _empty_mps_cache() -> None:
+    import torch
+    if hasattr(torch, "mps") and torch.backends.mps.is_available():
+        torch.mps.empty_cache()
+
+
 class Embedder(Protocol):
     model_key: str
 
@@ -40,7 +54,27 @@ class SpecterEmbedder:
         if self._model is None:
             from sentence_transformers import SentenceTransformer
             self._model = SentenceTransformer(MODEL_ID, revision=MODEL_REVISION)
-        return np.asarray(self._model.encode(texts, normalize_embeddings=True), dtype=np.float32)
+        rows = [self._encode_batch(texts[i:i + BATCH_SIZE]) for i in range(0, len(texts), BATCH_SIZE)]
+        return np.concatenate(rows).astype(np.float32) if rows else np.zeros((0, 0), dtype=np.float32)
+
+    def _encode_batch(self, batch: list[str]) -> np.ndarray:
+        """Small batches; on out-of-memory retry once after emptying the MPS cache, then move the model to CPU."""
+        def go():
+            return np.asarray(self._model.encode(batch, normalize_embeddings=True, batch_size=BATCH_SIZE), dtype=np.float32)
+        try:
+            return go()
+        except Exception as e:
+            if not _is_oom(e):
+                raise
+        _empty_mps_cache()
+        try:
+            return go()
+        except Exception as e:
+            if not _is_oom(e):
+                raise
+        log.warning("matcher: out of memory on the GPU twice; moving the SPECTER model to CPU for the rest of the run")
+        self._model.to("cpu")
+        return go()
 
 
 def paper_text(p: Paper) -> str:

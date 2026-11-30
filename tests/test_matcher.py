@@ -148,3 +148,64 @@ def test_real_model_matches_pinned_fixture(tmp_path):
     pool = [Paper(published=date(2025, 1, 1), source="x", **p) for p in fx["papers"]]
     out = top_k_similar(Gap(text=fx["gap"], rank=1), pool, 3, cache_path=tmp_path / "c.sqlite")
     assert [p.id for p in out] == fx["expected_ranking"]
+
+
+class FakeModel:
+    """Stands in for SentenceTransformer; `fail` maps a 1-based encode call number to the exception it raises."""
+
+    def __init__(self, fail=None):
+        self.fail, self.batches, self.to_calls = fail or {}, [], []
+
+    def encode(self, texts, normalize_embeddings=True, batch_size=32):
+        self.batches.append(list(texts))
+        if len(self.batches) in self.fail:
+            raise self.fail[len(self.batches)]
+        return np.array([[float(len(t)), 1.0] for t in texts]) / 1.0
+
+    def to(self, dev):
+        self.to_calls.append(dev)
+        return self
+
+
+def _embedder(model):
+    e = SpecterEmbedder()
+    e._model = model
+    return e
+
+
+TEXTS = [f"t{'x' * i}" for i in range(20)]
+
+
+def test_embed_encodes_in_batches_of_8_and_keeps_order():
+    m = FakeModel()
+    out = _embedder(m).embed(TEXTS)
+    assert [len(b) for b in m.batches] == [8, 8, 4]
+    assert out.shape == (20, 2) and out.dtype == np.float32
+    assert [r[0] for r in out] == [float(len(t)) for t in TEXTS]
+    assert m.to_calls == []
+
+
+def test_embed_retries_batch_once_after_oom(caplog):
+    import torch
+    m = FakeModel({2: torch.OutOfMemoryError("MPS out of memory")})
+    out = _embedder(m).embed(TEXTS)
+    assert len(m.batches) == 4 and m.batches[1] == m.batches[2]
+    assert m.to_calls == [] and out.shape == (20, 2)
+
+
+def test_embed_falls_back_to_cpu_after_second_oom(caplog):
+    err = RuntimeError("MPS command buffer execution failed: Insufficient Memory")
+    m = FakeModel({1: err, 2: err})
+    with caplog.at_level("WARNING"):
+        out = _embedder(m).embed(TEXTS)
+    assert m.to_calls == ["cpu"]
+    assert len(m.batches) == 5 and m.batches[0] == m.batches[1] == m.batches[2]
+    assert out.shape == (20, 2) and out.dtype == np.float32
+    assert sum("cpu" in r.message.lower() for r in caplog.records) == 1
+
+
+def test_embed_does_not_swallow_other_errors():
+    m = FakeModel({1: RuntimeError("shape mismatch")})
+    with pytest.raises(RuntimeError, match="shape"):
+        _embedder(m).embed(TEXTS)
+    assert len(m.batches) == 1
