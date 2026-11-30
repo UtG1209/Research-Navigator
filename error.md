@@ -177,14 +177,35 @@ Entry format:
 - Not a cache input: the cache key stays (source, query, window), so keyed and keyless runs share cached results. The scientific config hash and protocol.json do not read the key.
 - Prevent: any new source that takes a key in a URL must add its name to `_SECRET_ENV` in sources.py and a sentinel test in tests/test_openalex_key.py.
 
-### E-L5 resolution note (Task 27, 2026-11-25)
-- Fix: `OpenAlexSource` uses `OPENALEX_API_KEY` from the host environment (an explicit `api_key` argument wins; unset or empty = keyless as before). OpenAlex documents only the `api_key` query parameter (no header), so the URL carries the key and every place that records a URL or error text goes through `sources.redact()`: `_get` re-raises transport and HTTP-status errors with a redacted message, and a log-record factory redacts every log record (including httpcore child loggers); a key passed only as an argument is registered for literal redaction. That covers proxy.jsonl error rows, the 502 body to ARC, search_skips.jsonl and stage logs, since all of them are built from the exception text.
-- Proxy: `run_in_container` adds `-e OPENALEX_API_KEY` (by name, no value) to the search-proxy container only and hands the value to the docker CLI environment; ARC gets nothing (`arc_env` unchanged, secret-named env keys still refused).
-- Not a cache input: the cache key stays (source, query, window), so keyed and keyless runs share cached results. The scientific config hash and protocol.json do not read the key.
-- Prevent: any new source that takes a key in a URL must add its name to `_SECRET_ENV` in sources.py and a sentinel test in tests/test_openalex_key.py.
-
 ### E-L6 resolution note (Task 28, 2026-11-26)
 - Symptom with a key: the guard still stopped on 429 for Semantic Scholar although SEMANTIC_SCHOLAR_API_KEY was loaded.
 - Cause: the key grants 1 request per second cumulative over all endpoints, but every SemanticScholarSource built its own RateLimiter(1.1), so the guard, future pool and key-paper lookups added up past the quota; the 1.1 s margin was thin, retry backoff started at 1 s, and Retry-After was capped only by the 60 s total.
 - Fix: one process-wide limiter per (source kind, key present) via `shared_limiter` in navigator/search/sources.py, interval 1.5 s keyed (5 s keyless); retries back off 2, 4, 8 s and honour Retry-After capped at 30 s; fail-closed behaviour after 4 attempts unchanged. The S2 key is registered with `redact()` (min length 12, as OpenAlex) so an x-api-key value cannot reach a log or exception text. Result semantics and cache keys unchanged.
 - Prevent: a new keyed source gets its limiter from `shared_limiter`, never per instance; tests in tests/test_s2_limit.py.
+
+## E-L7. Stage 5 failed with OllamaUnavailable when the laptop was under memory pressure
+- Date: 2026-11-25. Where: live dry run, ARC stage 5 (literature screen, about 27K actual prompt tokens, up to 4096 reply tokens), agent qwen3:8b.
+- Symptom: `stage 5: upstream_error OllamaUnavailable`; the Ollama log shows a request ending 500 after exactly 15m0s (our ollama.timeout_s 900), then a retry returning 200 after 10m10s at 6.6 tok/s.
+- Cause: the machine was in use (12 percent memory free, large swap), so generation ran at about 4.5-6.6 tok/s instead of 15-18 and one call exceeded 900 s. ARC retried; the stage still failed. (Tail of this line restored from a truncated copy after an accidental overwrite in Task 28.)
+- Fix: ollama.timeout_s raised to 3000 (operational key, not part of the protocol hash; local base.yaml edit, not committed). Keep the machine idle for local runs.
+- Prevent: wall-clock expectations in docs/cost-estimate.md assume an idle machine; add a note.
+
+## E-L8. Docker Desktop lists the ARC image but `docker image inspect <name>` says "No such image"
+- Date: 2026-11-26 (also seen 2026-11-25 09:39). Where: devbaseline build-lessons, navigator/isolation/container.py arc_image_id, right after Docker Desktop was restarted.
+- Symptom: ImageUnavailable "docker image inspect navigator-arc:latest failed: No such image", while `docker images` lists navigator-arc:latest and inspect by image id works.
+- Cause: containerd image-store name lookup out of step after a daemon restart (Docker Desktop, overlayfs snapshotter); not our code. It cleared by itself after some minutes once, not the second time.
+- Fix: `docker tag <image id> navigator-arc:latest` (re-applies our own tag to the same id; image unchanged).
+- Prevent: after starting Docker Desktop run `docker image inspect navigator-arc:latest` and re-tag if it fails; a retry/wait in arc_image_id is a possible follow-up.
+
+### E-L8 follow-up (Task 28, 2026-11-26)
+- `arc_image_id` now retries `docker image inspect` 3 times 5 s apart, then falls back to `docker images -q --no-trunc <image>` for the same id; it still raises ImageUnavailable (fail closed) when all four calls fail. The manual re-tag remains the fix if the lookup stays broken. Tests: tests/test_s2_limit.py.
+
+## E-L9. A relative --runs-dir breaks the container mounts
+- Date: 2026-11-26. Where: `devbaseline build-lessons --runs-dir runs/harvest-dry-1125` (relative path).
+- Symptom: `docker: Error response from daemon: create runs/.../search_cache: includes invalid characters for a local volume name ... If you intended to pass a host directory, use absolute path`.
+- Cause: the runs dir is passed to `docker run -v` unresolved; Docker reads a relative left-hand side as a named volume.
+- Fix: pass an absolute --runs-dir.
+- Prevent (follow-up, not done): the devbaseline/experiment/loop CLIs should resolve --runs-dir to an absolute path (Path.resolve) before use.
+
+## E-L10 (2026-11-29): the Claude judge crashed on its first live call, TypeError on temperature
+Symptom: `TypeError: Messages.create() got an unexpected keyword argument 'temperature'` from navigator/llm.py default_transport during the first live scoring run (dry baseline, 1 topic). Cause: the installed anthropic SDK (2.12.0) has no temperature parameter; the transport forwarded the judge's temperature 0. The judge had only run against fakes. Fix (aaa4444): the Anthropic path no longer sends temperature, with a test. Consequence: judge determinism rests on the LLM cache, not on sampling; judge.py is hashed by freeze.py so its docstring still says temperature 0. Prevention: run every external transport once live before relying on fakes; this run was that check.

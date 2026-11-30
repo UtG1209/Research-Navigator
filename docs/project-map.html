@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Research Navigator: project map</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#fafaf7;--ink:#1d1d1b;--mut:#6b6b66;--line:#d8d8d0;--done:#2f7d5b;--open:#b8860b;--todo:#b03a2e;--card:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#161614;--ink:#ecece6;--mut:#9a9a92;--line:#3a3a35;--card:#1f1f1c;--done:#5fbf94;--open:#e0b84a;--todo:#e07a6e}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:980px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:34px 0 10px;border-bottom:1px solid var(--line);padding-bottom:6px}
+p.sub{color:var(--mut);margin:0 0 18px}
+.legend span{display:inline-block;margin-right:16px;font-size:13px;color:var(--mut)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:baseline}
+.d{background:var(--done)}.o{background:var(--open)}.t{background:var(--todo)}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;flex:1 1 130px;min-width:130px}
+.box b{display:block;font-size:13px}.arrow{align-self:center;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--done);border-radius:8px;padding:10px 12px}
+.card.o{border-left-color:var(--open)}.card.t{border-left-color:var(--todo)}
+.card h3{margin:0 0 3px;font-size:14px}.card p{margin:0;font-size:13px;color:var(--mut)}
+.bar{display:flex;height:22px;border-radius:6px;overflow:hidden;border:1px solid var(--line);margin:8px 0}
+.bar div{font-size:11px;color:#fff;text-align:center;line-height:22px}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.zone{border:2px dashed var(--line);border-radius:10px;padding:10px;margin:8px 0}
+.zone h4{margin:0 0 6px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+</style></head><body><main>
+<h1>Research Navigator</h1>
+<p class="sub">Does an eval-gated self-improvement loop make an autonomous research agent (ARC) propose research gaps that later papers actually addressed? Built in the order a reader would need to re-derive it.</p>
+<div class="legend"><span><i class="dot d"></i>built and tested</span><span><i class="dot o"></i>open decision or unverified live</span><span><i class="dot t"></i>not built / blocked</span></div>
+
+<h2>1. The experiment in one picture</h2>
+<p>Also built: a direction ledger (direction, dev gain, kept or dropped) and a real-label track (SYNERGY and SciFact adapters, optional guard). The stage-5 Docker runner for the real-label track is pending.</p>
+<div class="zone"><h4>Agent side (sees only papers before T = 2025-08-01)</h4>
+<div class="flow">
+<div class="box"><b>Topic name</b>25 ML areas: 10 dev, 10 test, 5 dry</div><span class="arrow">&rarr;</span>
+<div class="box"><b>PastSearch</b>date-filtered, cached, cutoff guard</div><span class="arrow">&rarr;</span>
+<div class="box"><b>Systems S / A / C</b>single prompt, stock ARC, ARC + our loop (B dropped, D92)</div><span class="arrow">&rarr;</span>
+<div class="box"><b>Top 10 gaps</b>per topic, 3 seeds</div></div></div>
+<div class="zone"><h4>Scorer side (agent never reaches it)</h4>
+<div class="flow">
+<div class="box"><b>FuturePool</b>papers after T, one shared pool per topic</div><span class="arrow">&rarr;</span>
+<div class="box"><b>SPECTER matcher</b>top 20 per gap</div><span class="arrow">&rarr;</span>
+<div class="box"><b>Claude judge</b>1-10 alignment, frozen prompt</div><span class="arrow">&rarr;</span>
+<div class="box"><b>Stats</b>bootstrap over topics, C minus A (H1)</div></div></div>
+
+<h2>2. The improvement loop (system C)</h2>
+<div class="flow">
+<div class="box"><b>Dev runs</b>trace + stage evals</div><span class="arrow">&rarr;</span>
+<div class="box"><b>Regression suite</b>failures become tests</div><span class="arrow">&rarr;</span>
+<div class="box"><b>Improver</b>sees stage failures only, never scores; edits 6 prompt files + 2 config keys</div><span class="arrow">&rarr;</span>
+<div class="box"><b>Gate</b>gain &gt; 2 x noise, no regression, human approves</div><span class="arrow">&rarr;</span>
+<div class="box"><b>Freeze</b>round chosen by dev score alone, then one test run</div></div>
+
+<h2>3. Build status by area</h2>
+<div class="bar"><div style="background:var(--done);flex:21">22 tasks built, reviewed</div><div style="background:var(--open);flex:4">live checks</div><div style="background:var(--todo);flex:1.2">18b</div></div>
+<div class="grid">
+<div class="card"><h3>Containment and isolation</h3><p>Docker --internal network, search proxy, host-side LLM shim, per-run snapshots. Code done; the container has never run.</p></div>
+<div class="card"><h3>Search, scoring, guards</h3><p>PastSearch, FuturePool, matcher, judge, stats, leak guards, quiz. Done and tested with fakes.</p></div>
+<div class="card"><h3>Labeling and freeze</h3><p>Blind pair files, kappa rules, hash-checked freeze. Tool done; the 100 labels are your manual work.</p></div>
+<div class="card"><h3>Loop, gate, noise</h3><p>Improver containment, allowlist, gate with fail-closed rules, noise driver. Done; nothing run live.</p></div>
+<div class="card"><h3>One-shot experiment and report</h3><p>Test-topic runner, DONE.json, H1/H3 report with red flags. Done.</p></div>
+<div class="card"><h3>Local model path (Ollama qwen3:8b)</h3><p>Fail-closed context overflow, pydantic GapList schema. Done; speed measured by a spike only.</p></div>
+<div class="card"><h3>Phase 2 integrity checkers</h3><p>Numbers, citations, H2 compare: done. Runner on test topics plus H2 report: deferred (Task 18b).</p></div>
+</div>
+
+<h2>4. What is left</h2>
+<table>
+<tr><th>Item</th><th>Who</th><th>State</th></tr>
+<tr><td>Start Docker and Ollama; container test, dry-topic smoke run, dry runs of build-lessons and run-baseline (runbook steps 2-4)</td><td>you + me</td><td><i class="dot o"></i>first live check, costs nothing</td></tr>
+<tr><td>D82: free tier vs local vs paid (free Groq about 104 days for the dev baseline; local about 1.5-4 h per ARC run)</td><td>team</td><td><i class="dot o"></i>OPEN</td></tr>
+<tr><td>D83: ARC stages 1-8 may write zero lessons, so B equals A and C is blocked</td><td>team</td><td><i class="dot o"></i>OPEN</td></tr>
+<tr><td>D86: Qwen3 training cutoff undocumented (third party says 2025-03-31); loader needs 2025-05-01 or earlier</td><td>team</td><td><i class="dot o"></i>OPEN</td></tr>
+<tr><td>Label 100 pairs independently with Shaurya (needs dev baseline first)</td><td>you + Shaurya</td><td><i class="dot t"></i>blocked on baseline</td></tr>
+<tr><td>Review key_papers.json (ML04, ML06, ML21 off-topic), spot-check 20 quiz items and 25 topic names</td><td>you</td><td><i class="dot t"></i>manual</td></tr>
+<tr><td>Real budgets (placeholder 1/30/100 USD caps), keys in .env</td><td>you</td><td><i class="dot t"></i>manual</td></tr>
+<tr><td>Approve CLAUDE.md stale-line edits (task count, Llama default, overfit.jsonl, per-round test scores)</td><td>you</td><td><i class="dot o"></i>proposal in final-fix-report.md</td></tr>
+<tr><td>Task 18b: phase-2 runner and H2 report</td><td>me, after phase 1 results</td><td><i class="dot t"></i>deferred</td></tr>
+<tr><td>Small residual minors (N1-N6, Task 22 minors, wall-clock stop for local models)</td><td>me</td><td><i class="dot o"></i>cleanup</td></tr>
+<tr><td>Finish the branch (merge or PR), delete SDD workspace</td><td>you</td><td><i class="dot o"></i>your call</td></tr>
+</table>
+
+<h2>5. Build order as problems (rederive style)</h2>
+<table>
+<tr><th>#</th><th>Problem</th><th>Answer in the code</th></tr>
+<tr><td>1</td><td>How do you stop the agent seeing the future?</td><td>search/ PastSearch, isolation/ proxy, guards/</td></tr>
+<tr><td>2</td><td>How do you score a gap without a ground truth?</td><td>scoring/ future_pool, matcher, judge</td></tr>
+<tr><td>3</td><td>How do you trust the judge?</td><td>labeling/, scoring/freeze.py</td></tr>
+<tr><td>4</td><td>How do you compare systems fairly?</td><td>systems/, config/, scoring/stats.py</td></tr>
+<tr><td>5</td><td>How do you keep a change from being luck?</td><td>loop/noise.py, loop/gate.py</td></tr>
+<tr><td>6</td><td>How do you stop the improver cheating?</td><td>loop/improver.py, allowlist.py</td></tr>
+<tr><td>7</td><td>How do you make the test run honest?</td><td>experiment.py, report.py</td></tr>
+<tr><td>8</td><td>How do you run on a small local model?</td><td>llm.py Ollama transport, schemas.py</td></tr>
+</table>
+</main></body></html>

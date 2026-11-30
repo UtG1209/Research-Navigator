@@ -705,10 +705,16 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 ## D-T24. ARC gets a placeholder api_key, and a stage with zero shim calls is a hard error
 - Date: 2026-11-25. Decision: ARC_LLM.api_key = "placeholder-no-secret" (non-secret); _run_stage raises ArcNoLLM when a stage in {1,2,3,5,6,7,8} finishes with no completed shim call (exact count from LLMShim.n_ok). Why: ARC's executor treats an empty key as "no LLM" and writes canned output (E-L3); the shim ignores the header so no real key is needed in the container. Alternatives: inject the real key (rejected, D27); detect canned text by string match (brittle, an after-the-fact check); per-run rather than per-stage count (would pass if only one stage had a model). Who: assistant call, pending team confirmation.
 
-## D-T25. Stop stage-4 search as soon as the quorum is impossible; name the failure
+## D-L1. num_ctx 32768 with q8_0 KV cache for the local model (dry-run setting)
 - Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
-- Decision: arc_entry aborts the query loop when failures exceed n - ceil(n/2) and leaves search_aborted.json; the host raises SearchAborted before check_no_leak. Results semantics and the ceil(n/2) rule are unchanged (the call raised anyway); only wasted backoff time and the error message change.
-- Alternatives: lower the 429 backoff cap in sources._get or add a circuit breaker (changes which papers are returned, not taken); make ARC not fall back (needs a vendor edit, forbidden).
+- Why: first live dry run measured ARC stage 5 (literature screen) at about 33,900 estimated prompt tokens (estimator overestimates; chars/3) plus a 4,096 reply, over num_ctx 16384; the fail-closed guard refused (ArcStageFailed context_overflow). Stages 1-4 max actual prompt about 1,075 tokens.
+- Setting: ollama.num_ctx 32768; Ollama started with OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 (KV cache about half of fp16: about 2.4 GB at 32K, estimate) to keep memory near the 16K fp16 figure. Local base.yaml edit, not committed.
+- Alternatives: shrink ARC's screening input (changes what ARC sees, affects A vs C fairness); 16K with fewer candidates; paid/hosted model.
+- If wrong: the scientific config hash changes (ProtocolChanged) so this must be settled before the dev baseline and loop.
+
+### D-L1 addendum (2026-11-25): num_ctx 40960
+- 32768 still refused stage 5: estimate about 33,850 + 4,096 reply = 37,950. ARC caps the stage-5 candidates text at 100,000 characters (_MAX_CANDIDATES_CHARS in vendor stage_impls/_literature.py), so stock ARC always sends about 100K chars; our estimator (chars/3) overstates English by roughly 25-30 percent, so the real prompt is about 25K tokens, inside Qwen3-8B's native 32K window. 40960 lets the conservative pre-check pass; the post-hoc PromptTruncated check (98 percent of num_ctx) still guards the real count. KV cache at 40K with q8_0 is an estimate of about 3 GB.
+- Alternative not taken: make the estimator less conservative (changes a safety component; needs its own reviewed task).
 
 ## D-T25. Stop stage-4 search as soon as the quorum is impossible; name the failure
 - Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
@@ -722,13 +728,6 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - Decision: docker/search_proxy.py reads optional NAVIGATOR_SEARCH_SOURCES (comma list from openalex, arxiv; unset = both, unchanged). Unknown name or empty list refuses to start. Set only through `scripts/dry_run.py --sources` -> run_phase1(search_sources=) -> run_in_container; no other CLI accepts it. A reduced run records search_sources and nondefault_sources=True on the Phase1Result/unit, shown as a manifest list (nondefault_source_units) and a report red flag.
 - Why: E-L5. Cache key is (source, query, window), so a reduced run cannot poison the default cache. Operational only: not in the scientific config hash.
 - Alternatives: user's free OpenAlex key (needs the user's email, not ours to use); degrade a failed source to partial results (changes semantics and the quorum rule).
-
-## D-T27. Use the OpenAlex API key through the environment, redacted everywhere
-- Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
-- Decision: OpenAlexSource reads `OPENALEX_API_KEY` (explicit argument wins; empty = keyless) and sends it as the `api_key` query parameter, the only method OpenAlex documents. Output is redacted at the source (`redact()` on exception text, a filter on the httpx/httpcore loggers). The proxy container receives the key by name (`-e OPENALEX_API_KEY`), the ARC container never does.
-- Why: E-L5 and E-L6: keyless OpenAlex is exhausted by the shared per-IP budget; a free key has its own $1/day. Redacting at the source keeps every downstream record (proxy log, skips file, traces, SearchAborted) clean without touching each writer.
-- Operational only: not in the scientific config hash or protocol.json, not in the cache key; results are identical with and without a key.
-- Alternatives not taken: header auth (not documented by OpenAlex); passing the key to the proxy as `-e NAME=value` (appears in `ps` and `docker inspect` argv); redacting in each log writer (easy to miss one).
 
 ## D-T27. Use the OpenAlex API key through the environment, redacted everywhere
 - Date: 2026-11-25. Decided by: assistant call, to confirm with the team.
@@ -746,8 +745,30 @@ Refreshed 2026-11-22 (final review M4). Earlier items: USD caps are enforced in 
 - Addendum (fix round 1): the real S2 key was measured to throttle about 40 percent of requests whatever the pacing (no Retry-After), so S2 only retries up to 8 times (waits 2, 4, 8, 16, 30, 30, 30 s, +/-20 percent jitter, Retry-After capped at 30 s, limiter before every attempt) and still fails closed; OpenAlex and arXiv keep 4 attempts.
 - Addendum (fix round 2): S2 has a process-wide circuit breaker (opens after 3 consecutive queries that exhausted all 8 attempts, fails fast with S2Unavailable, one probe after 120 s); worst-case upstream time per query (about 60 + 60 + 144 s) is close to ARC's 300 s fetch timeout, in which case arc_entry records and skips the query (not silent), and raising that timeout needs an image rebuild (follow-up, not done); OpenAlex and arXiv retry policy restored to exactly the pre-Task-28 numbers.
 
-## D-T29. Dry baseline can be restricted (--systems, --max-topics) for a cheap end-to-end check
-- Date: 2026-11-28. Decided by: assistant call, to confirm with the team (B itself is still undecided, D83).
-- Decision: `devbaseline run-baseline` takes `--systems A,S` and `--max-topics N`, dry mode only (refused with --live, exit 2); systems are validated (distinct, from A,S,B, never C, A required). The restriction is already part of protocol.json (the protocol records topics and systems), so a differently restricted dry run in the same runs dir raises ProtocolChanged ("start a new runs dir"); live protocol is unchanged. The baseline prints a per (system, topic, seed) summary (gaps, degraded, judge mean, run spend) and a note that dry scores are for plumbing only. All CLIs resolve --runs-dir with Path.resolve (E-L9).
-- Why: a full dry baseline is about 3 hours per ARC system; B equals A in phase 1 so a dry B run is wasted.
-- Alternatives not taken: a separate command (duplicates the guards and protocol); allowing restriction in live runs (would change the science).
+### D83 evidence (2026-11-26): the first live lessons harvest wrote zero lessons
+- Run: `devbaseline build-lessons` (dry topics ML03, ML13, ML16, ML18, ML19, 1 seed, system A_harvest = lessons not reset, local qwen3:8b, OpenAlex + arXiv with keys, num_ctx 40960). All 5 runs completed stages 1-8 (about 34 min each, 2 h 48 min total on a quiet laptop; stage 5 about 12-15 min). The command refused with NoLessonsHarvested: 0 lessons from 5 runs; no store written; the evolution folders of the 5 runs are empty.
+- Why (from the refusal text and ARC's behaviour): for stages 1-8 ARC writes lessons only for failed or blocked stages and for research decisions; none of the 5 runs failed any stage and the research decision is stage 15 (phase 2), so phase 1 yields nothing to learn from.
+- Consequence: under the current design B equals A in phase 1 (the lessons store would be empty) and C's starting point equals A's. This is still the team's decision (D83 stays OPEN): (1) more seeds (unlikely to help: no failures to learn from), (2) keep B and report it as identical to A, (3) drop B and say why, (4) define a different pre-registered lessons source (for example lessons distilled from the loop itself).
+- Caveat: 5 dry topics, 1 seed; the live dev topics may differ.
+
+## D90. Core framing: the self-improvement loop, as readable direction nudges
+- Date: 2026-11-28. Decided by: the user (confirmed to the assistant; to confirm with Shaurya).
+- Decision: the core of the project is the eval-gated self-improvement loop that makes a research agent better by editing its own prompts (and two bounded settings). Each round's edit is a readable diff in a named direction; a direction ledger (direction, diff, dev gain, kept or dropped) is to be added. No training or weight editing.
+- Why: the loop is the contribution; readable diffs make it interpretable by construction. NYU 2611.10866 (weight deletion) and weight-space programming are conceptual neighbours only; their transferable lesson is not to select variants on the validation set used for scoring, which the frozen-round rule already covers.
+- Not built yet: the direction ledger.
+
+## D91. Real labeled data as a second evaluation track
+- Date: 2026-11-28. Decided by: the user (to confirm with Shaurya).
+- Decision: add SYNERGY (screening recall and precision against real include/exclude labels, for ARC stage 5) and SciFact (claim support accuracy, an integrity measure for extracted claims) as stage-level evals and as "must not get worse" secondary metrics in the gate, next to the gap score. The 100 hand-labeled pairs stay the judge validation.
+- Caveats to carry: SYNERGY is mostly medical and not time-split (possible model exposure); stage 5 prompts are about 25K tokens on a slow local model so samples are needed; adapters needed; this changes the spec and plan (rev 3) and needs reviewed tasks before it is built.
+
+## D92. Drop condition B and mention why (resolves D83 with option 3)
+- Date: 2026-11-28. Decided by: the user (to confirm with Shaurya).
+- Decision: systems compared are S, A and C. B is dropped and the write-up states: ARC's cross-run lessons stay empty in stages 1-8 (measured on 5 dry topics, zero lessons, all stages succeeded), so B equals A by construction.
+- Consequence: H3's C vs B part disappears into C vs A; the dev-seed lessons store is not built; devbaseline no longer needs B.
+
+## D93 (2026-11-29, assistant call): experiment default systems and C's starting lessons store
+Experiment default system list is A, C, S (S is compared in H3, A vs S, and reads A's papers); the plan text "A,C" was wrong. C starts from the frozen dev lessons store while A is lessons-off (hard rule 5). In phase 1 ARC writes no lessons in stages 1-8 (D83), so the store should be empty in practice and H1 should not be confounded; the experiment must record the store manifest hash so this can be verified. If the store turns out non-empty, either give C an empty store or state the confound in the report. Needs team confirmation.
+
+## D94 (2026-11-29, assistant call, supersedes D93): C runs lessons-off, like A
+Final review of rev 3 found that every live entry point for C (orchestrate, noise_cli, experiment, arc_runner) requires a non-empty frozen lessons store, while D83 showed ARC writes zero lessons in stages 1-8 and build-lessons refuses to write an empty store. So C could not run live: the noise run, the loop and the experiment would all stop with EmptyLessonsStore. Decision: C is A plus the loop with lessons off, exactly as spec 10c says. The lessons store is no longer required or read for C; build-lessons stays as an optional tool. This also removes the lessons confound from H1 (D93 is moot). Alternative: accept a verified empty store (keeps the dead code path, adds a manifest check for nothing). Cost if wrong: if a later ARC version writes lessons in stages 1-8, re-add a store for C and re-run. Needs team confirmation.
