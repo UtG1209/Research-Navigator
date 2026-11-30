@@ -97,6 +97,21 @@ def pair_mode_scores(blind_path: Path | str, key_path: Path | str, llm) -> dict[
     return out
 
 
+def refuse_pilot(paths: list, label_paths: list) -> str | None:
+    """Why the real validate/freeze must not read these files (D95), else None: any path under a `pilot` directory,
+    or any labeler name (file name or inside the file) starting with `model-`."""
+    for p in filter(None, paths):
+        if any(part.casefold() == "pilot" for part in Path(p).resolve().parts):
+            return f"{p} is under a pilot directory; pilot files are never frozen"
+    for p in label_paths:
+        names = {Path(p).name.removeprefix("labels_").removesuffix(".jsonl")}
+        if Path(p).exists():
+            names |= {x.labeler for x in read_labels(p)}
+        if bad := sorted(n for n in names if n.strip().casefold().startswith("model-")):
+            return f"{p} holds labels from {bad}: model-annotated labels are never validated or frozen"
+    return None
+
+
 def _independent(path_a: str, path_b: str) -> None:
     a, b = Path(path_a), Path(path_b)
     if a.resolve() == b.resolve():
@@ -212,6 +227,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "label":
         label_session(a.pairs, a.labeler)
         return 0
+    if a.cmd in ("validate", "freeze") and (why := refuse_pilot(
+            [a.blind, a.key, a.labels_a, a.labels_b, a.pair_scores], [a.labels_a, a.labels_b])):
+        print(f"refusing: {why}", file=sys.stderr)
+        return 2
     cfg = load_config(ROOT / "navigator/config/base.yaml")  # only pair-scores, validate and freeze need it
     if a.cmd == "pair-scores":
         from navigator.llm import LLM, BudgetExceeded, SpendTracker
