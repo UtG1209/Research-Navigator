@@ -27,9 +27,12 @@ k = 2.0 is the spec's rule and the floor (config loop.gate_k may only be stricte
 (sd sqrt(2) x sd_eval), about an 8% one-sided chance per attempt of keeping a change that does nothing,
 compounding over up to 5 rounds. The sd estimate has about 35% relative error with 5 repeats, 50% with 3. Use more
 noise repeats if the budget allows.
-With an ESTIMATED sd (the real case) the per-attempt false-keep rate is about 15% at n=3 and 12% at n=5 (reviewer
-simulation, Task 21 A3). Attempts that share a `before` evaluation are correlated: the chance of at least one false
-keep in 5 null attempts is about 24%, versus 34% if they were independent.
+With an ESTIMATED sd (the real case) the per-attempt false-keep rate is about 15% at n=3, 12% at n=5 and 10% at n=10
+(scripts/false_keep_sim.py; normal noise, before and after independent evaluations, sd ddof=1 from n repeats).
+Attempts are correlated: the loop measures the sd once and reuses one `before` evaluation (cached per state) until a
+keep. So the chance of at least one false keep in 5 null attempts is about 35% at n=3, 30% at n=5 and 27% at n=10.
+The figures "about 24%" (shared before) and "about 34%" (independent attempts) quoted earlier were both KNOWN-sd
+numbers (24.2% and 33.6%) and understate the estimated-sd case; see the script for every variant.
 
 Reasons come from a fixed vocabulary with no numbers, so they can be fed to the improver as prior_rejected;
 numbers live in Decision.gain, .margin and .details_scoring_side, which are scoring-side only. Decisions take
