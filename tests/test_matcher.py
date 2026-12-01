@@ -209,3 +209,29 @@ def test_embed_does_not_swallow_other_errors():
     with pytest.raises(RuntimeError, match="shape"):
         _embedder(m).embed(TEXTS)
     assert len(m.batches) == 1
+
+
+def test_default_embedder_loads_model_once_across_gaps(tmp_path, monkeypatch):
+    import sys
+    import types
+    from navigator.scoring import matcher
+    built = []
+
+    class FakeST:
+        def __init__(self, *a, **k):
+            built.append(1)
+
+        def encode(self, texts, **k):
+            return np.array([[1.0, float(len(t) % 5 + 1)] for t in texts], dtype=np.float32)
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=FakeST))
+    monkeypatch.setattr(matcher, "_default", None)
+    assert not built  # lazy
+    pool = [P("a"), P("b"), P("c")]
+    first = None
+    for i in range(5):
+        out = top_k_similar(Gap(text=f"gap {i}", rank=1), pool, 2, cache_path=tmp_path / "c.sqlite")
+        first = first or out
+    assert len(built) == 1
+    top_k_similar(Gap(text="another", rank=1), pool, 2, cache_path=tmp_path / "c.sqlite")
+    assert len(built) == 1

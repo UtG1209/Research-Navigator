@@ -77,6 +77,18 @@ class SpecterEmbedder:
         return go()
 
 
+_default: tuple[type, Embedder] | None = None
+
+
+def _default_embedder() -> Embedder:
+    """One lazily created embedder per process (the SPECTER weights load once). Keyed on the class so a
+    monkeypatched SpecterEmbedder is honoured."""
+    global _default
+    if _default is None or _default[0] is not SpecterEmbedder:
+        _default = (SpecterEmbedder, SpecterEmbedder())
+    return _default[1]
+
+
 def paper_text(p: Paper) -> str:
     return TEXT_FORMAT.format(title=p.title.strip(), abstract=p.abstract.strip())
 
@@ -136,7 +148,7 @@ def top_k_similar(gap: Gap, pool: list[Paper], k: int = 20, *, embedder: Embedde
             usable.append(p)
     if not usable:
         return []
-    emb = embedder or SpecterEmbedder()
+    emb = embedder or _default_embedder()
     g = _unit(emb.embed([gap.text.strip()])[0])
     if g is None:
         raise ValueError("gap embedding is zero or non-finite")
