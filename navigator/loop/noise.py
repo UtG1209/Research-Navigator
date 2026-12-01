@@ -9,9 +9,11 @@ threshold 2 x SE = 1.15 sd_eval = 0.82 sigma of the before/after difference (sd 
 one-sided false-keep chance per attempt. With 2 x sd_eval the threshold is 1.41 sigma of the difference, about 8%
 per attempt, compounding over up to 5 rounds; with 5 repeats the sd estimate still has about 35% relative error,
 with 3 about 50%. Files written before this fix lack noise_definition and are refused (NoiseProtocolMismatch).
-With an ESTIMATED sd (the real case) the per-attempt false-keep rate is about 15% at n=3 and 12% at n=5 (reviewer
-simulation, Task 21 A3). Attempts that share a `before` evaluation are correlated: the chance of at least one false
-keep in 5 null attempts is about 24%, versus 34% if they were independent.
+With an ESTIMATED sd (the real case) the per-attempt false-keep rate is about 14.7% at n=3, 11.6% at n=5 and 9.6% at
+n=10 (scripts/false_keep_sim.py, decision D96; normal noise, independent evaluations). Attempts are correlated: the sd is
+measured once and one `before` is reused until a keep, so the chance of at least one false keep in 5 null attempts is
+about 35.0% at n=3, 30.3% at n=5 and 27.1% at n=10. The older 24% and 34% are the KNOWN-sd values (shared before,
+independent attempts) and understate the estimated-sd case.
 The protocol also binds the measured agent (Task 21 A1): c_yaml_sha256 and state_sha256 (start state;
 deps.agent_state_meta); the gate refuses noise measured on another agent state.
 

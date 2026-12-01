@@ -459,7 +459,8 @@ def test_gate_threshold_is_k_times_sd_eval(tmp_path):
 def test_A3_docs_state_estimated_sd_false_keep_and_correlation():
     from navigator.loop import noise as noise_mod
     for doc in (gate.__doc__, noise_mod.__doc__):
-        assert "15%" in doc and "12%" in doc and "24%" in doc and "34%" in doc
+        for fig in ("14.7%", "11.6%", "35.0%", "30.3%"):  # scripts/false_keep_sim.py, D96
+            assert fig in doc
         assert "estimated" in doc.lower() and "correlated" in doc.lower()
     dec = (Path(__file__).resolve().parents[1] / "decisions.md").read_text()
     assert "Task 21 A3" in dec
