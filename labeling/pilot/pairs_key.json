@@ -1,0 +1,610 @@
+{
+  "salt": "89bcd15212755d38ca83753fbeb5b71d",
+  "pilot": true,
+  "prompt_sha256": "002a878239ff14e8fd893a7e294c433bac8a0c47b9302c023fbc4232492dab0a",
+  "judge_py_sha256": "8b9630f094325ff03b73e578f15788d01438b3b0a792605e4369a146780f3ee9",
+  "judge_provider": "anthropic",
+  "judge_model": "claude-haiku-5-5",
+  "pairs": {
+    "84a63d36cfc2": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "https://openalex.org/W4413443602",
+      "judge_score": 9
+    },
+    "6ed7fe12a829": {
+      "system": "A",
+      "topic": "ML06",
+      "paper_id": "s2:5766a2685551a19678c888c4ac0f69dc0db098b8",
+      "judge_score": 8
+    },
+    "ab38bf57e0e8": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "https://openalex.org/W7223407304",
+      "judge_score": 2
+    },
+    "dc367031275b": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "arxiv:2510.15005",
+      "judge_score": 8
+    },
+    "b9c8804beb4b": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:3e54483282e751d1dcfc73aeacd07a598a7f064f",
+      "judge_score": 3
+    },
+    "9003c066047b": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:7cf07864d1bd6d2ccf0690a718fe802cae3e6fbb",
+      "judge_score": 4
+    },
+    "4da442562acf": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W4414728064",
+      "judge_score": 4
+    },
+    "e1b02f1fddf9": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "https://openalex.org/W7164903223",
+      "judge_score": 2
+    },
+    "2e9c1bdceccf": {
+      "system": "A",
+      "topic": "ML23",
+      "paper_id": "https://openalex.org/W4415238309",
+      "judge_score": 9
+    },
+    "8563c180bb71": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "https://openalex.org/W4413293961",
+      "judge_score": 9
+    },
+    "8eb1382b2b29": {
+      "system": "A",
+      "topic": "ML06",
+      "paper_id": "s2:fee8409fde3a4bad33fc2160a1e17cc44e1bde88",
+      "judge_score": 2
+    },
+    "57b76a3cf18c": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "https://openalex.org/W7208731654",
+      "judge_score": 4
+    },
+    "3f9a14a55f1c": {
+      "system": "A",
+      "topic": "ML06",
+      "paper_id": "https://openalex.org/W7220859871",
+      "judge_score": 2
+    },
+    "6e35a15e8cd9": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W4414726655",
+      "judge_score": 9
+    },
+    "a70e43e85e25": {
+      "system": "A",
+      "topic": "ML06",
+      "paper_id": "s2:577c5ea1f1cc9645d34b0edd01a268e644f6d962",
+      "judge_score": 2
+    },
+    "8e52ce7682e5": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "arxiv:2607.22910",
+      "judge_score": 9
+    },
+    "29db9a9e7913": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:fb0566b4edda1e48c8df0ba852a5a03450202368",
+      "judge_score": 9
+    },
+    "94c21ff822a7": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "s2:ca631e2a07a358b8adbb472bd5e911847db1126b",
+      "judge_score": 6
+    },
+    "5f2a3fb548a9": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "https://openalex.org/W7159113251",
+      "judge_score": 9
+    },
+    "c7f55f6338cb": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W7234337070",
+      "judge_score": 8
+    },
+    "dfc7bf85ac01": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "https://openalex.org/W7214542094",
+      "judge_score": 3
+    },
+    "a38aedfa682f": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "https://openalex.org/W7166806906",
+      "judge_score": 9
+    },
+    "97db5ef41219": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "s2:df92401d8f6eadfbbb25d626e915faf19caeecaa",
+      "judge_score": 9
+    },
+    "2863412d73af": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "https://openalex.org/W4413914170",
+      "judge_score": 8
+    },
+    "1b3a4af1c9b7": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "s2:239192e6d0e5d42b2f5c96019e67ed7da33b6ea6",
+      "judge_score": 7
+    },
+    "6edb8e066d2a": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:94d9d3cd4edb022286ff4344db660b2aec475281",
+      "judge_score": 4
+    },
+    "b6c155fd1269": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "https://openalex.org/W4413812961",
+      "judge_score": 2
+    },
+    "5ed097909bfe": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "arxiv:2511.18613",
+      "judge_score": 4
+    },
+    "95f47469569e": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "https://openalex.org/W7161819466",
+      "judge_score": 1
+    },
+    "5cdb5b640896": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W4416768098",
+      "judge_score": 3
+    },
+    "89284b7c4473": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:5ec67ca5cb3dc4446b61d315d50754c677caa239",
+      "judge_score": 4
+    },
+    "d503e4e32c5e": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "https://openalex.org/W4417002993",
+      "judge_score": 4
+    },
+    "a99c45c367ef": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "arxiv:2511.07236",
+      "judge_score": 7
+    },
+    "dfa1d03e8238": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W7215986540",
+      "judge_score": 5
+    },
+    "117772d56a8e": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "arxiv:2605.09842",
+      "judge_score": 8
+    },
+    "5cd07974ba66": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W4414728064",
+      "judge_score": 8
+    },
+    "9a219bb4a2f4": {
+      "system": "A",
+      "topic": "ML06",
+      "paper_id": "arxiv:2605.00835",
+      "judge_score": 4
+    },
+    "43b9eafbeeda": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "s2:cbebeea398a0599b4f039c4e1edc13a9eaf7ef12",
+      "judge_score": 4
+    },
+    "5a80062806c1": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W4414728064",
+      "judge_score": 7
+    },
+    "1876a9557ffb": {
+      "system": "A",
+      "topic": "ML06",
+      "paper_id": "https://openalex.org/W7214901184",
+      "judge_score": 1
+    },
+    "2dc7a3666019": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "https://openalex.org/W4417492411",
+      "judge_score": 4
+    },
+    "b79370eef367": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "s2:4cd942477a97af9ae84786d8e09620720db013b3",
+      "judge_score": 4
+    },
+    "56cc60466c45": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "s2:5fd38815cb32d3be9110d64298b59a81e5acbe95",
+      "judge_score": 4
+    },
+    "5738449c0dc5": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "https://openalex.org/W7223147611",
+      "judge_score": 5
+    },
+    "9fc8a1a934c0": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "s2:bd36a7e0886e06d5a727a29dff4aee3f19a64245",
+      "judge_score": 2
+    },
+    "b3affbf1fd1c": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "s2:5a13b544ff711d47f5680d7592c7d05a47dc84dc",
+      "judge_score": 1
+    },
+    "bf262b06228f": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "https://openalex.org/W7221667919",
+      "judge_score": 3
+    },
+    "1de2d9c84231": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W4417438489",
+      "judge_score": 7
+    },
+    "88eeab40613d": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "https://openalex.org/W4417506931",
+      "judge_score": 2
+    },
+    "71bc89c747d7": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:fb0566b4edda1e48c8df0ba852a5a03450202368",
+      "judge_score": 8
+    },
+    "0699a118138c": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "arxiv:2607.24145",
+      "judge_score": 6
+    },
+    "3924896f58fc": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:a30175a509cf9f46eee0b4832467deec5f75bc3f",
+      "judge_score": 7
+    },
+    "a2a8bb1cfcb7": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W4417438489",
+      "judge_score": 8
+    },
+    "b9f662573331": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "s2:48c157d20d0afc19da0d7a0b05c9cca1a3724627",
+      "judge_score": 7
+    },
+    "0be0b90116a1": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "https://openalex.org/W4388327685",
+      "judge_score": 1
+    },
+    "fb61581c3182": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "arxiv:2608.23284",
+      "judge_score": 6
+    },
+    "6e5fb2276b76": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W7215986540",
+      "judge_score": 7
+    },
+    "c6f93793c49b": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "arxiv:2609.30256",
+      "judge_score": 9
+    },
+    "5ce0cbdb3265": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "s2:838123213802778f3fad3c44abf5781b3b90021d",
+      "judge_score": 7
+    },
+    "b00d51edbd55": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "https://openalex.org/W4311552565",
+      "judge_score": 3
+    },
+    "c47de70fafbc": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "s2:48c157d20d0afc19da0d7a0b05c9cca1a3724627",
+      "judge_score": 3
+    },
+    "94efec030724": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "s2:56ef3247cd8ef47aa6c8f86c773a471b75e25235",
+      "judge_score": 1
+    },
+    "ae78c55f2dd6": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "arxiv:2511.12850",
+      "judge_score": 4
+    },
+    "62cf878e17c5": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "arxiv:2610.05340",
+      "judge_score": 3
+    },
+    "ff159c4791b5": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "https://openalex.org/W7156295047",
+      "judge_score": 7
+    },
+    "49fd8ab56e40": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "https://openalex.org/W4414931161",
+      "judge_score": 4
+    },
+    "f58a9530ee2f": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "arxiv:2609.39741",
+      "judge_score": 1
+    },
+    "9ddbe51c2cee": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "arxiv:2601.15299",
+      "judge_score": 4
+    },
+    "7df0bade1d96": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:fb0566b4edda1e48c8df0ba852a5a03450202368",
+      "judge_score": 10
+    },
+    "48742ea1fd11": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "https://openalex.org/W7214789100",
+      "judge_score": 8
+    },
+    "2902f91fd521": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "s2:504909836300161e3e578c4fb94f85a42c1d72ca",
+      "judge_score": 8
+    },
+    "d64f984a157d": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W7234337070",
+      "judge_score": 8
+    },
+    "8b3c0a270296": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W7234337070",
+      "judge_score": 7
+    },
+    "18ea62427b17": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "https://openalex.org/W7167809911",
+      "judge_score": 1
+    },
+    "259d1333f10c": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W7162953224",
+      "judge_score": 4
+    },
+    "325d4b831455": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W7234337070",
+      "judge_score": 8
+    },
+    "3f629111bbd9": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "https://openalex.org/W7223075870",
+      "judge_score": 7
+    },
+    "065c44c8e88c": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "s2:fb0566b4edda1e48c8df0ba852a5a03450202368",
+      "judge_score": 10
+    },
+    "d180c59748dd": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "https://openalex.org/W7154773910",
+      "judge_score": 9
+    },
+    "bf78504f184f": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "arxiv:2608.05742",
+      "judge_score": 2
+    },
+    "4cfce286449d": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "https://openalex.org/W7141769904",
+      "judge_score": 9
+    },
+    "6059191addfa": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W7215986540",
+      "judge_score": 7
+    },
+    "4f4c3430aed6": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W4417449966",
+      "judge_score": 4
+    },
+    "0c5b7a6ea99e": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "arxiv:2509.18139",
+      "judge_score": 2
+    },
+    "6cbad9897923": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "arxiv:2509.18139",
+      "judge_score": 1
+    },
+    "086ebdc6783d": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "https://openalex.org/W4414728064",
+      "judge_score": 4
+    },
+    "de71afb41c5b": {
+      "system": "A",
+      "topic": "ML01",
+      "paper_id": "arxiv:2510.22383",
+      "judge_score": 1
+    },
+    "bfd744704773": {
+      "system": "A",
+      "topic": "ML20",
+      "paper_id": "https://openalex.org/W7204122043",
+      "judge_score": 6
+    },
+    "8015386270b1": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W7115710526",
+      "judge_score": 4
+    },
+    "a1cef2b2ead4": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "arxiv:2603.20930",
+      "judge_score": 7
+    },
+    "878a53816c99": {
+      "system": "A",
+      "topic": "ML21",
+      "paper_id": "https://openalex.org/W7130435561",
+      "judge_score": 7
+    },
+    "f4cac9b6aac6": {
+      "system": "A",
+      "topic": "ML15",
+      "paper_id": "s2:770e3d6b81642f1a11e5cab9dc18c3a251eee901",
+      "judge_score": 7
+    },
+    "58213053e775": {
+      "system": "A",
+      "topic": "ML23",
+      "paper_id": "https://openalex.org/W7168297663",
+      "judge_score": 2
+    },
+    "b64ab04e1ee8": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "https://openalex.org/W4414726655",
+      "judge_score": 9
+    },
+    "9d182ba9ac63": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "arxiv:2605.05497",
+      "judge_score": 8
+    },
+    "fa1c61cd4da8": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "s2:51714cbc382bc9a09562147d6c187de0ed5262bc",
+      "judge_score": 4
+    },
+    "7b8a2118fd00": {
+      "system": "A",
+      "topic": "ML04",
+      "paper_id": "s2:e0458497a26bf24077cbc8182f25fd308ff1500b",
+      "judge_score": 6
+    },
+    "484df2768207": {
+      "system": "A",
+      "topic": "ML14",
+      "paper_id": "arxiv:2511.16924",
+      "judge_score": 3
+    },
+    "7039ceea96ec": {
+      "system": "A",
+      "topic": "ML17",
+      "paper_id": "arxiv:2608.23284",
+      "judge_score": 8
+    },
+    "271450b3059d": {
+      "system": "A",
+      "topic": "ML06",
+      "paper_id": "https://openalex.org/W7238559976",
+      "judge_score": 4
+    }
+  }
+}

@@ -28,3 +28,4 @@ __pycache__/
 .env.*
 !.env.example
 *.egg-info/
+labeling/pilot/inputs.json
