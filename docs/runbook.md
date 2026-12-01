@@ -154,6 +154,8 @@ Run these before labeling, in this order. None of them is run by the loop or the
 
 ## 5. Hand labeling and freezing the judge (Task 12)
 
+D98 (2026-12-01): for this run the two annotators may be Claude Opus and Claude Sonnet label files; add `--allow-model-labels` to `validate` and `freeze` (pilot files are still refused). The frozen record then says `label_source: model` and the numbers measure agreement with Claude annotators, not human validity.
+
 Follow docs/labeling-howto.md exactly. In short:
 
 1. Make the pairs from the step 4 export:

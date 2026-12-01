@@ -110,6 +110,44 @@ def test_real_cli_refuses_model_labelers_and_pilot_dirs(tmp_path, capsys, cmd):
     assert not (tmp_path / "frozen.json").exists()
 
 
+def test_allow_model_labels_validate_runs_and_warns(tmp_path, capsys):
+    d = _pair_files(tmp_path, "model-opus", "model-sonnet")
+    assert cli.main(["validate", *_args(d, "model-opus", "model-sonnet")[:8], "--allow-model-labels"]) == 0
+    assert "model-annotated" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("cmd", ["validate", "freeze"])
+def test_allow_model_labels_still_refuses_pilot(tmp_path, capsys, cmd):
+    extra = ["--mode", "array"] if cmd == "freeze" else []
+    d = _pair_files(tmp_path, "model-opus", "model-sonnet", sub="pilot")
+    assert cli.main([cmd, *_args(d, "model-opus", "model-sonnet"), *extra, "--allow-model-labels"]) == 2
+    assert "pilot" in capsys.readouterr().err
+    d = _pair_files(tmp_path, "model-opus", "model-sonnet", sub="copied")
+    k = d / "pairs_key.json"
+    k.write_text(json.dumps({**json.loads(k.read_text()), "pilot": True}))
+    assert cli.main([cmd, *_args(d, "model-opus", "model-sonnet"), *extra, "--allow-model-labels"]) == 2
+
+
+@pytest.mark.parametrize("flag,want", [(True, "model"), (False, "human")])
+def test_freeze_evidence_records_label_source(tmp_path, monkeypatch, flag, want):
+    import types
+    from navigator.config.loader import load_config
+    cfg = load_config(cli.ROOT / "navigator/config/base.yaml")
+    written = []
+    monkeypatch.setattr(cli, "assert_freeze_contract", lambda *x: None)
+    monkeypatch.setattr(cli.freeze, "write_records", lambda recs: written.append(recs))
+    d = _pair_files(tmp_path, "ann1", "ann2")
+    a = types.SimpleNamespace(blind=str(d / "pairs_blind.json"), key=str(d / "pairs_key.json"),
+                              labels_a=str(d / "labels_ann1.jsonl"), labels_b=str(d / "labels_ann2.jsonl"),
+                              pair_scores=str(d / "pairs_key.json"), mode="array", allow_model_labels=flag)
+    rep = {"array_vs_pair": {"recommend_pair_mode": False}, "array": {"ok_to_freeze": True}}
+    ids = [f"p{i}" for i in range(12)]
+    mean = [2.0, 3, 4, 5, 6, 7, 8, 9, 10, 7, 8, 9]
+    scores = {"array": dict(zip(ids, mean))}
+    assert cli._freeze(a, cfg, rep, scores, mean, ids) == 0
+    assert written[0][cli.freeze.FROZEN_PATH]["label_source"] == want
+
+
 def test_labeler_name_inside_file_is_checked(tmp_path, capsys):
     d = _pair_files(tmp_path, "ann1", "ann2")
     f = d / "labels_ann2.jsonl"

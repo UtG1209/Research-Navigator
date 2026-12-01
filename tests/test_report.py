@@ -73,7 +73,7 @@ def tree(tmp_path, monkeypatch):
 def build(tmp_path, monkeypatch, *, mm=default_mm, pen=None, failed=None, excluded=(), no_seed=(), cost=0.25,
           null_other=2.0, null_restate=1.5, validation=None, threshold=7, attempts=None, git_head="h1",
           rounds=None, vetoes=None, spend_total=12.5, gate_k=2.0, guards=True, rules=None,
-          guard_extra=()) -> Tree:
+          guard_extra=(), label_source=None) -> Tree:
     repo = tmp_path / "repo"
     runs = repo / "runs"
     # judge freeze record and threshold, at their repo paths
@@ -84,6 +84,8 @@ def build(tmp_path, monkeypatch, *, mm=default_mm, pen=None, failed=None, exclud
           "validation": {"array": validation or GOOD_VALIDATION, "pair": GOOD_VALIDATION,
                          "array_vs_pair": {"mean_abs_diff": 0.4, "spearman_array_human": 0.61,
                                            "spearman_pair_human": 0.63, "recommend_pair_mode": False}}}
+    if label_source:
+        ev["label_source"] = label_source
     _w(fj, freeze.frozen_record(prompt_path=PROMPT_PATH, mode="array", threshold=threshold, model=CFG.judge.model,
                                 provider=CFG.judge.provider, evidence=ev))
     _w(tj, {"threshold": threshold, "judge_mode": "array", "n_pairs": 100, "n_positives": 14})
@@ -529,6 +531,13 @@ def test_dev_vs_test_gap_only_at_frozen_round_and_states_no_per_round_test_score
     assert "difference (test minus dev): -0.540" in lp
     assert "No per-round test scores exist by design" in lp and "D48" in lp
     assert lp.count("4.960") == 1  # the test score appears once: at the frozen round only
+
+
+def test_judge_section_names_model_annotators(tree):
+    note = "judge validated against model annotators (D98)"
+    assert note in _section(tree(label_source="model").report(), "## Judge validity")
+    assert note not in _section(tree(label_source="human").report(), "## Judge validity")
+    assert note not in _section(tree().report(), "## Judge validity")
 
 
 def test_judge_validity_section(tree):

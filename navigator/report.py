@@ -700,6 +700,7 @@ def _judge(d: Data) -> list[str]:
     out = ["## Judge validity (frozen.json)", "",
            f"- judge: {j.get('provider')}/{j.get('model')}, frozen mode: {j.get('mode')}, threshold: "
            f"{j.get('threshold')}, frozen on {j.get('date')}",
+           *(["- judge validated against model annotators (D98)"] if j.get("label_source") == "model" else []),
            f"- prompt version {j.get('prompt_version')}, prompt sha256 {j.get('prompt_sha256')}",
            f"- human-human weighted kappa (quadratic): {_f(v.get('human_human_kappa_quadratic'))} "
            f"(unweighted {_f(v.get('human_human_kappa'))})",
