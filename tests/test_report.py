@@ -535,6 +535,7 @@ def test_dev_vs_test_gap_only_at_frozen_round_and_states_no_per_round_test_score
 
 def test_judge_section_names_model_annotators(tree):
     note = "judge validated against model annotators (D98)"
+    assert "not human validity" in _section(tree(label_source="model").report(), "## Judge validity")
     assert note in _section(tree(label_source="model").report(), "## Judge validity")
     assert note not in _section(tree(label_source="human").report(), "## Judge validity")
     assert note not in _section(tree().report(), "## Judge validity")

@@ -108,6 +108,17 @@ def _in_pilot_dir(p: Path) -> bool:
     return any(x.casefold() == "pilot" for x in parts)
 
 
+def model_labelers(label_paths: list) -> list[str]:
+    """Labeler names (file-name stem or inside the file) starting with `model-`/`model_` after strip and casefold."""
+    bad = set()
+    for p in label_paths:
+        names = {Path(p).name.removeprefix("labels_").removesuffix(".jsonl")}
+        if Path(p).exists():
+            names |= {x.labeler for x in read_labels(p)}
+        bad |= {n for n in names if n.strip().casefold().startswith(("model-", "model_"))}
+    return sorted(bad)
+
+
 def refuse_pilot(paths: list, label_paths: list, allow_model: bool = False) -> str | None:
     """Why the real validate/freeze must not read these files (D95), else None: a path under a `pilot` directory,
     a pairs key or blind file marked "pilot": true (survives copying out of pilot/), or any labeler name (file name
@@ -121,12 +132,10 @@ def refuse_pilot(paths: list, label_paths: list, allow_model: bool = False) -> s
             d = None
         if isinstance(d, dict) and d.get("pilot"):
             return f"{p} is marked pilot: pilot pairs are never validated or frozen"
-    for p in [] if allow_model else label_paths:  # D98: --allow-model-labels skips only this refusal
-        names = {Path(p).name.removeprefix("labels_").removesuffix(".jsonl")}
-        if Path(p).exists():
-            names |= {x.labeler for x in read_labels(p)}
-        if bad := sorted(n for n in names if n.strip().casefold().startswith(("model-", "model_"))):
-            return f"{p} holds labels from {bad}: model-annotated labels are never validated or frozen"
+    if not allow_model:  # D98: --allow-model-labels skips only this refusal
+        for p in label_paths:
+            if bad := model_labelers([p]):
+                return f"{p} holds labels from {bad}: model-annotated labels are never validated or frozen"
     return None
 
 
@@ -178,7 +187,7 @@ def _freeze(a, cfg, rep, scores, mean, ids) -> int:
     frec = freeze.frozen_record(prompt_path=PROMPT_PATH, mode=a.mode, threshold=trec["threshold"],
                                 model=cfg.judge.model, provider=cfg.judge.provider,
                                 evidence={"rules": rules.model_dump(), "validation": rep,
-                                          "label_source": "model" if a.allow_model_labels else "human",
+                                          "label_source": "model" if model_labelers([a.labels_a, a.labels_b]) else "human",
                                           "files": {k: freeze.sha256_file(v) for k, v in files.items()}})
     freeze.write_records({agreement.THRESHOLD_PATH: trec, freeze.FROZEN_PATH: frec})  # both or neither
     print(json.dumps(frec, indent=2))
@@ -253,7 +262,10 @@ def main(argv: list[str] | None = None) -> int:
             [a.blind, a.key, a.labels_a, a.labels_b, a.pair_scores], [a.labels_a, a.labels_b], a.allow_model_labels)):
         print(f"refusing: {why}", file=sys.stderr)
         return 2
-    if a.cmd in ("validate", "freeze") and a.allow_model_labels:
+    if a.cmd in ("validate", "freeze") and a.allow_model_labels and not model_labelers([a.labels_a, a.labels_b]):
+        print("warning: --allow-model-labels given but no model labeler found; labels are treated as human",
+              file=sys.stderr)
+    elif a.cmd in ("validate", "freeze") and a.allow_model_labels:
         print("warning: labels are model-annotated; validation shows agreement with a Claude annotator, "
               "not human validity", file=sys.stderr)
     cfg = load_config(ROOT / "navigator/config/base.yaml")  # only pair-scores, validate and freeze need it

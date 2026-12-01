@@ -128,17 +128,18 @@ def test_allow_model_labels_still_refuses_pilot(tmp_path, capsys, cmd):
     assert cli.main([cmd, *_args(d, "model-opus", "model-sonnet"), *extra, "--allow-model-labels"]) == 2
 
 
-@pytest.mark.parametrize("flag,want", [(True, "model"), (False, "human")])
-def test_freeze_evidence_records_label_source(tmp_path, monkeypatch, flag, want):
+@pytest.mark.parametrize("flag", [True, False])
+@pytest.mark.parametrize("names,want", [(("ann1", "ann2"), "human"), (("model-opus", "model-sonnet"), "model")])
+def test_freeze_evidence_label_source_from_names(tmp_path, monkeypatch, capsys, flag, names, want):
     import types
     from navigator.config.loader import load_config
     cfg = load_config(cli.ROOT / "navigator/config/base.yaml")
     written = []
     monkeypatch.setattr(cli, "assert_freeze_contract", lambda *x: None)
     monkeypatch.setattr(cli.freeze, "write_records", lambda recs: written.append(recs))
-    d = _pair_files(tmp_path, "ann1", "ann2")
+    d = _pair_files(tmp_path, *names)
     a = types.SimpleNamespace(blind=str(d / "pairs_blind.json"), key=str(d / "pairs_key.json"),
-                              labels_a=str(d / "labels_ann1.jsonl"), labels_b=str(d / "labels_ann2.jsonl"),
+                              labels_a=str(d / f"labels_{names[0]}.jsonl"), labels_b=str(d / f"labels_{names[1]}.jsonl"),
                               pair_scores=str(d / "pairs_key.json"), mode="array", allow_model_labels=flag)
     rep = {"array_vs_pair": {"recommend_pair_mode": False}, "array": {"ok_to_freeze": True}}
     ids = [f"p{i}" for i in range(12)]
@@ -146,6 +147,15 @@ def test_freeze_evidence_records_label_source(tmp_path, monkeypatch, flag, want)
     scores = {"array": dict(zip(ids, mean))}
     assert cli._freeze(a, cfg, rep, scores, mean, ids) == 0
     assert written[0][cli.freeze.FROZEN_PATH]["label_source"] == want
+
+
+def test_flag_with_human_labels_warns_and_identical_files_refused(tmp_path, capsys):
+    d = _pair_files(tmp_path, "ann1", "ann2")
+    assert cli.main(["validate", *_args(d, "ann1", "ann2")[:8], "--allow-model-labels"]) == 0
+    assert "no model labeler found" in capsys.readouterr().err
+    (d / "labels_ann2.jsonl").write_text((d / "labels_ann1.jsonl").read_text())
+    with pytest.raises(ValueError, match="independent"):
+        cli.main(["validate", *_args(d, "ann1", "ann2")[:8], "--allow-model-labels"])
 
 
 def test_labeler_name_inside_file_is_checked(tmp_path, capsys):
