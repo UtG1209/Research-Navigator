@@ -9,6 +9,7 @@ Run all commands from the repo root.
 - There is no fixed commit point. Commit whenever a step below says so. The test experiment records git HEAD, and the report compares the current HEAD with it. After the experiment starts, only commits that touch `runs/` are allowed (D60). A commit that changes anything else after that point shows up as a red flag in the report.
 - Never edit `navigator/scoring/frozen.json`, `threshold.json`, `runs/loop/frozen_round.json` or anything under `runs/loop/states/` by hand.
 - Every command that spends money takes a hard USD cap. Use small caps first.
+- Health check: run `uv run python scripts/health_check.py` (add `--json` for machine output) any time. It is read-only and makes no network or API call. It reports spend, judge/matcher drift against the baseline and `frozen.json`, git drift, config, dev-baseline progress, stale locks, secrets in `runs/`, model or pilot labels in frozen evidence, doc counters and disk. Exit 1 on any FAIL.
 
 ## 1. Install and keys
 
