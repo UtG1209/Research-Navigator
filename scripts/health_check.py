@@ -284,7 +284,8 @@ def check_model_labels(scoring_dir: Path, labeling_dir: Path) -> dict:
             wanted.update({v: k for k, v in (rec.get("files") or {}).items() if isinstance(v, str)})
     if not (Path(scoring_dir) / "frozen.json").exists() and not (Path(scoring_dir) / "threshold.json").exists():
         return res("MODEL-LABELS", "OK", ["nothing frozen yet"])
-    bad, unreadable = [], 0
+    bad, pilot, unreadable = [], False, 0
+    recorded = (_json(Path(scoring_dir) / "frozen.json") or {}).get("label_source") == "model"  # D98 opt-in
     for p in Path(labeling_dir).rglob("*") if Path(labeling_dir).is_dir() else []:
         try:
             if not p.is_file() or p.stat().st_size > 5_000_000 or freeze.sha256_file(p) not in wanted:
@@ -294,11 +295,16 @@ def check_model_labels(scoring_dir: Path, labeling_dir: Path) -> dict:
         except (OSError, ValueError, AttributeError):  # bad JSON, non-UTF8 (a ValueError subclass), non-dict line
             unreadable += 1
             who = set()
-        if "pilot" in p.parts or p.name.startswith("labels_model-") or any(w.lower().startswith("model-") for w in who):
+        is_pilot = "pilot" in p.parts
+        if is_pilot or p.name.startswith("labels_model-") or any(w.lower().startswith("model-") for w in who):
             bad.append(str(p))
-    return res("MODEL-LABELS", "FAIL" if bad else "OK",
-               [f"frozen evidence includes model/pilot labels: {b}" for b in bad]
-               + [f"{unreadable} evidence file(s) unreadable and skipped"] * bool(unreadable)
+            pilot = pilot or is_pilot
+    status = "OK" if not bad else "WARN" if recorded and not pilot else "FAIL"
+    lines = [f"frozen evidence includes model/pilot labels: {b}" for b in bad]
+    if status == "WARN":
+        lines.append("frozen on model-annotated labels (D98): agreement with Claude annotators, not human validity")
+    return res("MODEL-LABELS", status,
+               lines + [f"{unreadable} evidence file(s) unreadable and skipped"] * bool(unreadable)
                or ["no model or pilot labels in evidence"], {"bad": bad, "unreadable": unreadable})
 
 

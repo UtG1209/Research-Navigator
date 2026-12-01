@@ -195,3 +195,17 @@ def test_exit_codes_and_json(tmp_path, capsys):
         text = capsys.readouterr().out
         assert code == 1 and KEY not in text and "GROQ_API_KEY" in text
     assert {"verdict", "checks"} <= set(json.loads(text))
+
+
+def test_model_labels_recorded_freeze_warns(tmp_path):
+    sc, lab = tmp_path / "scoring", tmp_path / "labeling"
+    f = _w(lab / "labels_model-x.jsonl", json.dumps({"pair_id": "p", "labeler": "model-x", "score": 5}))
+    h = hc.freeze.sha256_file(f)
+    _w(sc / "frozen.json", json.dumps({"files": {"a": h}}))
+    assert hc.check_model_labels(sc, lab)["status"] == "FAIL"  # unrecorded model freeze
+    _w(sc / "frozen.json", json.dumps({"files": {"a": h}, "label_source": "model"}))
+    r = hc.check_model_labels(sc, lab)
+    assert r["status"] == "WARN" and any("D98" in d for d in r["detail"])
+    p = _w(lab / "pilot" / "labels_model-y.jsonl", json.dumps({"pair_id": "q", "labeler": "model-y", "score": 4}))
+    _w(sc / "frozen.json", json.dumps({"files": {"a": hc.freeze.sha256_file(p)}, "label_source": "model"}))
+    assert hc.check_model_labels(sc, lab)["status"] == "FAIL"  # pilot always fails
