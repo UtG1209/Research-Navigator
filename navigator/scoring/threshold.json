@@ -1,0 +1,13 @@
+{
+  "threshold": 7,
+  "human_positive_min": 7,
+  "n_pairs": 100,
+  "n_positives": 27,
+  "balanced_accuracy": 0.9287163876204971,
+  "prompt_version": "v2",
+  "prompt_sha256": "002a878239ff14e8fd893a7e294c433bac8a0c47b9302c023fbc4232492dab0a",
+  "judge_mode": "pair",
+  "judge_model": "claude-haiku-5-5",
+  "judge_provider": "anthropic",
+  "date": "2026-12-01"
+}

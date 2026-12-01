@@ -1,0 +1,63 @@
+{
+  "prompt_version": "v2",
+  "prompt_sha256": "002a878239ff14e8fd893a7e294c433bac8a0c47b9302c023fbc4232492dab0a",
+  "judge_py_sha256": "8b9630f094325ff03b73e578f15788d01438b3b0a792605e4369a146780f3ee9",
+  "matcher_py_sha256": "715cbdb4208ea011f5998ab7117f511c6898b04e19fd4a2f17dd0a2d4ed33b52",
+  "mode": "pair",
+  "threshold": 7,
+  "model": "claude-haiku-5-5",
+  "provider": "anthropic",
+  "date": "2026-12-01",
+  "rules": {
+    "human_positive_min": 7,
+    "min_human_kappa": 0.6,
+    "min_positives": 10,
+    "min_judge_spearman": 0.5
+  },
+  "validation": {
+    "array": {
+      "n_pairs": 100,
+      "n_positives": 27,
+      "human_human_kappa": 0.49926027085467173,
+      "human_human_kappa_quadratic": 0.9564631661957022,
+      "judge_human_spearman": 0.8844963272788565,
+      "judge_human_kappa_quadratic": 0.7948551847386894,
+      "ok_to_freeze": true,
+      "rules": {
+        "human_positive_min": 7,
+        "min_human_kappa": 0.6,
+        "min_positives": 10,
+        "min_judge_spearman": 0.5
+      }
+    },
+    "pair": {
+      "n_pairs": 100,
+      "n_positives": 27,
+      "human_human_kappa": 0.49926027085467173,
+      "human_human_kappa_quadratic": 0.9564631661957022,
+      "judge_human_spearman": 0.9308657851492174,
+      "judge_human_kappa_quadratic": 0.9129747435049751,
+      "ok_to_freeze": true,
+      "rules": {
+        "human_positive_min": 7,
+        "min_human_kappa": 0.6,
+        "min_positives": 10,
+        "min_judge_spearman": 0.5
+      }
+    },
+    "array_vs_pair": {
+      "mean_abs_diff": 1.15,
+      "spearman_array_human": 0.8844963272788565,
+      "spearman_pair_human": 0.9308657851492174,
+      "recommend_pair_mode": true
+    }
+  },
+  "label_source": "model",
+  "files": {
+    "pairs_blind": "c05dac8b679b3fd3125e72f96c6e5142d610777c220e6c129a832e35e70e5084",
+    "pairs_key": "8a2ad0035468acb89fd0da77df9fc6b5d51f354ebfef271027b505687f0180c3",
+    "labels_a": "af3df10b6c27aee9986cc8f6cdc2c96b36ed53ea946c96ca9f2e0335873ab3ee",
+    "labels_b": "fc6300c4b9b7317ea3b1802c17703addf531f6bb183a0a3c4671195f7a4158a0",
+    "pair_scores": "f6ddf7bc47360a814e41256854f5ac6a837d5a704f5cb27d63e60fb723e74a90"
+  }
+}
