@@ -28,6 +28,9 @@ def test_cost_sums_thresholds_and_tolerates_malformed(tmp_path):
     assert hc.check_cost(tmp_path, 10.0, 25.0, caps)["status"] == "OK"
     assert hc.check_cost(tmp_path, 1.0, 5.0, caps)["status"] == "FAIL"
     assert hc.check_cost(tmp_path, 50.0, 90.0, {"total_usd": 2.0})["status"] == "WARN"  # over a configured cap
+    _w(tmp_path / "d" / "spend.json", json.dumps({"total_usd": 5.0}))
+    only = tmp_path / "d"
+    assert hc.check_cost(only, 50.0, 90.0, {"per_run_usd": 1.0, "total_usd": 40.0})["status"] == "OK"
 
 
 def _contract_repo(tmp_path, frozen: bool, tamper: bool = False):
@@ -50,7 +53,7 @@ def test_drift_before_and_after_freeze(tmp_path):
     assert r["status"] == "WARN" and "rescored" in " ".join(r["detail"])
     assert hc.check_contract_drift(sc, tmp_path / "none")["status"] == "OK"
     sc2 = _contract_repo(tmp_path / "ok", frozen=True)
-    assert hc.check_contract_drift(sc2, loop)["status"] in ("OK", "WARN")
+    assert hc.check_contract_drift(sc2, loop)["status"] == "WARN"  # matches frozen, baseline differs
     assert hc.check_contract_drift(sc2, tmp_path / "none")["status"] == "OK"
     sc3 = _contract_repo(tmp_path / "bad", frozen=True, tamper=True)
     assert hc.check_contract_drift(sc3, tmp_path / "none")["status"] == "FAIL"
@@ -106,6 +109,9 @@ def test_stale_lock(tmp_path):
     assert r["status"] == "WARN" and "--break-lock" in " ".join(r["detail"])
     _w(loop / "loop.lock", json.dumps({"pid": __import__("os").getpid()}))
     assert hc.check_locks(loop, docker_names=[], procs=[])["status"] == "OK"
+    _w(loop / "loop.lock", "{}")
+    r = hc.check_locks(loop, docker_names=[], procs=[])
+    assert r["status"] == "WARN" and "unreadable lock" in " ".join(r["detail"])
     r = hc.check_locks(tmp_path / "x", docker_names=["nav-1", "other", "search-proxy-2"], procs=[])
     assert r["status"] == "WARN" and "nav-1" in " ".join(r["detail"]) and "other" not in " ".join(r["detail"])
 
@@ -124,6 +130,24 @@ def test_secret_scan_hit_never_prints_value(tmp_path):
     assert hc.check_secrets(env, tmp_path / "empty", tracked=True)["status"] == "WARN"
 
 
+def test_secret_scan_coverage_and_counts(tmp_path):
+    env = _w(tmp_path / ".env", f"GROQ_API_KEY={KEY}\n")
+    env.chmod(0o600)
+    repo, runs = tmp_path / "repo", tmp_path / "repo" / "runs"
+    _w(runs / "a.log", "clean")
+    (runs / "c.sqlite").write_bytes(b"\0\0")
+    _w(repo / "cache" / "x.txt", "clean")
+    _w(repo / "sub" / "app.log", "clean")
+    _w(repo / ".venv" / "skip.log", KEY)
+    r = hc.check_secrets(env, runs, False, repo)
+    assert r["status"] == "OK" and r["data"]["scanned"] == 3 and r["data"]["skipped"] == 1
+    assert ".sqlite" in " ".join(r["detail"]) and "NOT checked" in " ".join(r["detail"])
+    _w(repo / "sub" / "leak.log", KEY)
+    _w(repo / "cache" / "leak.txt", KEY)
+    r = hc.check_secrets(env, runs, False, repo)
+    assert r["status"] == "FAIL" and len(r["data"]["hits"]) == 2 and KEY not in json.dumps(r)
+
+
 def test_model_label_safety(tmp_path):
     sc = tmp_path / "scoring"
     lab = tmp_path / "labeling"
@@ -134,6 +158,12 @@ def test_model_label_safety(tmp_path):
     assert hc.check_model_labels(sc, lab)["status"] == "OK"
     _w(sc / "frozen.json", json.dumps({"files": {"labels_a": hc.freeze.sha256_file(f)}}))
     assert hc.check_model_labels(sc, lab)["status"] == "FAIL"
+    bad = lab / "labels_bad.jsonl"
+    bad.write_bytes(b'{"labeler": \xff\xfe\n{oops')
+    _w(sc / "frozen.json", json.dumps({"files": {"a": hc.freeze.sha256_file(bad)}}))
+    r = hc.check_model_labels(sc, lab)
+    assert r["status"] == "OK" and r["data"]["unreadable"] == 1
+    _w(sc / "frozen.json", json.dumps({"files": {"labels_a": hc.freeze.sha256_file(f)}}))
     p = _w(lab / "pilot" / "labels_amy.jsonl", json.dumps({"pair_id": "q", "labeler": "amy", "score": 4}))
     _w(sc / "frozen.json", json.dumps({"files": {"labels_a": hc.freeze.sha256_file(p)}}))
     assert hc.check_model_labels(sc, lab)["status"] == "FAIL"
@@ -157,6 +187,11 @@ def test_exit_codes_and_json(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         hc.main(["--bogus"])
     assert e.value.code == 2
-    assert hc.main(["--json", "--runs-dir", str(tmp_path / "runs")]) in (0, 1)
-    out = json.loads(capsys.readouterr().out)
-    assert {"verdict", "checks"} <= set(out)
+    env = _w(tmp_path / "fake.env", f"GROQ_API_KEY={KEY}\n")
+    env.chmod(0o600)
+    _w(tmp_path / "runs" / "leak.log", KEY)
+    for extra in ([], ["--json"]):
+        code = hc.main([*extra, "--runs-dir", str(tmp_path / "runs"), "--env", str(env)])
+        text = capsys.readouterr().out
+        assert code == 1 and KEY not in text and "GROQ_API_KEY" in text
+    assert {"verdict", "checks"} <= set(json.loads(text))

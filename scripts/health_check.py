@@ -56,7 +56,7 @@ def check_cost(runs_dir: Path, warn_usd: float, fail_usd: float, caps: dict) -> 
         files[str(p)] = float(v) if ok else None
         detail.append(f"{p}: " + (f"${v:.4f}" if ok else "unreadable (ignored)"))
         total += v if ok else 0.0
-        if ok and any(v > c for c in caps.values()):
+        if ok and caps.get("total_usd") is not None and v > caps["total_usd"]:
             over.append(str(p))
     detail.append(f"total ${total:.4f} over {len(files)} file(s); warn>{warn_usd}, fail>{fail_usd}")
     cap = caps.get("total_usd")
@@ -64,7 +64,7 @@ def check_cost(runs_dir: Path, warn_usd: float, fail_usd: float, caps: dict) -> 
         st = "FAIL"
     elif total > warn_usd or over or (cap is not None and total > cap):
         st = "WARN"
-        detail += [f"exceeds a base.yaml budget cap {caps}: {o}" for o in over]
+        detail += [f"exceeds base.yaml total_usd cap {cap}: {o}" for o in over]
     else:
         st = "OK"
     return res("COST", st, detail, {"total_usd": round(total, 6), "files": files})
@@ -194,7 +194,10 @@ def check_locks(loop_dir: Path, docker_names: list[str] | None, procs: list[str]
     lock = Path(loop_dir) / "loop.lock"
     if lock.exists():
         pid = (_json(lock) or {}).get("pid")
-        if isinstance(pid, int) and not _pid_alive(pid):
+        if not isinstance(pid, int) or isinstance(pid, bool):
+            status = "WARN"
+            detail.append(f"unreadable lock {lock} (no integer pid): inspect it, then `--break-lock` if stale")
+        elif not _pid_alive(pid):
             status = "WARN"
             detail.append(f"stale {lock} (pid {pid} not alive): run `python -m navigator.loop --break-lock`")
         else:
@@ -224,18 +227,37 @@ def _env_values(env: Path) -> dict[str, str]:
     return out
 
 
-def check_secrets(env: Path, runs_dir: Path, tracked: bool) -> dict:
+def _scan_targets(runs_dir: Path, repo: Path | None) -> list[Path]:
+    """runs/, repo cache/, and *.log elsewhere under the repo (never .venv, .git, vendor, node_modules)."""
+    out = list(Path(runs_dir).rglob("*")) if Path(runs_dir).is_dir() else []
+    if repo and (Path(repo) / "cache").is_dir():
+        out += list((Path(repo) / "cache").rglob("*"))
+    skip = {".venv", ".git", "vendor", "node_modules", "runs", "cache"}
+    for root, dirs, files in os.walk(repo or ".") if repo else []:
+        dirs[:] = [d for d in dirs if d not in skip]
+        out += [Path(root) / f for f in files if f.endswith(".log")]
+    return out
+
+
+def check_secrets(env: Path, runs_dir: Path, tracked: bool, repo: Path | None = None) -> dict:
     vals, hits, detail, status = _env_values(Path(env)), [], [], "OK"
     needles = {k: v.encode() for k, v in vals.items()}
-    for p in sorted(Path(runs_dir).rglob("*")) if needles and Path(runs_dir).is_dir() else []:
+    scanned, skipped = 0, []
+    for p in sorted(_scan_targets(runs_dir, repo)) if needles else []:
         try:
-            if not p.is_file() or p.suffix in (".sqlite", ".db") or p.stat().st_size > 5_000_000:
+            if not p.is_file():
+                continue
+            if p.suffix in (".sqlite", ".db") or p.stat().st_size > 5_000_000:
+                skipped.append(p)
                 continue
             b = p.read_bytes()
         except OSError:
+            skipped.append(p)
             continue
         if b"\0" in b[:8192]:
+            skipped.append(p)
             continue
+        scanned += 1
         hits += [f"{p} [{k}]" for k, n in needles.items() if n in b]
     if hits:
         status = "FAIL"
@@ -246,8 +268,10 @@ def check_secrets(env: Path, runs_dir: Path, tracked: bool) -> dict:
     if tracked:
         status = max(status, "WARN", key=("OK", "WARN", "FAIL").index)
         detail.append(".env is tracked by git")
-    detail.append(f"checked {len(vals)} key(s) from .env: {sorted(vals)}")
-    return res("SECRETS", status, detail, {"hits": hits})
+    kinds = sorted({p.suffix or p.name for p in skipped})
+    detail.append(f"checked {len(vals)} key name(s) from .env: {sorted(vals)}; scanned {scanned} file(s), "
+                  f"skipped {len(skipped)} (sqlite/db, binary, over 5 MB, unreadable: {kinds}); skipped files are NOT checked")
+    return res("SECRETS", status, detail, {"hits": hits, "scanned": scanned, "skipped": len(skipped)})
 
 
 # 8 -----------------------------------------------------------------------------------------------------------------
@@ -260,17 +284,22 @@ def check_model_labels(scoring_dir: Path, labeling_dir: Path) -> dict:
             wanted.update({v: k for k, v in (rec.get("files") or {}).items() if isinstance(v, str)})
     if not (Path(scoring_dir) / "frozen.json").exists() and not (Path(scoring_dir) / "threshold.json").exists():
         return res("MODEL-LABELS", "OK", ["nothing frozen yet"])
-    bad = []
+    bad, unreadable = [], 0
     for p in Path(labeling_dir).rglob("*") if Path(labeling_dir).is_dir() else []:
-        if not p.is_file() or p.stat().st_size > 5_000_000 or freeze.sha256_file(p) not in wanted:
-            continue
-        who = {str(json.loads(ln).get("labeler", "")) for ln in p.read_text().splitlines()
-               if ln.startswith("{")} if p.suffix == ".jsonl" else set()
+        try:
+            if not p.is_file() or p.stat().st_size > 5_000_000 or freeze.sha256_file(p) not in wanted:
+                continue
+            who = {str(json.loads(ln).get("labeler", "")) for ln in p.read_text().splitlines()
+                   if ln.startswith("{")} if p.suffix == ".jsonl" else set()
+        except (OSError, ValueError, AttributeError):  # bad JSON, non-UTF8 (a ValueError subclass), non-dict line
+            unreadable += 1
+            who = set()
         if "pilot" in p.parts or p.name.startswith("labels_model-") or any(w.lower().startswith("model-") for w in who):
             bad.append(str(p))
     return res("MODEL-LABELS", "FAIL" if bad else "OK",
-               [f"frozen evidence includes model/pilot labels: {b}" for b in bad] or ["no model or pilot labels in evidence"],
-               {"bad": bad})
+               [f"frozen evidence includes model/pilot labels: {b}" for b in bad]
+               + [f"{unreadable} evidence file(s) unreadable and skipped"] * bool(unreadable)
+               or ["no model or pilot labels in evidence"], {"bad": bad, "unreadable": unreadable})
 
 
 # 9 -----------------------------------------------------------------------------------------------------------------
@@ -312,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--runs-dir", type=Path, default=ROOT / "runs")
+    ap.add_argument("--env", type=Path, default=ROOT / ".env", help=argparse.SUPPRESS)
     ap.add_argument("--warn-usd", type=float, default=5.0)
     ap.add_argument("--fail-usd", type=float, default=25.0)
     a = ap.parse_args(argv)  # argparse exits 2 on a usage error
@@ -324,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
     checks = [check_cost(runs, a.warn_usd, a.fail_usd, caps), check_contract_drift(SCORING, loop), check_git(ROOT), cfg,
               check_progress(loop / "dev_baseline", ROOT / "navigator" / "topics" / "split.json", cfg["data"].get("seeds", 3)),
               check_locks(loop, docker_names(), procs, ollama_up(cfg["data"].get("ollama_base_url", "http://127.0.0.1:11434"))),
-              check_secrets(ROOT / ".env", runs, tracked), check_model_labels(SCORING, ROOT / "labeling"),
+              check_secrets(a.env, runs, tracked, ROOT), check_model_labels(SCORING, ROOT / "labeling"),
               check_docs(ROOT), check_disk(runs)]
     fails = [c["name"] for c in checks if c["status"] == "FAIL"]
     warns = [c["name"] for c in checks if c["status"] == "WARN"]
