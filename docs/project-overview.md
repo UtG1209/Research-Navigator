@@ -1,6 +1,6 @@
 # Research Navigator: overview, guardrails and how to present it
 
-Status as of 2026-11-28. Items marked PROPOSAL are not decided and not built.
+Status as of 2026-12-01. Items marked PROPOSAL are not decided and not built.
 
 ## 1. The core idea
 
@@ -77,7 +77,8 @@ Question: does an eval-gated self-improvement loop make the agent propose gaps t
 
 - ARC phase 1 runs end to end on a local 8B model for free, about 30 minutes per topic on a quiet laptop.
 - Seven real failures were found and fixed only because we ran it for real (image build, no model attached, context overflow, invented candidates, search rate limits, Docker lookup, memory-pressure timeout). Each is in error.md.
-- Not yet run for real: system S, the matcher, the judge, the dev baseline, the loop, the test experiment.
+- Run for real: system S, the matcher, the judge and the dev baseline (A 5.896, S 6.153, unfrozen array judge, superseded). The judge is now frozen in pair mode, threshold 7, on model labels (Opus and Sonnet), a weaker validation than human labels (D98, D99). Also found and fixed: the judge's hidden thinking ate its token budget (E-L12).
+- Not yet run for real: the noise floor, the loop, the test experiment.
 
 ## 6. PROPOSAL: real labels as a second evaluation track
 

@@ -6,6 +6,7 @@ No model is trained or fine-tuned. The agent changes only its own prompts and se
 
 ## Source of truth
 
+- Start here in a new session: `docs/handoff.md` (current state, next steps, open decisions).
 - Design: `docs/superpowers/specs/2026-11-21-research-navigator-design.md` (includes rev 2)
 - Plan: `docs/superpowers/plans/2026-11-21-research-navigator.md` (18 tasks)
 - Decisions: `decisions.md`. Errors and fixes: `error.md`.
@@ -26,7 +27,7 @@ ARC is a pinned submodule at `vendor/AutoResearchClaw`, run in a container. Our 
 
 ## Models and providers
 
-- Agent LLM: local `qwen3:8b` through Ollama (see `navigator/config/base.yaml`; the committed base.yaml may still say Groq until the local edit lands). Open-source model with an old training cutoff.
+- Agent LLM: local `qwen3:8b` through Ollama (see `navigator/config/base.yaml`; the committed base.yaml may still say Groq until the local edit is committed, see docs/handoff.md). Open-source model with an old training cutoff.
 - Judge LLM: Claude Haiku via the Anthropic key (default `claude-haiku-5-5`, to be verified). Must stay a different provider from the agent.
 - Config lives in `navigator/config/base.yaml`. The loader rejects same-provider setups, a model cutoff less than 3 months before T, and a scoring date less than 12 months after T.
 
