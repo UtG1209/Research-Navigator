@@ -184,7 +184,7 @@ def default_transport(spec: ModelSpec, system: str, user: str, seed: int | None,
     try:
         r = anthropic.Anthropic().messages.create(
             model=spec.model, max_tokens=params.get("max_tokens", 8192), system=system,
-            messages=[{"role": "user", "content": user}], **extra)
+            messages=[{"role": "user", "content": user}], thinking={"type": "disabled"}, **extra)  # E-L12
     except anthropic.RateLimitError as e:
         raise RateLimited() from e
     text = "".join(b.text for b in r.content if b.type == "text")

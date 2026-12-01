@@ -197,3 +197,4 @@ def test_anthropic_transport_drops_temperature(monkeypatch):
     assert "temperature" not in seen[0]
     assert seen[0]["max_tokens"] == 50 and seen[0]["system"] == "sys" and seen[0]["stop_sequences"] == ["END"]
     assert seen[0]["messages"] == [{"role": "user", "content": "usr"}]
+    assert seen[0]["thinking"] == {"type": "disabled"}  # E-L12: hidden thinking ate the small judge budget

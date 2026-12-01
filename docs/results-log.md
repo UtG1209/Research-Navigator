@@ -50,7 +50,7 @@ Kept up to date by the assistant. Facts only; every number below was read from a
 
 ## 3. Errors found by running it for real
 
-See `error.md`, E-L1 to E-L10: image build (hatchling), ARC with no model attached, invented stage-4 candidates, search quorum, OpenAlex budget, Semantic Scholar throttling, memory-pressure timeout, Docker name lookup flake, relative runs dir, Anthropic temperature argument.
+See `error.md`, E-L1 to E-L10: image build (hatchling), ARC with no model attached, invented stage-4 candidates, search quorum, OpenAlex budget, Semantic Scholar throttling, memory-pressure timeout, Docker name lookup flake, relative runs dir, Anthropic temperature argument. E-L12: the Claude judge's hidden thinking block used the small max_tokens budget (empty or truncated replies); thinking is now disabled in the transport and stale cache entries must be purged.
 
 ## 4. Decisions made without the team (assistant calls, need confirmation)
 
