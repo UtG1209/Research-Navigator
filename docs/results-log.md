@@ -36,6 +36,7 @@ Kept up to date by the assistant. Facts only; every number below was read from a
 - All 10 future pools built: 500 papers each (the cap), topics ML01, ML04, ML06, ML14, ML15, ML17, ML20, ML21, ML23, ML25. Window 2025-08-01 to 2026-11-01.
 - At the stop on 2026-11-29 about 14:20: 13 of 30 ARC runs finished (ML01, ML04, ML06, ML14 at 3 seeds; ML15 at 2 seeds), about 32 minutes each. No guard failure, no retry.
 - Unfinished: 17 ARC runs, then the S runs and the judge scoring. Results will be added here when `dev_baseline/DONE.json` exists.
+- COMPLETED 2026-12-01 03:54 (one attempt, rc 0, no OOM, no retry; `runs/loop/dev_baseline/DONE.json` written, judge v2 array mode, not frozen). A 30 of 30 and S 30 of 30 scored. Spend 0.361 USD in this baseline (spend.json). Computed from the score files (gap score = best judge score in the SPECTER top-20 pool, mean over gaps, seeds, then topics): A 5.896, S 6.153, A minus S per topic mean -0.256 (sd 0.563, 10 topics; A higher on 2 topics, lower on 8). Unfrozen judge, array mode, dev topics: a plumbing and calibration reading, NOT a result. S is slightly ahead of stock ARC on this judge; the judge is lenient (D97) so the absolute levels are inflated.
 - Resume note: after a kill, `loop.lock` is stale; `--break-lock` is needed once.
 
 ### 2.4 Pilot labels (2026-11-30, D95): model-annotated, NOT the real hand labels
@@ -57,7 +58,7 @@ D90 (core is the loop with readable direction nudges), D91 (SYNERGY and SciFact 
 
 ## 5. Next
 
-1. Finish the dev baseline (about 9 laptop-hours at the stop point).
+1. Dev baseline: DONE (2026-12-01).
 2. Export labeling inputs, hand-label 100 pairs (both team members), freeze the judge and threshold.
 3. Key papers, noise floor, dev loop (max 5 rounds), human approvals in the loop.
 4. One-shot test experiment, then the report.
