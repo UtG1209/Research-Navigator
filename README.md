@@ -84,9 +84,9 @@ Most of the work in this repo is making the measurement hard to fool. Each guard
 
 ## How the repo fits together
 
-Each cluster is an area of the repo (a folder or a topic). One dot is a function, class or concept; a line is a link between two of them (an import, a call, a reference in the docs). The map covers our code and the pinned ARC submodule: ARC's parts show up as many separate clusters (stage execution, adapters, prompts, the Docker sandbox), next to ours.
+Each cluster is an area of the repo (a folder or a topic). One dot is a function, class or concept; a line is a link between two of them (an import, a call, a reference in the docs). The map covers our code and the pinned ARC submodule. ARC has about 12,300 nodes, so only its 350 best-linked ones are drawn; every other area shows all of its nodes. The map is rebuilt with `scripts/graph_areas.py` after `/graphify`; the per-area link table is in [`docs/img/repo-areas.md`](docs/img/repo-areas.md).
 
-![Repo map: 648 clusters, aggregated from 17,466 nodes. A dense core of our code and ARC's pipeline in the middle, with small isolated clusters around it.](docs/img/repo-graph.png)
+![Repo map: 17 areas as clusters. Agent side on the left (LLM layer, search and proxy, systems, isolation, AutoResearchClaw), measurement in the middle (scoring, labeling, guards, integrity, real-label track), the loop and the experiment next, and config, tests, tooling and docs on the right.](docs/img/repo-graph.svg)
 
 | Area | What it is | Where |
 |---|---|---|
