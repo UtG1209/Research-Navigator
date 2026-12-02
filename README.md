@@ -123,8 +123,8 @@ The interactive version is `graphify-out/graph.html` (not committed: run `/graph
 You need Python 3.12 or newer, [uv](https://docs.astral.sh/uv/), Docker and, for the local agent, [Ollama](https://ollama.com) with `qwen3:8b`.
 
 ```bash
-git clone --recurse-submodules <this repo>
-cd "Research Navigator"
+git clone --recurse-submodules https://github.com/UtG1209/Research-Navigator.git
+cd Research-Navigator
 cp .env.example .env            # fill in ANTHROPIC_API_KEY and the search keys you have
 uv sync
 uv run pytest -q                # about 1,500 tests
